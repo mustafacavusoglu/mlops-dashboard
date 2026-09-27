@@ -1,0 +1,6 @@
+{
+  "payments-batch": { "serving": ["BATCH"], "team": "payments" },
+  "retail-batch": { "serving": ["batch", "OTHER"], "team": "retail" },
+  "platform-tools": { "serving": ["OTHER"], "team": "platform" },
+  "unclassified": { "team": "ops" }
+}
