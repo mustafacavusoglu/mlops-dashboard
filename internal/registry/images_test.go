@@ -15,9 +15,9 @@ type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func TestCheckUsesGETAndOnlyHTTP200MeansPresent(t *testing.T) {
+func TestCheckUsesGETAndJoinsImageToBasePath(t *testing.T) {
 	var requests atomic.Int64
-	checker, err := NewChecker("https://nexus.example.test/repository/docker-hosted", time.Minute, 1)
+	checker, err := NewChecker("https://nexus.example.test/repository/docker-internal/v2/mlops/", time.Minute, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,16 +27,16 @@ func TestCheckUsesGETAndOnlyHTTP200MeansPresent(t *testing.T) {
 			return nil, fmt.Errorf("method = %s, want GET", r.Method)
 		}
 		status := http.StatusNotFound
-		if r.URL.Path == "/repository/docker-hosted/mlops/app-payments:exists" {
+		if r.URL.Path == "/repository/docker-internal/v2/mlops/app-payments:exists" {
 			status = http.StatusOK
-		} else if r.URL.Path != "/repository/docker-hosted/mlops/app-payments:absent" {
+		} else if r.URL.Path != "/repository/docker-internal/v2/mlops/app-payments:absent" {
 			return nil, fmt.Errorf("unexpected request path: %s", r.URL.Path)
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header), Request: r}, nil
 	})
-	refs := []string{"mlops/app-payments:exists", "mlops/app-payments:absent"}
+	refs := []string{"app-payments:exists", "app-payments:absent"}
 	results := checker.Check(context.Background(), refs)
-	if results[refs[0]].Status != "present" || results[refs[1]].Status != "missing" {
+	if results[refs[0]].Status != "exist" || results[refs[1]].Status != "missing" {
 		t.Fatalf("results = %#v", results)
 	}
 	requestsAfterFirstCheck := requests.Load()
