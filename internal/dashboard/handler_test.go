@@ -19,7 +19,7 @@ func TestDashboardEndpointReturnsSampleSnapshotAndRegistryHealth(t *testing.T) {
 	lastSuccess := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
 	checkedAt := lastSuccess.Add(time.Minute)
 	cron := &unstructured.Unstructured{Object: map[string]any{
-		"metadata": map[string]any{"name": "daily-job", "namespace": "payments-batch"},
+		"metadata": map[string]any{"name": "daily-job", "namespace": "payments"},
 		"spec": map[string]any{
 			"schedule": "0 12 * * *",
 			"workflowSpec": map[string]any{"templates": []any{
@@ -29,17 +29,22 @@ func TestDashboardEndpointReturnsSampleSnapshotAndRegistryHealth(t *testing.T) {
 	}}
 	api := newHandler(
 		func() projects.Snapshot {
-			return projects.Snapshot{Namespaces: []string{"payments-batch"}, LastSuccess: &lastSuccess}
+			return projects.Snapshot{
+				Namespaces:  []string{"payments"},
+				ImageIDs:    map[string][]string{"payments": {"a1b2c3d4e5f6g7h", "image-2"}},
+				LastSuccess: &lastSuccess,
+			}
 		},
 		func() cluster.Snapshot {
 			return cluster.Snapshot{CronWorkflows: []*unstructured.Unstructured{cron}, Health: model.SourceHealth{State: "ready"}}
 		},
 		func(_ context.Context, refs []string) map[string]model.ImageResult {
-			if len(refs) != 1 || refs[0] != "registry.example.test/team/app:v1" {
+			if len(refs) != 2 || refs[0] != "mlops/app-payments:a1b2c3d4e5f6g7h" || refs[1] != "mlops/app-payments:image-2" {
 				t.Fatalf("image refs = %v", refs)
 			}
 			return map[string]model.ImageResult{
-				refs[0]: {Reference: refs[0], Status: "unknown", CheckedAt: &checkedAt, Error: "registry lookup timed out"},
+				refs[0]: {Reference: refs[0], Status: "unknown", CheckedAt: &checkedAt, Error: "lookup cancelled"},
+				refs[1]: {Reference: refs[1], Status: "present", CheckedAt: &checkedAt},
 			}
 		},
 	)
@@ -55,7 +60,7 @@ func TestDashboardEndpointReturnsSampleSnapshotAndRegistryHealth(t *testing.T) {
 	if len(response.CronWorkflows) != 1 || response.CronWorkflows[0].Name != "daily-job" {
 		t.Fatalf("dashboard workflows = %#v", response.CronWorkflows)
 	}
-	if response.CronWorkflows[0].Images[0].Status != "unknown" || response.RegistrySource.State != "degraded" {
+	if len(response.CronWorkflows[0].Images) != 2 || response.CronWorkflows[0].Images[0].Status != "unknown" || response.RegistrySource.State != "degraded" {
 		t.Fatalf("image/source status = %q/%q, want unknown/degraded", response.CronWorkflows[0].Images[0].Status, response.RegistrySource.State)
 	}
 }
