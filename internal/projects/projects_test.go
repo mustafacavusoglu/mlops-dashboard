@@ -28,7 +28,7 @@ func TestSourceRefreshPublishesOnlyBATCHProjects(t *testing.T) {
 	}, server.Client())
 	source.refresh(context.Background())
 	snapshot := source.Snapshot()
-	want := []string{"payments-batch", "retail-batch"}
+	want := []string{"payments-api", "retail-model"}
 	if !reflect.DeepEqual(snapshot.Namespaces, want) || snapshot.Stale {
 		t.Fatalf("project snapshot = %+v, want BATCH namespaces %v", snapshot, want)
 	}
@@ -48,8 +48,22 @@ func TestSelectBATCHNamespacesFromProjectFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"payments-batch", "retail-batch"}
+	want := []string{"payments-api", "retail-model"}
 	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("selected namespaces = %v, want %v", got, want)
+	}
+}
+
+func TestSelectBATCHNamespacesNormalizesProjectKeysWithoutType(t *testing.T) {
+	projects := map[string]json.RawMessage{
+		"KNAK_PROJE": json.RawMessage(`{"serving":["BATCH"]}`),
+		"CM_PROJE":   json.RawMessage(`{"serving":["CM"]}`),
+	}
+	got, err := selectBATCHNamespaces(projects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"knak-proje"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("selected namespaces = %v, want %v", got, want)
 	}
 }
