@@ -37,6 +37,10 @@ type Config struct {
 	UIRefreshInterval time.Duration
 	// ConsoleURL is the OpenShift web console the UI links resources to.
 	ConsoleURL string
+
+	// LiteLLM pages are optional: leave both empty to turn them off.
+	LiteLLMURL       string
+	LiteLLMMasterKey string // from Secret
 }
 
 // ServingRules classifies KServe InferenceServices by their ServingRuntime image.
@@ -88,6 +92,11 @@ func Load() (Config, error) {
 		},
 		UIRefreshInterval: e.duration("UI_REFRESH_INTERVAL"),
 		ConsoleURL:        strings.TrimRight(e.str("OPENSHIFT_CONSOLE_URL"), "/"),
+		LiteLLMURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("LITELLM_URL")), "/"),
+		LiteLLMMasterKey:  strings.TrimSpace(os.Getenv("LITELLM_MASTER_KEY")),
+	}
+	if (cfg.LiteLLMURL == "") != (cfg.LiteLLMMasterKey == "") {
+		e.fail("LITELLM_URL and LITELLM_MASTER_KEY must be set together")
 	}
 	for _, placeholder := range []string{"{namespace}", "{imageId}"} {
 		if cfg.NexusManifestURLTemplate != "" && !strings.Contains(cfg.NexusManifestURLTemplate, placeholder) {

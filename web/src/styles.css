@@ -107,6 +107,8 @@ h1, h2, h3, h4 { margin: 0; }
 nav { display: flex; flex-direction: column; gap: 2px; }
 .nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px;
   background: transparent; color: var(--text-2); text-align: left; font-weight: 500; }
+.nav-group { margin: 12px 10px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.nav-group:first-child { margin-top: 0; }
 .nav-item:hover { background: var(--hover); color: var(--text); }
 .nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .nav-label { flex: 1; }
@@ -177,6 +179,15 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .search { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface-2); color: var(--muted); }
 .search input { width: 220px; border: 0; outline: 0; background: transparent; color: var(--text); }
+
+/* LiteLLM filters and labels */
+.filter-selects { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 12px; }
+.select { height: 34px; max-width: 260px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
+  color: var(--text-2); font: inherit; font-size: 13px; }
+.select.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.tag-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.tag-chip { padding: 1px 7px; border-radius: 5px; background: var(--neutral-bg); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.tag-chip-all { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
 /* Status */
 .tone-good { --tone: var(--good); --tone-ink: var(--good-ink); --tone-bg: var(--good-bg); }

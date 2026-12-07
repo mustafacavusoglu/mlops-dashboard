@@ -17,7 +17,8 @@ function UpdatedAgo({ at }: { at?: string }) {
 
 export function Topbar({ title, subtitle, namespaces, namespace, onNamespace, generatedAt, refreshing, onRefresh, theme, onTheme, onMenu }: {
   title: string; subtitle: string
-  namespaces: string[]; namespace: string; onNamespace: (value: string) => void
+  /** Null hides the picker, on pages that have no namespaces (e.g. LiteLLM). */
+  namespaces: string[] | null; namespace: string; onNamespace: (value: string) => void
   generatedAt?: string; refreshing: boolean; onRefresh: () => void
   theme: Theme; onTheme: () => void; onMenu: () => void
 }) {
@@ -25,7 +26,7 @@ export function Topbar({ title, subtitle, namespaces, namespace, onNamespace, ge
     <button type="button" className="icon-button menu-button" aria-label="Menüyü aç" onClick={onMenu}><Icon name="menu" /></button>
     <div className="topbar-title"><h1>{title}</h1><p>{subtitle}</p></div>
     <div className="topbar-actions">
-      <NamespaceSelect namespaces={namespaces} value={namespace} onChange={onNamespace} />
+      {namespaces ? <NamespaceSelect namespaces={namespaces} value={namespace} onChange={onNamespace} /> : null}
       <UpdatedAgo at={generatedAt} />
       <button type="button" className={`icon-button ${refreshing ? 'spinning' : ''}`} aria-label="Yenile" title="Yenile" onClick={onRefresh} disabled={refreshing}>
         <Icon name="refresh" />

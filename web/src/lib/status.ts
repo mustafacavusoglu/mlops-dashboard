@@ -20,6 +20,11 @@ const STATUS: Record<string, StatusInfo> = {
   suspended: { label: 'Askıda', tone: 'neutral' },
   none: { label: 'Çalışma yok', tone: 'neutral' },
   unknown: { label: 'Bilinmiyor', tone: 'neutral' },
+  // LiteLLM keys and teams
+  active: { label: 'Aktif', tone: 'good' },
+  blocked: { label: 'Engelli', tone: 'critical' },
+  expired: { label: 'Süresi dolmuş', tone: 'critical' },
+  expiring: { label: '7 günde bitiyor', tone: 'warning' },
 }
 
 export function statusInfo(value?: string): StatusInfo {

@@ -14,6 +14,7 @@ import (
 	"monitor/internal/cluster"
 	"monitor/internal/config"
 	"monitor/internal/dashboard"
+	"monitor/internal/litellm"
 	"monitor/internal/projects"
 	"monitor/internal/registry"
 	"monitor/internal/webui"
@@ -59,12 +60,15 @@ func main() {
 	go clusterWatcher.Run(ctx)
 	go podWatcher.Run(ctx)
 
-	api := dashboard.NewHandler(dashboard.Sources{
+	// One mux per app under /api; a new app adds its own route here.
+	api := http.NewServeMux()
+	api.Handle("/api/dashboard", dashboard.NewHandler(dashboard.Sources{
 		Projects: projectSource.Snapshot,
 		Cluster:  clusterWatcher.Snapshot,
 		Pods:     podWatcher.Snapshot,
 		Images:   imageChecker,
-	}, cfg)
+	}, cfg))
+	api.Handle("/api/litellm", litellm.NewHandler(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout))
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           webui.New(api, cfg.WebDir),

@@ -84,3 +84,19 @@ func TestLoadRequiresManifestTemplatePlaceholders(t *testing.T) {
 		t.Fatalf("error = %v, want missing {imageId}", err)
 	}
 }
+
+func TestLoadLiteLLMIsOptionalButComesAsAPair(t *testing.T) {
+	setEnv(t, map[string]string{"LITELLM_URL": "", "LITELLM_MASTER_KEY": ""})
+	if _, err := Load(); err != nil {
+		t.Fatalf("LiteLLM off: %v", err)
+	}
+	setEnv(t, map[string]string{"LITELLM_URL": "http://litellm:4000/", "LITELLM_MASTER_KEY": ""})
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "LITELLM_MASTER_KEY") {
+		t.Fatalf("URL without key: error = %v", err)
+	}
+	setEnv(t, map[string]string{"LITELLM_URL": "http://litellm:4000/", "LITELLM_MASTER_KEY": "sk-x"})
+	cfg, err := Load()
+	if err != nil || cfg.LiteLLMURL != "http://litellm:4000" {
+		t.Fatalf("cfg.LiteLLMURL = %q, err = %v", cfg.LiteLLMURL, err)
+	}
+}

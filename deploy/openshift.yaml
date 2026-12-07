@@ -1,4 +1,4 @@
-# Deploy into the existing ml-sandbox project:
+# Deploy into the existing mlops-apps project:
 #   oc apply -f deploy/openshift.yaml
 # Every environment-specific value lives in the ConfigMap below; the binary has
 # no built-in defaults and refuses to start if a key is missing.
@@ -6,7 +6,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: mlops-dashboard-config
-  namespace: ml-sandbox
+  namespace: mlops-apps
 data:
   HTTP_ADDR: ":8080"
   WEB_DIR: /app/web
@@ -40,6 +40,10 @@ data:
   INFERENCE_SERVICE_RESOURCE: serving.kserve.io/v1beta1/inferenceservices
   SERVING_RUNTIME_RESOURCE: serving.kserve.io/v1alpha1/servingruntimes
   LLM_INFERENCE_SERVICE_RESOURCE: serving.kserve.io/v1alpha1/llminferenceservices
+
+  # LiteLLM pages (read-only). The proxy's Service in this namespace; check with
+  # `oc get svc -n mlops-apps`. Leave this and LITELLM_MASTER_KEY empty to turn the pages off.
+  LITELLM_URL: http://litellm:4000
 ---
 # Azure Repos PAT used to read the project JSON. Replace the placeholder
 # locally before `oc apply`; never commit a real token. Re-applying this file
@@ -48,16 +52,18 @@ apiVersion: v1
 kind: Secret
 metadata:
   name: mlops-dashboard-secrets
-  namespace: ml-sandbox
+  namespace: mlops-apps
 type: Opaque
 stringData:
   AZURE_TOKEN: "<AZURE_PAT>"
+  # LiteLLM master key; the server only sends GET requests with it and never passes it to the browser.
+  LITELLM_MASTER_KEY: "<LITELLM_MASTER_KEY>"
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: mlops-dashboard
-  namespace: ml-sandbox
+  namespace: mlops-apps
 automountServiceAccountToken: true
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -101,7 +107,7 @@ metadata:
 subjects:
   - kind: ServiceAccount
     name: mlops-dashboard
-    namespace: ml-sandbox
+    namespace: mlops-apps
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -111,7 +117,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mlops-dashboard
-  namespace: ml-sandbox
+  namespace: mlops-apps
   labels:
     app.kubernetes.io/name: mlops-dashboard
 spec:
@@ -131,7 +137,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dashboard
-          image: mustafa12/monitor:0.0.30
+          image: mustafa12/monitor:0.0.31
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
@@ -178,7 +184,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: mlops-dashboard
-  namespace: ml-sandbox
+  namespace: mlops-apps
 spec:
   selector:
     app.kubernetes.io/name: mlops-dashboard
@@ -192,7 +198,7 @@ apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: mlops-dashboard
-  namespace: ml-sandbox
+  namespace: mlops-apps
 spec:
   to:
     kind: Service

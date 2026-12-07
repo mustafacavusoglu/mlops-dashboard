@@ -1,10 +1,12 @@
+import { Fragment } from 'react'
 import { formatDateTime } from '../lib/format'
 import { statusInfo } from '../lib/status'
 import type { Page } from '../lib/useRoute'
 import type { Sources } from '../types'
 import { Icon, type IconName } from './Icon'
 
-export type NavItem = { page: Page; label: string; icon: IconName; count?: number; alerts?: number }
+/** Items sharing a group are listed under one heading; each app is a group. */
+export type NavItem = { page: Page; label: string; icon: IconName; group: string; count?: number; alerts?: number }
 
 export const SOURCE_LABELS: Record<keyof Sources, string> = {
   projects: 'Proje listesi',
@@ -24,13 +26,15 @@ export function Sidebar({ items, page, sources, open, onNavigate, onClose }: {
         <button type="button" className="icon-button sidebar-close" aria-label="Menüyü kapat" onClick={onClose}><Icon name="close" /></button>
       </div>
       <nav>
-        {items.map((item) => <button key={item.page} type="button" className={`nav-item ${page === item.page ? 'active' : ''}`}
+        {items.map((item, index) => <Fragment key={item.page}>
+          {item.group !== items[index - 1]?.group ? <h3 className="nav-group">{item.group}</h3> : null}
+          <button type="button" className={`nav-item ${page === item.page ? 'active' : ''}`}
           aria-current={page === item.page ? 'page' : undefined} onClick={() => onNavigate(item.page)}>
           <Icon name={item.icon} />
           <span className="nav-label">{item.label}</span>
           {item.alerts ? <span className="nav-alert" title={`${item.alerts} sorun`}>{item.alerts}</span> : null}
           {item.count !== undefined ? <span className="nav-count">{item.count}</span> : null}
-        </button>)}
+        </button></Fragment>)}
       </nav>
       {sources ? <div className="sources">
         <h3>Veri kaynakları</h3>

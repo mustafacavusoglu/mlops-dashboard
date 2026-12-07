@@ -13,6 +13,11 @@ const PATHS = {
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   chevron: 'M6 9l6 6 6-6',
   close: 'M6 6l12 12M18 6L6 18',
+  key: 'M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 10v11M12 15h3M12 18h2',
+  tag: 'M3 12V4h8l9 9-8 8zM7.5 8h.01',
+  users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7.5M22 21v-1a6 6 0 0 0-4-5.6',
+  team: 'M12 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM5 22v-3a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M4 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM20 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  gateway: 'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M11 16v4',
 } as const
 
 export type IconName = keyof typeof PATHS

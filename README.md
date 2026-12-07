@@ -1,6 +1,8 @@
 # MLOps Monitor
 
-OpenShift üzerinde çalışan LLM modellerini, ML modellerini ve batch (Argo CronWorkflow) işlerini tek ekranda izleyen ekip dashboard’u. Sol menüden tür seçilir, üst bardan namespace filtrelenir (varsayılan: tüm namespace’ler). Seçili sayfa ve namespace URL’de tutulur (`#/batch?ns=kredi-skor`), bu yüzden filtreli görünüm link olarak paylaşılabilir.
+MLOps ekibinin uygulamalarını tek adreste toplayan dashboard. Sol menü uygulama gruplarına ayrılır: **Model dashboard** (OpenShift’teki modeller ve batch işleri) ve **LiteLLM** (gateway’in anahtarları, modelleri ve etiketleri). Yeni bir uygulama, kendi `/api/<uygulama>` ucu ve menü grubuyla eklenir.
+
+Model dashboard, OpenShift üzerinde çalışan LLM modellerini, ML modellerini ve batch (Argo CronWorkflow) işlerini tek ekranda izler. Sol menüden tür seçilir, üst bardan namespace filtrelenir (varsayılan: tüm namespace’ler). Seçili sayfa ve namespace URL’de tutulur (`#/batch?ns=kredi-skor`), bu yüzden filtreli görünüm link olarak paylaşılabilir.
 
 | Sayfa | Kaynak | Sınıflandırma |
 |---|---|---|
@@ -16,6 +18,24 @@ InferenceService, `spec.predictor.model.runtime` alanındaki adla aynı namespac
 **Filtreleme:** Her grafikteki çubuk, segment, donut dilimi ve KPI kartı tıklanınca o sayfanın listesini filtreler; Genel bakış’taki grafikler ilgili türün sayfasını o filtreyle açar (ör. Sağlık durumu → Batch · Sorunlu). Aktif filtreler listenin üstünde kaldırılabilir etiketler olarak görünür ve URL’de tutulur (`#/batch?ns=kredi-skor&f=critical`), bu yüzden filtreli görünüm link olarak paylaşılabilir.
 
 Genel bakış sayfası tüm türlerin sayılarını, namespace dağılımını, sağlık durumunu ve “dikkat gerektirenler” listesini (hazır olmayan modeller, son çalışması başarısız olan veya image’ı Nexus’ta bulunmayan batch işleri) gösterir.
+
+## LiteLLM
+
+LiteLLM proxy’sini master key ile **salt okunur** gösterir: sunucu LiteLLM’e yalnızca sabit bir listedeki `GET` uç noktalarını çağırır (`/key/list`, `/v2/team/list`, `/user/list`, `/model/info`, `/tag/list`); master key tarayıcıya gitmez. Model deployment’larının `api_base` gibi upstream ayarları da sunucuda ayıklanır.
+
+| Sayfa | Ne gösterir | Filtreler |
+|---|---|---|
+| Özet | Model başına, etiket başına ve takım başına anahtar sayısı; çubuğa tıklayınca anahtar listesi o filtreyle açılır | — |
+| Anahtarlar | Anahtarın etkin model erişimi, etiketleri, takımı, durumu | model erişimi, erişim kapsamı, etiket, takım, kullanıcı, durum (aktif / engelli / süresi dolmuş / 7 günde bitiyor) |
+| Modeller | Deployment’lar ve her birine erişen anahtar sayısı | anahtarın erişimi (bir anahtarın kullanabildiği modeller), erişim grubu, etiket, sağlayıcı, mod, erişen takım |
+| Etiketler | Anahtar, takım ve model etiketleri; her biri kaç yerde kullanılıyor | kullanıldığı yer |
+| Takımlar, Kullanıcılar | Model erişimi, etiketler, anahtar ve üye sayıları | model erişimi, erişim kapsamı, etiket, takım, rol, durum |
+
+**Etkin model erişimi** LiteLLM’in istek anındaki kuralıyla hesaplanır: anahtarın kendi model listesi, takımının listesiyle (takımı yoksa sahibi kullanıcınınkiyle) kesiştirilir. Boş liste kısıtlama yok demektir; `*` ve `all-proxy-models` tüm modeller, erişim grubu adı o grubun modelleri, `openai/*` joker, `all-team-models` takımdan miras demektir. Unified access group’lar (`access_group_ids`) hesaba katılmaz.
+
+Veri, bir LiteLLM sayfası ilk açıldığında ve “Yenile”ye basıldığında çekilir; otomatik yenileme yoktur. Bir yükleme LiteLLM’e liste başına bir istek atar (sayfalı listelerde 100 kayıtta bir); yaklaşık 250 anahtarlık bir kurulumda ~7 istek. Harcama kayıtları (`/spend/logs`) bilerek gösterilmez. Enterprise gerektiren listeler hata vermeden boş kalır.
+
+LiteLLM sayfaları da Route’u görebilen herkese açıktır (bkz. [Ağ erişimi](#ağ-erişimi)): anahtar adları, etiketler, bütçeler ve anahtarların hash’leri görünür, ham anahtarlar görünmez.
 
 ## Performans
 
@@ -40,15 +60,16 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` içindeki `mlops-dashboa
 | `PROJECT_REFRESH_INTERVAL` | Proje JSON’unun yenilenme aralığı. |
 | `NEXUS_MANIFEST_URL_TEMPLATE` | `{namespace}` ve `{imageId}` içeren manifest URL şablonu. |
 | `IMAGE_CACHE_TTL`, `REGISTRY_CHECK_CONCURRENCY` | Nexus sonuç cache süresi ve aynı anda yapılabilecek kontrol sayısı. |
+| `LITELLM_URL`, `LITELLM_MASTER_KEY` | LiteLLM proxy adresi (ConfigMap) ve master key (Secret). İsteğe bağlıdır ama ikisi birlikte verilir; ikisi de boşsa LiteLLM sayfaları “ayarlı değil” uyarısı gösterir. `UPSTREAM_TIMEOUT` LiteLLM istekleri için de geçerlidir. |
 | `LLM_RUNTIME_IMAGE_KEYWORDS`, `ML_RUNTIME_IMAGE_KEYWORDS` | Virgülle ayrılmış ServingRuntime image anahtar kelimeleri. |
 | `GPU_RESOURCE_NAME` | GPU kaynak adı (ör. `nvidia.com/gpu`). |
 | `MIG_RESOURCE_PREFIX` | MIG dilimi kaynak öneki (ör. `nvidia.com/mig-`); kalan kısım profil adıdır (`1g.5gb`, `3g.20gb`). |
 | `CRONWORKFLOW_RESOURCE`, `WORKFLOW_RESOURCE`, `INFERENCE_SERVICE_RESOURCE`, `SERVING_RUNTIME_RESOURCE`, `LLM_INFERENCE_SERVICE_RESOURCE` | İzlenen API’ler, `group/version/resource` biçiminde. Cluster’daki CRD sürümü farklıysa buradan değiştirilir. |
 
-Azure PAT, manifestteki `mlops-dashboard-secrets` Secret’ının `AZURE_TOKEN` alanından okunur ve loglanmaz. `oc apply` öncesinde `<AZURE_PAT>` yerine token’ı yerel kopyanızda yazın; gerçek token’ı commit etmeyin. Manifesti her uyguladığınızda Secret dosyadaki değerle güncellenir. Token’ı dosyaya yazmak istemezseniz Secret bloğunu silip Secret’ı komutla oluşturabilirsiniz:
+Azure PAT ve LiteLLM master key, manifestteki `mlops-dashboard-secrets` Secret’ının `AZURE_TOKEN` ve `LITELLM_MASTER_KEY` alanlarından okunur ve loglanmaz. `oc apply` öncesinde `<AZURE_PAT>` ve `<LITELLM_MASTER_KEY>` yerine değerleri yerel kopyanızda yazın; gerçek token’ı commit etmeyin. Manifesti her uyguladığınızda Secret dosyadaki değerle güncellenir. Token’ı dosyaya yazmak istemezseniz Secret bloğunu silip Secret’ı komutla oluşturabilirsiniz:
 
 ```sh
-oc create secret generic mlops-dashboard-secrets --from-literal=AZURE_TOKEN=<AZURE_PAT> -n ml-sandbox
+oc create secret generic mlops-dashboard-secrets --from-literal=AZURE_TOKEN=<AZURE_PAT> --from-literal=LITELLM_MASTER_KEY=<LITELLM_MASTER_KEY> -n mlops-apps
 ```
 
 ### Proje JSON’u
@@ -76,11 +97,12 @@ cd web && npm ci && npm run dev    # http://localhost:5173
 
 # Testler ve build
 go test ./... -count=1
+npm test --prefix web
 npm run build --prefix web
-docker buildx build --platform linux/amd64 -t mustafa12/monitor:0.0.30 --push .
+docker buildx build --platform linux/amd64,linux/arm64 -t mustafa12/monitor:0.0.31 --push .
 ```
 
-`npm run dev`, Vite dev sunucusunda `/api/dashboard` isteğini `web/src/mock/demo.ts` içindeki deterministik dummy veriyle yanıtlar. Bu dosya yalnızca dev sunucusunda yüklenir, production bundle’a girmez.
+`npm run dev`, Vite dev sunucusunda `/api/dashboard` ve `/api/litellm` isteklerini `web/src/mock/` içindeki dummy veriyle yanıtlar. Bu dosya yalnızca dev sunucusunda yüklenir, production bundle’a girmez.
 
 Kod yapısı:
 
@@ -92,12 +114,13 @@ Kod yapısı:
 | `internal/batch` | CronWorkflow satırlarını, çalışma geçmişini ve image kontrollerini üretir. |
 | `internal/serving` | InferenceService/LLMInferenceService’leri LLM/ML/Custom Serve olarak sınıflandırır. |
 | `internal/registry` | Nexus manifest kontrolü ve TTL cache. |
-| `internal/dashboard` | Tek JSON uç noktası: `GET /api/dashboard`. |
-| `web/src` | React arayüzü: `pages/` (sayfalar), `components/` (tablo, KPI, grafikler), `lib/` (durum, format, polling, routing). |
+| `internal/dashboard` | Model dashboard’un tek JSON uç noktası: `GET /api/dashboard`. |
+| `internal/litellm` | LiteLLM’in tek JSON uç noktası: `GET /api/litellm` (listeleri paralel ve sayfa sayfa okur). |
+| `web/src` | React arayüzü: `pages/` (model dashboard sayfaları), `litellm/` (LiteLLM sayfaları ve erişim hesabı), `components/` (tablo, KPI, grafikler), `lib/` (durum, format, polling, routing). |
 
 ## OpenShift kurulumu
 
-Manifest, mevcut `ml-sandbox` projesine kurulur:
+Manifest, mevcut `mlops-apps` projesine kurulur:
 
 ```sh
 oc apply -f deploy/openshift.yaml

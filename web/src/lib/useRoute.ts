@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 
-export const PAGES = ['overview', 'llm', 'ml', 'custom', 'batch', 'projects'] as const
+export const PAGES = [
+  'overview', 'llm', 'ml', 'custom', 'batch', 'projects',
+  'litellm', 'litellm-keys', 'litellm-models', 'litellm-teams', 'litellm-users', 'litellm-tags',
+] as const
 export type Page = (typeof PAGES)[number]
 export type Route = { page: Page; namespace: string; filter: string }
 

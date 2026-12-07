@@ -1,0 +1,133 @@
+import type { LitellmResponse, RawDeployment, RawKey, RawTeam, RawUser } from './types'
+
+/** Every model on the proxy. */
+export const ALL = 'all'
+export type Access = typeof ALL | Set<string>
+
+export type KeyStatus = 'active' | 'blocked' | 'expired' | 'expiring'
+
+export type Key = RawKey & { access: Access; tags: string[]; status: KeyStatus; label: string }
+export type Team = RawTeam & { access: Access; tags: string[]; label: string }
+export type User = RawUser & { access: Access; label: string }
+export type Deployment = RawDeployment & { id: string; provider: string; groups: string[]; tags: string[]; keyCount: number }
+export type TagRow = { name: string; description?: string; routedModels: string[]; keys: number; deployments: number; teams: number }
+
+export type Litellm = {
+  generatedAt: string
+  errors: Record<string, string>
+  keys: Key[]
+  teams: Team[]
+  users: User[]
+  models: Deployment[]
+  tags: TagRow[]
+  modelNames: string[]
+  groups: string[]
+  team: Map<string, Team>
+  user: Map<string, User>
+}
+
+/**
+ * A models list as LiteLLM reads it: [] means no restriction at this level (null);
+ * "*" and "all-proxy-models" mean every model; an access group name means its models;
+ * "openai/*" is a wildcard; "all-team-models" inherits; "no-default-models" adds nothing.
+ */
+export function expand(list: string[] | undefined, groups: Map<string, Set<string>>, deployments: RawDeployment[]): Access | null {
+  if (!list?.length) return null
+  const out = new Set<string>()
+  for (const item of list) {
+    if (item === '*' || item === 'all-proxy-models') return ALL
+    if (item === 'all-team-models') return null
+    if (item === 'no-default-models') continue
+    const group = groups.get(item)
+    if (group) { group.forEach((name) => out.add(name)); continue }
+    if (item.endsWith('*')) {
+      const prefix = item.slice(0, -1)
+      for (const d of deployments) if (d.model_name.startsWith(prefix) || d.litellm_params.model.startsWith(prefix)) out.add(d.model_name)
+      continue
+    }
+    out.add(item)
+  }
+  return out
+}
+
+export function intersect(a: Access, b: Access): Access {
+  if (a === ALL) return b
+  if (b === ALL) return a
+  return new Set([...a].filter((name) => b.has(name)))
+}
+
+export const canUse = (access: Access, model: string) => access === ALL || access.has(model)
+
+const WEEK = 7 * 86_400_000
+
+export function keyStatus(key: RawKey, now: number): KeyStatus {
+  if (key.blocked) return 'blocked'
+  const expires = key.expires ? Date.parse(key.expires) : NaN
+  if (expires < now) return 'expired'
+  if (expires < now + WEEK) return 'expiring'
+  return 'active'
+}
+
+const uniq = (values: (string | null | undefined)[]) =>
+  [...new Set(values.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b, 'tr-TR'))
+
+/**
+ * Resolves each key's effective model access the way LiteLLM checks a request:
+ * the key's own list intersected with its team's (or, for a personal key, its owner's).
+ */
+export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
+  const groupMap = new Map<string, Set<string>>()
+  for (const d of raw.models) {
+    for (const g of d.model_info?.access_groups ?? []) {
+      if (!groupMap.has(g)) groupMap.set(g, new Set())
+      groupMap.get(g)!.add(d.model_name)
+    }
+  }
+  const access = (list?: string[]) => expand(list, groupMap, raw.models) ?? ALL
+
+  const teams: Team[] = raw.teams.map((t) => ({ ...t, access: access(t.models), tags: t.metadata?.tags ?? [], label: t.team_alias || t.team_id }))
+  const team = new Map(teams.map((t) => [t.team_id, t]))
+  const users: User[] = raw.users.map((u) => ({ ...u, access: access(u.models), label: u.user_email || u.user_alias || u.user_id }))
+  const user = new Map(users.map((u) => [u.user_id, u]))
+
+  const keys: Key[] = raw.keys.map((k) => {
+    const parent = (k.team_id && team.get(k.team_id)?.access) || (k.user_id && user.get(k.user_id)?.access) || ALL
+    const own = expand(k.models, groupMap, raw.models)
+    return {
+      ...k,
+      access: own === null ? parent : intersect(own, parent),
+      tags: uniq(k.metadata?.tags ?? []),
+      status: keyStatus(k, now),
+      label: k.key_alias || k.key_name || k.token.slice(0, 10),
+    }
+  })
+
+  const models: Deployment[] = raw.models.map((d, i) => ({
+    ...d,
+    id: d.model_info?.id || `${d.model_name}#${i}`,
+    provider: d.model_info?.litellm_provider || d.litellm_params.model.split('/')[0],
+    groups: d.model_info?.access_groups ?? [],
+    tags: d.litellm_params.tags ?? [],
+    keyCount: keys.filter((k) => canUse(k.access, d.model_name)).length,
+  }))
+
+  // Tags live in three places: the tag table, key/team metadata and model routing params.
+  const described = new Map(raw.tags.map((t) => [t.name, t]))
+  const tagNames = uniq([...described.keys(), ...keys.flatMap((k) => k.tags), ...teams.flatMap((t) => t.tags), ...models.flatMap((m) => m.tags)])
+  const tags: TagRow[] = tagNames.map((name) => ({
+    name,
+    description: described.get(name)?.description ?? undefined,
+    routedModels: described.get(name)?.models ?? [],
+    keys: keys.filter((k) => k.tags.includes(name)).length,
+    deployments: models.filter((m) => m.tags.includes(name)).length,
+    teams: teams.filter((t) => t.tags.includes(name)).length,
+  }))
+
+  return {
+    generatedAt: raw.generatedAt,
+    errors: raw.errors ?? {},
+    keys, teams, users, models, tags, team, user,
+    modelNames: uniq(raw.models.map((d) => d.model_name)),
+    groups: uniq([...groupMap.keys()]),
+  }
+}
