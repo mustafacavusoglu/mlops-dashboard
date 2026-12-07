@@ -1,210 +1,269 @@
-# Deploy into the existing mlops-apps project:
-#   oc apply -f deploy/openshift.yaml
-# Every environment-specific value lives in the ConfigMap below; the binary has
-# no built-in defaults and refuses to start if a key is missing.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: mlops-dashboard-config
-  namespace: mlops-apps
-data:
-  HTTP_ADDR: ":8080"
-  WEB_DIR: /app/web
-  UI_REFRESH_INTERVAL: 30s
-  # Resource links open here in a new tab.
-  OPENSHIFT_CONSOLE_URL: https://console-openshift-console.apps.CLUSTER.DOMAIN
-  UPSTREAM_TIMEOUT: 10s
-
-  # Project namespaces come from the keys of the project JSON in Azure Repos
-  # (PROJECT_NAME → project-name); everything else is read from the cluster.
-  AZURE_REPO_URL: https://dev.azure.com/ORG/PROJECT/_git/REPOSITORY
-  AZURE_REPO_BRANCH: main
-  AZURE_PROJECTS_PATH: /path/to/project.json
-  PROJECT_REFRESH_INTERVAL: 5m
-
-  # Batch image checks against Nexus. {namespace} and {imageId} are filled per image.
-  NEXUS_MANIFEST_URL_TEMPLATE: https://nexus.example.com/repository/docker-internal/v2/mlops/app-{namespace}/manifests/{imageId}
-  IMAGE_CACHE_TTL: 24h
-  REGISTRY_CHECK_CONCURRENCY: "4"
-
-  # Online models: InferenceServices are classified by their ServingRuntime image.
-  LLM_RUNTIME_IMAGE_KEYWORDS: vllm
-  ML_RUNTIME_IMAGE_KEYWORDS: triton
-  GPU_RESOURCE_NAME: nvidia.com/gpu
-  # MIG slices (mixed strategy), e.g. nvidia.com/mig-1g.5gb; the suffix is the profile.
-  MIG_RESOURCE_PREFIX: nvidia.com/mig-
-
-  # Watched APIs (group/version/resource), adjustable per cluster version.
-  CRONWORKFLOW_RESOURCE: argoproj.io/v1alpha1/cronworkflows
-  WORKFLOW_RESOURCE: argoproj.io/v1alpha1/workflows
-  INFERENCE_SERVICE_RESOURCE: serving.kserve.io/v1beta1/inferenceservices
-  SERVING_RUNTIME_RESOURCE: serving.kserve.io/v1alpha1/servingruntimes
-  LLM_INFERENCE_SERVICE_RESOURCE: serving.kserve.io/v1alpha1/llminferenceservices
-
-  # LiteLLM pages (read-only). The proxy's Service in this namespace; check with
-  # `oc get svc -n mlops-apps`. Leave this and LITELLM_MASTER_KEY empty to turn the pages off.
-  LITELLM_URL: http://litellm:4000
----
-# Azure Repos PAT used to read the project JSON. Replace the placeholder
-# locally before `oc apply`; never commit a real token. Re-applying this file
-# overwrites the value in the cluster with what is written here.
-apiVersion: v1
-kind: Secret
-metadata:
-  name: mlops-dashboard-secrets
-  namespace: mlops-apps
-type: Opaque
-stringData:
-  AZURE_TOKEN: "<AZURE_PAT>"
-  # LiteLLM master key; the server only sends GET requests with it and never passes it to the browser.
-  LITELLM_MASTER_KEY: "<LITELLM_MASTER_KEY>"
----
-apiVersion: v1
-kind: ServiceAccount
+# OpenShift Template: every environment-specific value is a parameter below.
+# Put one environment's values in a params file (see params.example.env) and run:
+#   oc process -f deploy/openshift.yaml --param-file=deploy/params.example.env | oc apply -f -
+# Secrets are not created here; they are referenced by name and key, so an
+# existing Secret (for example LiteLLM's own master key Secret) can be reused.
+apiVersion: template.openshift.io/v1
+kind: Template
 metadata:
   name: mlops-dashboard
-  namespace: mlops-apps
-automountServiceAccountToken: true
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: mlops-dashboard-reader
-rules:
-  - apiGroups:
-      - argoproj.io
-    resources:
-      - cronworkflows
-      - workflows
-    verbs:
-      - get
-      - list
-      - watch
-  - apiGroups:
-      - ""
-    resources:
-      - pods
-      - namespaces
-    verbs:
-      - get
-      - list
-      - watch
-  - apiGroups:
-      - serving.kserve.io
-    resources:
-      - inferenceservices
-      - servingruntimes
-      - llminferenceservices
-    verbs:
-      - get
-      - list
-      - watch
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: mlops-dashboard-reader
-subjects:
-  - kind: ServiceAccount
-    name: mlops-dashboard
-    namespace: mlops-apps
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: mlops-dashboard-reader
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: mlops-dashboard
-  namespace: mlops-apps
-  labels:
-    app.kubernetes.io/name: mlops-dashboard
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: mlops-dashboard
-  template:
+  annotations:
+    description: MLOps Monitor (model dashboard + LiteLLM, read-only)
+parameters:
+  # Where and what
+  - name: NAMESPACE
+    description: Project the app is installed into.
+    value: mlops-apps
+  - name: APP_NAME
+    description: Name of the Deployment, Service, Route, ServiceAccount and ConfigMap.
+    value: mlops-dashboard
+  - name: IMAGE
+    value: mustafa12/monitor:0.0.31
+  - name: IMAGE_PULL_POLICY
+    value: IfNotPresent
+  - name: REPLICAS
+    value: "1"
+  - name: ROUTE_HOST
+    description: Route host; empty lets OpenShift generate one.
+    value: ""
+  - name: CPU_REQUEST
+    value: 100m
+  - name: CPU_LIMIT
+    value: "1"
+  - name: MEMORY_REQUEST
+    value: 128Mi
+  - name: MEMORY_LIMIT
+    value: 512Mi
+
+  # Secrets (referenced, not created)
+  - name: AZURE_SECRET_NAME
+    description: Secret holding the Azure Repos PAT.
+    value: mlops-dashboard-secrets
+  - name: AZURE_SECRET_KEY
+    value: AZURE_TOKEN
+  - name: LITELLM_SECRET_NAME
+    description: Secret holding the LiteLLM master key (may be LiteLLM's own Secret).
+    value: mlops-dashboard-secrets
+  - name: LITELLM_SECRET_KEY
+    value: LITELLM_MASTER_KEY
+
+  # App settings (ConfigMap)
+  - name: OPENSHIFT_CONSOLE_URL
+    description: Resource links open here, e.g. https://console-openshift-console.apps.CLUSTER.DOMAIN
+    required: true
+  - name: UI_REFRESH_INTERVAL
+    value: 30s
+  - name: UPSTREAM_TIMEOUT
+    value: 10s
+  - name: AZURE_REPO_URL
+    description: e.g. https://dev.azure.com/ORG/PROJECT/_git/REPOSITORY
+    required: true
+  - name: AZURE_REPO_BRANCH
+    value: main
+  - name: AZURE_PROJECTS_PATH
+    description: Path of the project JSON in the repo.
+    required: true
+  - name: PROJECT_REFRESH_INTERVAL
+    value: 5m
+  - name: NEXUS_MANIFEST_URL_TEMPLATE
+    description: Must contain {namespace} and {imageId}.
+    required: true
+  - name: IMAGE_CACHE_TTL
+    value: 24h
+  - name: REGISTRY_CHECK_CONCURRENCY
+    value: "4"
+  - name: LLM_RUNTIME_IMAGE_KEYWORDS
+    value: vllm
+  - name: ML_RUNTIME_IMAGE_KEYWORDS
+    value: triton
+  - name: GPU_RESOURCE_NAME
+    value: nvidia.com/gpu
+  - name: MIG_RESOURCE_PREFIX
+    value: nvidia.com/mig-
+  - name: CRONWORKFLOW_RESOURCE
+    value: argoproj.io/v1alpha1/cronworkflows
+  - name: WORKFLOW_RESOURCE
+    value: argoproj.io/v1alpha1/workflows
+  - name: INFERENCE_SERVICE_RESOURCE
+    value: serving.kserve.io/v1beta1/inferenceservices
+  - name: SERVING_RUNTIME_RESOURCE
+    value: serving.kserve.io/v1alpha1/servingruntimes
+  - name: LLM_INFERENCE_SERVICE_RESOURCE
+    value: serving.kserve.io/v1alpha1/llminferenceservices
+  - name: LITELLM_URL
+    description: LiteLLM proxy address; empty turns the LiteLLM pages off.
+    value: http://litellm:4000
+objects:
+  - apiVersion: v1
+    kind: ConfigMap
     metadata:
+      name: ${APP_NAME}-config
+      namespace: ${NAMESPACE}
+    data:
+      HTTP_ADDR: ":8080"
+      WEB_DIR: /app/web
+      OPENSHIFT_CONSOLE_URL: ${OPENSHIFT_CONSOLE_URL}
+      UI_REFRESH_INTERVAL: ${UI_REFRESH_INTERVAL}
+      UPSTREAM_TIMEOUT: ${UPSTREAM_TIMEOUT}
+      AZURE_REPO_URL: ${AZURE_REPO_URL}
+      AZURE_REPO_BRANCH: ${AZURE_REPO_BRANCH}
+      AZURE_PROJECTS_PATH: ${AZURE_PROJECTS_PATH}
+      PROJECT_REFRESH_INTERVAL: ${PROJECT_REFRESH_INTERVAL}
+      NEXUS_MANIFEST_URL_TEMPLATE: ${NEXUS_MANIFEST_URL_TEMPLATE}
+      IMAGE_CACHE_TTL: ${IMAGE_CACHE_TTL}
+      REGISTRY_CHECK_CONCURRENCY: ${REGISTRY_CHECK_CONCURRENCY}
+      LLM_RUNTIME_IMAGE_KEYWORDS: ${LLM_RUNTIME_IMAGE_KEYWORDS}
+      ML_RUNTIME_IMAGE_KEYWORDS: ${ML_RUNTIME_IMAGE_KEYWORDS}
+      GPU_RESOURCE_NAME: ${GPU_RESOURCE_NAME}
+      MIG_RESOURCE_PREFIX: ${MIG_RESOURCE_PREFIX}
+      CRONWORKFLOW_RESOURCE: ${CRONWORKFLOW_RESOURCE}
+      WORKFLOW_RESOURCE: ${WORKFLOW_RESOURCE}
+      INFERENCE_SERVICE_RESOURCE: ${INFERENCE_SERVICE_RESOURCE}
+      SERVING_RUNTIME_RESOURCE: ${SERVING_RUNTIME_RESOURCE}
+      LLM_INFERENCE_SERVICE_RESOURCE: ${LLM_INFERENCE_SERVICE_RESOURCE}
+      LITELLM_URL: ${LITELLM_URL}
+
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: ${APP_NAME}
+      namespace: ${NAMESPACE}
+    automountServiceAccountToken: true
+
+  # Cluster-scoped, so the name includes the namespace to keep environments apart.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: ${APP_NAME}-${NAMESPACE}-reader
+    rules:
+      - apiGroups: [argoproj.io]
+        resources: [cronworkflows, workflows]
+        verbs: [get, list, watch]
+      - apiGroups: [""]
+        resources: [pods, namespaces]
+        verbs: [get, list, watch]
+      - apiGroups: [serving.kserve.io]
+        resources: [inferenceservices, servingruntimes, llminferenceservices]
+        verbs: [get, list, watch]
+
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: ${APP_NAME}-${NAMESPACE}-reader
+    subjects:
+      - kind: ServiceAccount
+        name: ${APP_NAME}
+        namespace: ${NAMESPACE}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: ${APP_NAME}-${NAMESPACE}-reader
+
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: ${APP_NAME}
+      namespace: ${NAMESPACE}
       labels:
-        app.kubernetes.io/name: mlops-dashboard
+        app.kubernetes.io/name: ${APP_NAME}
     spec:
-      serviceAccountName: mlops-dashboard
-      automountServiceAccountToken: true
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: dashboard
-          image: mustafa12/monitor:0.0.31
-          imagePullPolicy: IfNotPresent
-          envFrom:
-            - configMapRef:
-                name: mlops-dashboard-config
-            - secretRef:
-                name: mlops-dashboard-secrets
-          ports:
-            - name: http
-              containerPort: 8080
-              protocol: TCP
-          startupProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            periodSeconds: 5
-            failureThreshold: 24
-          readinessProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            periodSeconds: 10
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            periodSeconds: 20
-          resources:
-            requests:
-              cpu: 100m
-              memory: 128Mi
-            limits:
-              cpu: "1"
-              memory: 512Mi
+      replicas: ${{REPLICAS}}
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: ${APP_NAME}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: ${APP_NAME}
+        spec:
+          serviceAccountName: ${APP_NAME}
+          automountServiceAccountToken: true
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            capabilities:
-              drop:
-                - ALL
-      restartPolicy: Always
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: mlops-dashboard
-  namespace: mlops-apps
-spec:
-  selector:
-    app.kubernetes.io/name: mlops-dashboard
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
-      protocol: TCP
----
-apiVersion: route.openshift.io/v1
-kind: Route
-metadata:
-  name: mlops-dashboard
-  namespace: mlops-apps
-spec:
-  to:
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: dashboard
+              image: ${IMAGE}
+              imagePullPolicy: ${IMAGE_PULL_POLICY}
+              envFrom:
+                - configMapRef:
+                    name: ${APP_NAME}-config
+              env:
+                # Both optional: no Azure token means an anonymous read; no
+                # LiteLLM key with LITELLM_URL set stops startup with a clear error.
+                - name: AZURE_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: ${AZURE_SECRET_NAME}
+                      key: ${AZURE_SECRET_KEY}
+                      optional: true
+                - name: LITELLM_MASTER_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: ${LITELLM_SECRET_NAME}
+                      key: ${LITELLM_SECRET_KEY}
+                      optional: true
+              ports:
+                - name: http
+                  containerPort: 8080
+                  protocol: TCP
+              startupProbe:
+                httpGet:
+                  path: /healthz
+                  port: http
+                periodSeconds: 5
+                failureThreshold: 24
+              readinessProbe:
+                httpGet:
+                  path: /healthz
+                  port: http
+                periodSeconds: 10
+              livenessProbe:
+                httpGet:
+                  path: /healthz
+                  port: http
+                periodSeconds: 20
+              resources:
+                requests:
+                  cpu: ${CPU_REQUEST}
+                  memory: ${MEMORY_REQUEST}
+                limits:
+                  cpu: ${CPU_LIMIT}
+                  memory: ${MEMORY_LIMIT}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop: [ALL]
+          restartPolicy: Always
+
+  - apiVersion: v1
     kind: Service
-    name: mlops-dashboard
-  port:
-    targetPort: http
-  tls:
-    termination: edge
-    insecureEdgeTerminationPolicy: Redirect
+    metadata:
+      name: ${APP_NAME}
+      namespace: ${NAMESPACE}
+    spec:
+      selector:
+        app.kubernetes.io/name: ${APP_NAME}
+      ports:
+        - name: http
+          port: 8080
+          targetPort: http
+          protocol: TCP
+
+  - apiVersion: route.openshift.io/v1
+    kind: Route
+    metadata:
+      name: ${APP_NAME}
+      namespace: ${NAMESPACE}
+    spec:
+      host: ${ROUTE_HOST}
+      to:
+        kind: Service
+        name: ${APP_NAME}
+      port:
+        targetPort: http
+      tls:
+        termination: edge
+        insecureEdgeTerminationPolicy: Redirect

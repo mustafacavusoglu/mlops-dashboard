@@ -48,7 +48,7 @@ LiteLLM sayfaları da Route’u görebilen herkese açıktır (bkz. [Ağ erişim
 
 ## Konfigürasyon
 
-Ortama özgü bütün değerler `deploy/openshift.yaml` içindeki `mlops-dashboard-config` ConfigMap’inden `envFrom` ile gelir. Kodda varsayılan değer yoktur; eksik veya hatalı anahtarlar açılışta tek bir hata mesajında listelenir ve servis başlamaz.
+Ortama özgü bütün değerler `deploy/openshift.yaml` OpenShift Template’inin parametreleridir; template bunları `<APP_NAME>-config` ConfigMap’ine yazar, uygulama da `envFrom` ile okur. Kodda varsayılan değer yoktur; eksik veya hatalı anahtarlar açılışta tek bir hata mesajında listelenir ve servis başlamaz.
 
 | Anahtar | Açıklama |
 |---|---|
@@ -66,7 +66,7 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` içindeki `mlops-dashboa
 | `MIG_RESOURCE_PREFIX` | MIG dilimi kaynak öneki (ör. `nvidia.com/mig-`); kalan kısım profil adıdır (`1g.5gb`, `3g.20gb`). |
 | `CRONWORKFLOW_RESOURCE`, `WORKFLOW_RESOURCE`, `INFERENCE_SERVICE_RESOURCE`, `SERVING_RUNTIME_RESOURCE`, `LLM_INFERENCE_SERVICE_RESOURCE` | İzlenen API’ler, `group/version/resource` biçiminde. Cluster’daki CRD sürümü farklıysa buradan değiştirilir. |
 
-Azure PAT ve LiteLLM master key, manifestteki `mlops-dashboard-secrets` Secret’ının `AZURE_TOKEN` ve `LITELLM_MASTER_KEY` alanlarından okunur ve loglanmaz. `oc apply` öncesinde `<AZURE_PAT>` ve `<LITELLM_MASTER_KEY>` yerine değerleri yerel kopyanızda yazın; gerçek token’ı commit etmeyin. Manifesti her uyguladığınızda Secret dosyadaki değerle güncellenir. Token’ı dosyaya yazmak istemezseniz Secret bloğunu silip Secret’ı komutla oluşturabilirsiniz:
+Azure PAT ve LiteLLM master key Secret’tan okunur ve loglanmaz. Template Secret oluşturmaz, adına ve anahtarına göre başvurur (`AZURE_SECRET_NAME`/`AZURE_SECRET_KEY`, `LITELLM_SECRET_NAME`/`LITELLM_SECRET_KEY`). Böylece LiteLLM’in kendi master key Secret’ı da doğrudan kullanılabilir. Ayrı bir Secret istenirse:
 
 ```sh
 oc create secret generic mlops-dashboard-secrets --from-literal=AZURE_TOKEN=<AZURE_PAT> --from-literal=LITELLM_MASTER_KEY=<LITELLM_MASTER_KEY> -n mlops-apps
@@ -120,13 +120,52 @@ Kod yapısı:
 
 ## OpenShift kurulumu
 
-Manifest, mevcut `mlops-apps` projesine kurulur:
+`deploy/openshift.yaml` bir OpenShift Template’idir; ortama özgü her şey (namespace, uygulama adı, image, Route host, kaynak limitleri, Secret adları ve anahtarları, LiteLLM adresi, ConfigMap ayarları) parametredir. Parametrelerin listesi ve varsayılanları template’in başındadır. Her ortam için `deploy/params.example.env` dosyasını kopyalayıp değerleri yazın:
 
 ```sh
-oc apply -f deploy/openshift.yaml
+oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc apply -f -
 ```
 
-ConfigMap değerlerini kurumunuza göre güncelleyin. Deployment `/healthz` ile probe edilir, `:8080` portunda API ve arayüzü aynı origin’den sunar ve Route üzerinden TLS edge ile yayınlanır.
+### Parametreler
+
+| Parametre | Varsayılan | Açıklama |
+|---|---|---|
+| `NAMESPACE` | `mlops-apps` | Kurulacağı proje (namespace). |
+| `APP_NAME` | `mlops-dashboard` | Deployment, Service, Route, ServiceAccount adı; ConfigMap `<APP_NAME>-config` olur. |
+| `IMAGE` | `mustafa12/monitor:0.0.31` | Çalıştırılacak image. |
+| `IMAGE_PULL_POLICY` | `IfNotPresent` | Image çekme politikası. |
+| `REPLICAS` | `1` | Pod sayısı. |
+| `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
+| `CPU_REQUEST` | `100m` | CPU isteği. |
+| `CPU_LIMIT` | `1` | CPU limiti. |
+| `MEMORY_REQUEST` | `128Mi` | Bellek isteği. |
+| `MEMORY_LIMIT` | `512Mi` | Bellek limiti. |
+| `AZURE_SECRET_NAME` | `mlops-dashboard-secrets` | Azure PAT’in bulunduğu Secret. |
+| `AZURE_SECRET_KEY` | `AZURE_TOKEN` | O Secret’taki anahtar adı. |
+| `LITELLM_SECRET_NAME` | `mlops-dashboard-secrets` | LiteLLM master key’in bulunduğu Secret (LiteLLM’in kendi Secret’ı olabilir). |
+| `LITELLM_SECRET_KEY` | `LITELLM_MASTER_KEY` | O Secret’taki anahtar adı. |
+| `OPENSHIFT_CONSOLE_URL` | **zorunlu** | OpenShift console adresi (kaynak linkleri). |
+| `UI_REFRESH_INTERVAL` | `30s` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `UPSTREAM_TIMEOUT` | `10s` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `AZURE_REPO_URL` | **zorunlu** | Proje JSON’unun bulunduğu Azure Repos adresi. |
+| `AZURE_REPO_BRANCH` | `main` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `AZURE_PROJECTS_PATH` | **zorunlu** | Repodaki proje JSON yolu. |
+| `PROJECT_REFRESH_INTERVAL` | `5m` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `NEXUS_MANIFEST_URL_TEMPLATE` | **zorunlu** | `{namespace}` ve `{imageId}` içeren Nexus manifest URL şablonu. |
+| `IMAGE_CACHE_TTL` | `24h` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `REGISTRY_CHECK_CONCURRENCY` | `4` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `LLM_RUNTIME_IMAGE_KEYWORDS` | `vllm` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `ML_RUNTIME_IMAGE_KEYWORDS` | `triton` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `GPU_RESOURCE_NAME` | `nvidia.com/gpu` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `MIG_RESOURCE_PREFIX` | `nvidia.com/mig-` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `CRONWORKFLOW_RESOURCE` | `argoproj.io/v1alpha1/cronworkflows` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `WORKFLOW_RESOURCE` | `argoproj.io/v1alpha1/workflows` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `INFERENCE_SERVICE_RESOURCE` | `serving.kserve.io/v1beta1/inferenceservices` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `SERVING_RUNTIME_RESOURCE` | `serving.kserve.io/v1alpha1/servingruntimes` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `LLM_INFERENCE_SERVICE_RESOURCE` | `serving.kserve.io/v1alpha1/llminferenceservices` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `LITELLM_URL` | `http://litellm:4000` | LiteLLM proxy adresi; boşsa LiteLLM sayfaları kapalı. |
+
+Aynı liste `oc process --parameters -f deploy/openshift.yaml` ile de görülür. Zorunlu olanlar (`OPENSHIFT_CONSOLE_URL`, `AZURE_REPO_URL`, `AZURE_PROJECTS_PATH`, `NEXUS_MANIFEST_URL_TEMPLATE`) verilmezse `oc process` hata verir. ClusterRole cluster genelinde olduğu için adı `<APP_NAME>-<NAMESPACE>-reader` biçimindedir; aynı cluster’da birden çok ortam çakışmaz. Deployment `/healthz` ile probe edilir, `:8080` portunda API ve arayüzü aynı origin’den sunar ve Route üzerinden TLS edge ile yayınlanır.
 
 ### RBAC
 
