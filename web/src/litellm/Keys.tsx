@@ -3,7 +3,7 @@ import { DetailList } from '../components/DetailList'
 import { StatusBadge } from '../components/StatusBadge'
 import { formatDateTime, formatRelative } from '../lib/format'
 import type { Navigate } from '../lib/useRoute'
-import type { Key, Litellm } from './access'
+import { modelLimits, type Key, type Litellm } from './access'
 import { AccessCell, Chips, limits, listOf, ModelList, money } from './cells'
 import { modelFilter, NONE, scopeFilter, tagFilter, teamOptions, type FilterDef } from './filters'
 import { ListPage } from './ListPage'
@@ -55,6 +55,7 @@ export function Keys({ lite, filter, navigate }: { lite: Litellm; filter: string
       ['Kullanıcı', userName(k.user_id)],
       ['Harcama / bütçe', `${money(k.spend)} / ${money(k.max_budget)}${k.budget_duration ? ` · ${k.budget_duration}` : ''}`],
       ['Limitler', limits(k)],
+      ['Model başına limit', listOf(modelLimits(k.metadata), 'model'), 'wide'],
       ['Bitiş', k.expires ? formatDateTime(k.expires) : 'Süresiz'],
       ['Son kullanım', formatDateTime(k.last_active ?? undefined)],
       ['Oluşturan', k.created_by],

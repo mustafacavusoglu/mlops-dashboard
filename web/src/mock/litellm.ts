@@ -26,6 +26,9 @@ export function createDemoLitellm(now: Date): LitellmResponse {
       deployment('claude-sonnet', 'anthropic/claude-sonnet-4-5', ['premium']),
       deployment('qwen3-32b', 'hosted_vllm/qwen3-32b', ['onprem'], ['onprem']),
       deployment('bge-m3', 'hosted_vllm/bge-m3', ['onprem'], [], 'embedding'),
+      // Two deployments of one name, told apart by routing tags; the tag table names the model.
+      deployment('qwen3.6', 'hosted_vllm/qwen3.6', [], ['default']),
+      { ...deployment('qwen3.6', 'hosted_vllm/qwen3.6-ocai', [], ['ocaiprd3']), model_info: { id: 'id-qwen3.6-ocai', mode: 'chat' } },
     ],
     teams: [
       { team_id: 't-kredi', team_alias: 'kredi-skor', models: ['onprem'], metadata: { tags: ['prod'] }, members_count: 3, created_at: at(-90) },
@@ -40,7 +43,7 @@ export function createDemoLitellm(now: Date): LitellmResponse {
     keys: [
       key('kredi-batch', { team_id: 't-kredi', user_id: 'u-ayse', metadata: { tags: ['prod', 'batch'] }, last_active: at(-0.1) }),
       key('kredi-dev', { team_id: 't-kredi', models: ['qwen3-32b'], metadata: { tags: ['dev'] }, expires: at(3) }),
-      key('chatbot-prod', { team_id: 't-chatbot', models: ['gpt-4o', 'claude-sonnet'], metadata: { tags: ['prod', 'chat'] }, tpm_limit: 100_000, rpm_limit: 600, last_active: at(-0.01) }),
+      key('chatbot-prod', { team_id: 't-chatbot', models: ['gpt-4o', 'claude-sonnet'], metadata: { tags: ['prod', 'chat'], model_rpm_limit: { 'gpt-4o': 60, 'claude-sonnet': 30 }, model_tpm_limit: { 'gpt-4o': 20_000 } }, tpm_limit: 100_000, rpm_limit: 600, last_active: at(-0.01) }),
       key('chatbot-embed', { team_id: 't-chatbot', models: ['bge-m3'], metadata: { tags: ['prod'] } }),
       key('lab-sandbox', { team_id: 't-lab', metadata: { tags: ['dev'] }, max_budget: 50, spend: 41.2 }),
       key('mehmet-kisisel', { user_id: 'u-mehmet' }),
@@ -48,7 +51,7 @@ export function createDemoLitellm(now: Date): LitellmResponse {
       key('gecici-demo', { models: ['gpt-4o-mini'], expires: at(-2) }),
       key('platform-admin', { user_id: 'u-admin', models: ['all-proxy-models'] }),
     ],
-    // 'ocaiprd3' exists only in the tag table (by model id), as LiteLLM's tag screen leaves it.
-    tags: [{ name: 'prod', description: 'Canlı trafik', models: ['gpt-4o'] }, { name: 'ocaiprd3', models: ['id-claude-sonnet', 'id-qwen3-32b'] }],
+    // 'ocaiprd3' is on claude-sonnet only through the tag table (by id), as LiteLLM's tag screen leaves it.
+    tags: [{ name: 'prod', description: 'Canlı trafik', models: ['gpt-4o'] }, { name: 'ocaiprd3', models: ['id-claude-sonnet', 'qwen3.6'] }],
   }
 }

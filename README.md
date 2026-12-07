@@ -33,7 +33,7 @@ LiteLLM proxy’sini master key ile **salt okunur** gösterir: sunucu LiteLLM’
 
 **Etkin model erişimi** LiteLLM’in istek anındaki kuralıyla hesaplanır: anahtarın kendi model listesi, takımının listesiyle (takımı yoksa sahibi kullanıcınınkiyle) kesiştirilir. Boş liste kısıtlama yok demektir; `*` ve `all-proxy-models` tüm modeller, erişim grubu adı o grubun modelleri, `all-team-models` takımdan miras demektir. Kullanıcıda `no-default-models` varsa kişisel anahtarları hiçbir modeli kullanamaz. Kısıtlı bir anahtar ya da takım, unified access group’larındaki (`access_group_ids`, `/v1/access_group`) modelleri de kullanır. `openai/*` gibi bir joker, LiteLLM’deki gibi modelin adına uygulanır: ad `openai/...` ile başlıyorsa ya da LiteLLM’in model kayıtlarında tanınan bir adsa (ör. `gpt-4o`) eşleşir; `embed` gibi takma adlar eşleşmez.
 
-Modellerdeki **etiketler**, modelin kendi `tags` alanı ile LiteLLM’in Tag ekranında o modele atanmış etiketlerin birleşimidir (Tag ekranı düzenlemeleri modelin alanına yazılmaz). İsteklerle gelen dinamik harcama etiketleri (`User-Agent: ...` gibi) yalnızca bir anahtar, takım veya modelde kullanılıyorsa listelenir. **Erişen takım**, takımın model erişiminden hesaplanır (LiteLLM’in `access_via_team_ids` alanı yalnızca çağıranın kendi takımlarını içerir).
+Modellerdeki **etiketler**, LiteLLM’in yönlendirmede kullandığı modelin kendi `tags` alanıdır (`litellm_params.tags`). Kendi etiketi olmayan bir modelde, LiteLLM’in Tag ekranında o modele atanmış etiketler gösterilir (Tag ekranı düzenlemeleri modelin alanına yazılmaz). Tag ekranında model adıyla seçim, o adı taşıyan tüm deployment’ları kapsar; bu yüzden aynı adlı iki deployment’tan biri `default` ise o, kendi etiketiyle kalır. İsteklerle gelen dinamik harcama etiketleri (`User-Agent: ...` gibi) yalnızca bir anahtar, takım veya modelde kullanılıyorsa listelenir. **Erişen takım**, takımın model erişiminden hesaplanır (LiteLLM’in `access_via_team_ids` alanı yalnızca çağıranın kendi takımlarını içerir).
 
 Veri, bir LiteLLM sayfası ilk açıldığında ve “Yenile”ye basıldığında çekilir; otomatik yenileme yoktur. Bir yükleme LiteLLM’e liste başına bir istek atar (sayfalı listelerde 100 kayıtta bir); yaklaşık 250 anahtarlık bir kurulumda ~8 istek. `/v1/access_group` olmayan eski LiteLLM sürümlerinde o liste hatasız boş kalır. Harcama kayıtları (`/spend/logs`) bilerek gösterilmez. Enterprise gerektiren listeler hata vermeden boş kalır.
 
@@ -101,7 +101,7 @@ cd web && npm ci && npm run dev    # http://localhost:5173
 go test ./... -count=1
 npm test --prefix web
 npm run build --prefix web
-docker buildx build --platform linux/amd64,linux/arm64 -t mustafa12/monitor:0.0.34 --push .
+docker buildx build --platform linux/amd64,linux/arm64 -t mustafa12/monitor:0.0.35 --push .
 ```
 
 `npm run dev`, Vite dev sunucusunda `/api/dashboard` ve `/api/litellm` isteklerini `web/src/mock/` içindeki dummy veriyle yanıtlar. Bu dosya yalnızca dev sunucusunda yüklenir, production bundle’a girmez.
@@ -134,7 +134,7 @@ oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc app
 |---|---|---|
 | `NAMESPACE` | `mlops-apps` | Kurulacağı proje (namespace). |
 | `APP_NAME` | `mlops-dashboard` | Deployment, Service, Route, ServiceAccount adı; ConfigMap `<APP_NAME>-config` olur. |
-| `IMAGE` | `mustafa12/monitor:0.0.34` | Çalıştırılacak image. |
+| `IMAGE` | `mustafa12/monitor:0.0.35` | Çalıştırılacak image. |
 | `IMAGE_PULL_POLICY` | `IfNotPresent` | Image çekme politikası. |
 | `REPLICAS` | `1` | Pod sayısı. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |

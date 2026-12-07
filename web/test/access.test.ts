@@ -1,6 +1,6 @@
 // Run: npm test  (node strips the types; no test framework needed)
 import assert from 'node:assert/strict'
-import { ALL, expand, prepare, type Access } from '../src/litellm/access.ts'
+import { ALL, expand, modelLimits, prepare, type Access } from '../src/litellm/access.ts'
 import { createDemoLitellm } from '../src/mock/litellm.ts'
 
 const now = new Date('2026-12-07T12:00:00Z')
@@ -28,13 +28,16 @@ assert.equal(lite.models.find((m) => m.model_name === 'bge-m3')!.keyCount, 5)
 
 const prod = lite.tags.find((t) => t.name === 'prod')!
 assert.deepEqual([prod.keys, prod.deployments, prod.teams], [3, 1, 2])
-assert.deepEqual(lite.tags.map((t) => t.name), ['batch', 'chat', 'cheap', 'dev', 'ocaiprd3', 'onprem', 'prod'])
+assert.deepEqual(lite.tags.map((t) => t.name), ['batch', 'chat', 'cheap', 'default', 'dev', 'ocaiprd3', 'onprem', 'prod'])
 
-// a tag assigned only in the tag table (by model id) still tags the model
-assert.deepEqual(lite.models.filter((m) => m.tags.includes('ocaiprd3')).map((m) => m.model_name), ['claude-sonnet', 'qwen3-32b'])
-assert.deepEqual(lite.models.find((m) => m.model_name === 'qwen3-32b')!.tags, ['ocaiprd3', 'onprem'])
+// a tag only in the tag table tags a model without routing tags of its own (claude-sonnet);
+// routing tags win, so the "default" qwen3.6 stays out though the table names qwen3.6
+const ocaiModels = lite.models.filter((m) => m.tags.includes('ocaiprd3'))
+assert.deepEqual(ocaiModels.map((m) => m.id), ['id-claude-sonnet', 'id-qwen3.6-ocai'])
+assert.deepEqual(lite.models.find((m) => m.id === 'id-qwen3.6')!.tags, ['default'])
+assert.deepEqual(lite.models.find((m) => m.model_name === 'qwen3-32b')!.tags, ['onprem'])
 const ocai = lite.tags.find((t) => t.name === 'ocaiprd3')!
-assert.deepEqual([ocai.deployments, ocai.routedModels], [2, ['claude-sonnet', 'qwen3-32b']])
+assert.deepEqual([ocai.deployments, ocai.routedModels], [2, ['claude-sonnet', 'qwen3.6']])
 
 const raw = createDemoLitellm(now).models
 assert.deepEqual(names(expand(['openai/*'], new Map(), raw)!), ['gpt-4o', 'gpt-4o-mini'])
@@ -73,3 +76,7 @@ assert.deepEqual(access('k3'), [])
 assert.deepEqual(mini.models.map((m) => [m.model_name, m.teams]), [['gpt-4o', ['t1']], ['embed', ['t1']], ['qwen', []]])
 
 console.log('access.test: ok')
+
+// per-model limits from key metadata, merged by model
+assert.deepEqual(modelLimits(key('chatbot-prod').metadata), ['claude-sonnet · RPM 30', 'gpt-4o · RPM 60 · TPM 20.000'])
+assert.deepEqual(modelLimits(key('kredi-dev').metadata), [])

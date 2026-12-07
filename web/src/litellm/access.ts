@@ -127,8 +127,10 @@ export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
     }
   })
 
-  // LiteLLM's tag screen keeps a tag's models (ids or names) in the tag table and does not
-  // always write the tag onto the model (edits never do; config.yaml models can't be written).
+  // LiteLLM routes by litellm_params.tags only. Its tag screen also keeps a tag's models (ids or
+  // names) in the tag table without always writing them onto the model (edits never do;
+  // config.yaml models can't be written), so the table fills in only for a model with no tags of
+  // its own. A name there covers every deployment of that name, even one tagged otherwise.
   const tableTags = (d: RawDeployment) => raw.tags
     .filter((t) => t.models?.some((m) => m === d.model_info?.id || m === d.model_name))
     .map((t) => t.name)
@@ -137,7 +139,7 @@ export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
     id: d.model_info?.id || `${d.model_name}#${i}`,
     provider: d.model_info?.litellm_provider || d.litellm_params.model.split('/')[0],
     groups: d.model_info?.access_groups ?? [],
-    tags: uniq([...(d.litellm_params.tags ?? []), ...tableTags(d)]),
+    tags: uniq(d.litellm_params.tags?.length ? d.litellm_params.tags : tableTags(d)),
     keyCount: keys.filter((k) => canUse(k.access, d.model_name)).length,
     // model_info.access_via_team_ids only covers the caller's own teams, so team reach is computed here.
     teams: d.model_info?.team_id ? [d.model_info.team_id] : teams.filter((t) => canUse(t.access, d.model_name)).map((t) => t.team_id),
@@ -166,3 +168,13 @@ export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
     groups: uniq([...groupMap.keys()]),
   }
 }
+
+/** Per-model limits LiteLLM keeps in metadata.model_rpm_limit / model_tpm_limit ({ model: n }). */
+export function modelLimits(metadata?: Record<string, unknown> | null) {
+  const rpm = (metadata?.model_rpm_limit ?? {}) as Record<string, number>
+  const tpm = (metadata?.model_tpm_limit ?? {}) as Record<string, number>
+  return [...new Set([...Object.keys(rpm), ...Object.keys(tpm)])].sort().map((model) =>
+    [model, rpm[model] != null && `RPM ${fmt(Number(rpm[model]))}`, tpm[model] != null && `TPM ${fmt(Number(tpm[model]))}`].filter(Boolean).join(' · '))
+}
+
+const fmt = (n: number) => n.toLocaleString('tr-TR')
