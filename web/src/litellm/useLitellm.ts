@@ -39,7 +39,8 @@ export function useLitellm(active: boolean) {
       void refresh()
     }
   }, [active, refresh])
-  useEffect(() => () => controller.current?.abort(), [])
+  // Unmount (or React StrictMode's dev re-mount) cancels the load, so the next mount starts it again.
+  useEffect(() => () => { controller.current?.abort(); started.current = false }, [])
 
   return { data, error, loading, refresh }
 }

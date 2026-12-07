@@ -45,6 +45,7 @@ export function createDemoLitellm(now: Date): LitellmResponse {
       key('gecici-demo', { models: ['gpt-4o-mini'], expires: at(-2) }),
       key('platform-admin', { user_id: 'u-admin', models: ['all-proxy-models'] }),
     ],
-    tags: [{ name: 'prod', description: 'Canlı trafik', models: ['gpt-4o'] }],
+    // 'ocaiprd3' exists only in the tag table (by model id), as LiteLLM's tag screen leaves it.
+    tags: [{ name: 'prod', description: 'Canlı trafik', models: ['gpt-4o'] }, { name: 'ocaiprd3', models: ['id-claude-sonnet', 'id-qwen3-32b'] }],
   }
 }

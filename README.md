@@ -99,7 +99,7 @@ cd web && npm ci && npm run dev    # http://localhost:5173
 go test ./... -count=1
 npm test --prefix web
 npm run build --prefix web
-docker buildx build --platform linux/amd64,linux/arm64 -t mustafa12/monitor:0.0.31 --push .
+docker buildx build --platform linux/amd64,linux/arm64 -t mustafa12/monitor:0.0.32 --push .
 ```
 
 `npm run dev`, Vite dev sunucusunda `/api/dashboard` ve `/api/litellm` isteklerini `web/src/mock/` içindeki dummy veriyle yanıtlar. Bu dosya yalnızca dev sunucusunda yüklenir, production bundle’a girmez.
@@ -132,7 +132,7 @@ oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc app
 |---|---|---|
 | `NAMESPACE` | `mlops-apps` | Kurulacağı proje (namespace). |
 | `APP_NAME` | `mlops-dashboard` | Deployment, Service, Route, ServiceAccount adı; ConfigMap `<APP_NAME>-config` olur. |
-| `IMAGE` | `mustafa12/monitor:0.0.31` | Çalıştırılacak image. |
+| `IMAGE` | `mustafa12/monitor:0.0.32` | Çalıştırılacak image. |
 | `IMAGE_PULL_POLICY` | `IfNotPresent` | Image çekme politikası. |
 | `REPLICAS` | `1` | Pod sayısı. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |

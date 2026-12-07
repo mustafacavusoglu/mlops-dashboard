@@ -28,7 +28,13 @@ assert.equal(lite.models.find((m) => m.model_name === 'bge-m3')!.keyCount, 5)
 
 const prod = lite.tags.find((t) => t.name === 'prod')!
 assert.deepEqual([prod.keys, prod.deployments, prod.teams], [3, 1, 2])
-assert.deepEqual(lite.tags.map((t) => t.name), ['batch', 'chat', 'cheap', 'dev', 'onprem', 'prod'])
+assert.deepEqual(lite.tags.map((t) => t.name), ['batch', 'chat', 'cheap', 'dev', 'ocaiprd3', 'onprem', 'prod'])
+
+// a tag assigned only in the tag table (by model id) still tags the model
+assert.deepEqual(lite.models.filter((m) => m.tags.includes('ocaiprd3')).map((m) => m.model_name), ['claude-sonnet', 'qwen3-32b'])
+assert.deepEqual(lite.models.find((m) => m.model_name === 'qwen3-32b')!.tags, ['ocaiprd3', 'onprem'])
+const ocai = lite.tags.find((t) => t.name === 'ocaiprd3')!
+assert.deepEqual([ocai.deployments, ocai.routedModels], [2, ['claude-sonnet', 'qwen3-32b']])
 
 const raw = createDemoLitellm(now).models
 assert.deepEqual(names(expand(['openai/*'], new Map(), raw)!), ['gpt-4o', 'gpt-4o-mini'])

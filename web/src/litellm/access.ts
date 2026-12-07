@@ -102,14 +102,20 @@ export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
     }
   })
 
+  // LiteLLM's tag screen keeps a tag's models (ids or names) in the tag table and does not
+  // always write the tag onto the model (edits never do; config.yaml models can't be written).
+  const tableTags = (d: RawDeployment) => raw.tags
+    .filter((t) => t.models?.some((m) => m === d.model_info?.id || m === d.model_name))
+    .map((t) => t.name)
   const models: Deployment[] = raw.models.map((d, i) => ({
     ...d,
     id: d.model_info?.id || `${d.model_name}#${i}`,
     provider: d.model_info?.litellm_provider || d.litellm_params.model.split('/')[0],
     groups: d.model_info?.access_groups ?? [],
-    tags: d.litellm_params.tags ?? [],
+    tags: uniq([...(d.litellm_params.tags ?? []), ...tableTags(d)]),
     keyCount: keys.filter((k) => canUse(k.access, d.model_name)).length,
   }))
+  const modelName = (idOrName: string) => models.find((m) => m.id === idOrName)?.model_name ?? idOrName
 
   // Tags live in three places: the tag table, key/team metadata and model routing params.
   const described = new Map(raw.tags.map((t) => [t.name, t]))
@@ -117,7 +123,7 @@ export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
   const tags: TagRow[] = tagNames.map((name) => ({
     name,
     description: described.get(name)?.description ?? undefined,
-    routedModels: described.get(name)?.models ?? [],
+    routedModels: uniq((described.get(name)?.models ?? []).map(modelName)),
     keys: keys.filter((k) => k.tags.includes(name)).length,
     deployments: models.filter((m) => m.tags.includes(name)).length,
     teams: teams.filter((t) => t.tags.includes(name)).length,
