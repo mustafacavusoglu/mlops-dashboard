@@ -4,7 +4,7 @@ import { StatusBadge } from '../components/StatusBadge'
 import { formatDateTime, formatRelative } from '../lib/format'
 import type { Navigate } from '../lib/useRoute'
 import type { Key, Litellm } from './access'
-import { AccessCell, accessText, Chips, limits, money } from './cells'
+import { AccessCell, Chips, limits, listOf, ModelList, money } from './cells'
 import { modelFilter, NONE, scopeFilter, tagFilter, teamOptions, type FilterDef } from './filters'
 import { ListPage } from './ListPage'
 
@@ -38,7 +38,7 @@ export function Keys({ lite, filter, navigate }: { lite: Litellm; filter: string
     { key: 'team', header: 'Takım', sortValue: (k) => teamName(k.team_id) ?? '', render: (k) => teamName(k.team_id) ?? <span className="muted">—</span> },
     { key: 'user', header: 'Kullanıcı', sortValue: (k) => userName(k.user_id) ?? '', render: (k) => userName(k.user_id) ?? <span className="muted">—</span>, secondary: true },
     { key: 'access', header: 'Model erişimi', sortValue: (k) => (k.access === 'all' ? 1e9 : k.access.size), render: (k) => <AccessCell access={k.access} /> },
-    { key: 'tags', header: 'Etiketler', sortValue: (k) => k.tags.join(), render: (k) => <Chips items={k.tags} /> },
+    { key: 'tags', header: 'Etiketler', sortValue: (k) => k.tags.join(), render: (k) => <Chips items={k.tags} kind="tag" /> },
     { key: 'status', header: 'Durum', sortValue: (k) => STATUS_ORDER[k.status], render: (k) => <StatusBadge value={k.status} /> },
     { key: 'active', header: 'Son kullanım', sortValue: (k) => k.last_active ?? '', render: (k) => formatRelative(k.last_active ?? undefined), secondary: true },
     { key: 'created', header: 'Oluşturulma', sortValue: (k) => k.created_at ?? '', render: (k) => formatDateTime(k.created_at), secondary: true },
@@ -48,9 +48,9 @@ export function Keys({ lite, filter, navigate }: { lite: Litellm; filter: string
     rowKey={(k) => k.token} filter={filter} navigate={navigate} empty="Bu filtrelerle eşleşen anahtar yok." initialSort={{ key: 'name', direction: 1 }}
     search={(k) => [k.label, k.key_name, k.token, teamName(k.team_id), userName(k.user_id), ...k.tags]}
     detail={(k) => <DetailList items={[
-      ['Etkin model erişimi', accessText(k.access)],
-      ['Anahtarın model listesi', k.models?.length ? k.models.join(', ') : 'Boş (takımdan / sahibinden gelir)'],
-      ['Etiketler', k.tags.join(', ') || undefined],
+      ['Etkin model erişimi', <AccessCell key="a" access={k.access} layout="wrap" />, 'wide'],
+      ['Anahtarın model listesi', <ModelList key="m" models={k.models} empty="Boş (takımdan / sahibinden gelir)" />, 'wide'],
+      ['Etiketler', listOf(k.tags, 'tag'), 'wide'],
       ['Takım', teamName(k.team_id)],
       ['Kullanıcı', userName(k.user_id)],
       ['Harcama / bütçe', `${money(k.spend)} / ${money(k.max_budget)}${k.budget_duration ? ` · ${k.budget_duration}` : ''}`],
