@@ -41,4 +41,35 @@ assert.deepEqual(names(expand(['openai/*'], new Map(), raw)!), ['gpt-4o', 'gpt-4
 assert.deepEqual(names(expand(['no-default-models'], new Map(), raw)!), [])
 assert.equal(expand([], new Map(), raw), null)
 
+// dynamic spend tags (models: null) show only where something uses them, without LiteLLM's boilerplate
+const spend = prepare({ ...createDemoLitellm(now), tags: [{ name: 'User-Agent: curl', models: null, description: 'just a spend tag' }, { name: 'dev', models: null, description: 'just a spend tag' }] }, now.getTime())
+assert.ok(!spend.tags.some((t) => t.name === 'User-Agent: curl'))
+assert.equal(spend.tags.find((t) => t.name === 'dev')!.description, undefined)
+
+// Cases checked against a real LiteLLM proxy (one request per key x model).
+const dep = (name: string, model: string, key: string) => ({ model_name: name, litellm_params: { model }, model_info: { id: name, litellm_provider: model.split('/')[0], key } })
+const deps = [dep('gpt-4o', 'openai/gpt-4o', 'gpt-4o'), dep('embed', 'openai/text-embedding-3-small', 'text-embedding-3-small'), dep('qwen', 'hosted_vllm/qwen', 'hosted_vllm/qwen')]
+// wildcard: only names LiteLLM can map to the provider (registry key == public name)
+assert.deepEqual(names(expand(['openai/*'], new Map(), deps)!), ['gpt-4o'])
+assert.deepEqual(names(expand(['gpt-*'], new Map(), deps)!), ['gpt-4o'])
+const mini = prepare({
+  generatedAt: '', errors: {}, models: deps, tags: [],
+  accessGroups: [{ access_group_id: 'ag1', access_model_names: ['embed'] }],
+  teams: [{ team_id: 't1', models: ['gpt-4o'], access_group_ids: ['ag1'] }],
+  users: [{ user_id: 'u1', models: ['no-default-models', 'gpt-4o'] }],
+  keys: [
+    { token: 'k1', team_id: 't1', models: ['gpt-4o'], access_group_ids: ['ag1'] },
+    { token: 'k2', team_id: 't1' },
+    { token: 'k3', user_id: 'u1' },
+  ],
+}, now.getTime())
+const access = (token: string) => names(mini.keys.find((k) => k.token === token)!.access)
+// unified access groups add their models to a restricted key and team
+assert.deepEqual(access('k1'), ['embed', 'gpt-4o'])
+assert.deepEqual(access('k2'), ['embed', 'gpt-4o'])
+// "no-default-models" on the owner refuses every personal-key model
+assert.deepEqual(access('k3'), [])
+// team reach of a model comes from team access, not access_via_team_ids
+assert.deepEqual(mini.models.map((m) => [m.model_name, m.teams]), [['gpt-4o', ['t1']], ['embed', ['t1']], ['qwen', []]])
+
 console.log('access.test: ok')

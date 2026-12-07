@@ -12,7 +12,7 @@ const distinct = (values: string[]) => [...new Set(values)].sort().map((value) =
 
 export function LitellmModels({ lite, filter, navigate }: { lite: Litellm; filter: string; navigate: Navigate }) {
   const teamName = (id: string) => lite.team.get(id)?.label ?? id
-  const teamsOf = (m: Deployment) => m.model_info?.access_via_team_ids ?? []
+  const teamsOf = (m: Deployment) => m.teams
 
   const filters: FilterDef<Deployment>[] = [
     {

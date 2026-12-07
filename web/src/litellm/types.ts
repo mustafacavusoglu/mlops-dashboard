@@ -8,6 +8,8 @@ export type RawKey = {
   team_id?: string | null
   org_id?: string | null
   models?: string[]
+  /** Unified access groups (newer LiteLLM); their models are allowed too. */
+  access_group_ids?: string[] | null
   metadata?: { tags?: string[]; [key: string]: unknown }
   spend?: number
   max_budget?: number | null
@@ -28,6 +30,7 @@ export type RawTeam = {
   team_alias?: string | null
   organization_id?: string | null
   models?: string[]
+  access_group_ids?: string[] | null
   metadata?: { tags?: string[]; [key: string]: unknown }
   members_count?: number
   members_with_roles?: { user_id?: string; user_email?: string | null; role?: string }[]
@@ -60,8 +63,11 @@ export type RawDeployment = {
     mode?: string
     db_model?: boolean
     access_groups?: string[] | null
-    access_via_team_ids?: string[]
+    /** Set on a team's own (BYOK) model: only that team can call it. */
+    team_id?: string | null
     litellm_provider?: string
+    /** LiteLLM's model-registry entry for this deployment. */
+    key?: string | null
     max_input_tokens?: number | null
     max_output_tokens?: number | null
     input_cost_per_token?: number | null
@@ -69,7 +75,10 @@ export type RawDeployment = {
   } | null
 }
 
+/** models is null for a dynamic spend tag, a list (maybe empty) for a tag created in LiteLLM. */
 export type RawTag = { name: string; description?: string | null; models?: string[] | null; created_at?: string }
+
+export type RawAccessGroup = { access_group_id: string; access_group_name?: string; access_model_names?: string[] | null }
 
 export type LitellmResponse = {
   generatedAt: string
@@ -78,6 +87,8 @@ export type LitellmResponse = {
   users: RawUser[]
   models: RawDeployment[]
   tags: RawTag[]
+  /** Missing on LiteLLM versions without unified access groups. */
+  accessGroups?: RawAccessGroup[]
   /** Per-list failures (e.g. an Enterprise-only endpoint); the other lists still load. */
   errors: Record<string, string>
 }

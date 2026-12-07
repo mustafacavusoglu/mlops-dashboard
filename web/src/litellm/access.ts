@@ -9,7 +9,7 @@ export type KeyStatus = 'active' | 'blocked' | 'expired' | 'expiring'
 export type Key = RawKey & { access: Access; tags: string[]; status: KeyStatus; label: string }
 export type Team = RawTeam & { access: Access; tags: string[]; label: string }
 export type User = RawUser & { access: Access; label: string }
-export type Deployment = RawDeployment & { id: string; provider: string; groups: string[]; tags: string[]; keyCount: number }
+export type Deployment = RawDeployment & { id: string; provider: string; groups: string[]; tags: string[]; keyCount: number; teams: string[] }
 export type TagRow = { name: string; description?: string; routedModels: string[]; keys: number; deployments: number; teams: number }
 
 export type Litellm = {
@@ -40,14 +40,25 @@ export function expand(list: string[] | undefined, groups: Map<string, Set<strin
     if (item === 'no-default-models') continue
     const group = groups.get(item)
     if (group) { group.forEach((name) => out.add(name)); continue }
-    if (item.endsWith('*')) {
-      const prefix = item.slice(0, -1)
-      for (const d of deployments) if (d.model_name.startsWith(prefix) || d.litellm_params.model.startsWith(prefix)) out.add(d.model_name)
+    if (item.includes('*')) {
+      for (const d of deployments) if (wildcardAllows(item, d)) out.add(d.model_name)
       continue
     }
     out.add(item)
   }
   return out
+}
+
+/**
+ * LiteLLM matches a wildcard ("openai/*") against the requested model name, either as is
+ * or prefixed with the provider it infers from that name. It can infer one only for names
+ * in its model registry, i.e. when the public name is the registry key (gpt-4o, not "embed").
+ */
+function wildcardAllows(pattern: string, d: RawDeployment): boolean {
+  let re: RegExp
+  try { re = new RegExp(`^${pattern.replaceAll('*', '.*')}$`) } catch { return false }
+  const provider = d.model_info?.litellm_provider
+  return re.test(d.model_name) || (!!provider && d.model_info?.key === d.model_name && re.test(`${provider}/${d.model_name}`))
 }
 
 export function intersect(a: Access, b: Access): Access {
@@ -83,19 +94,33 @@ export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
       groupMap.get(g)!.add(d.model_name)
     }
   }
-  const access = (list?: string[]) => expand(list, groupMap, raw.models) ?? ALL
+  const unified = new Map((raw.accessGroups ?? []).map((g) => [g.access_group_id, g.access_model_names ?? []]))
+  // LiteLLM checks the own list first and, if that refuses, the unified access groups:
+  // an unrestricted list (null) stays unrestricted, a restricted one gains the groups' models.
+  const own = (list?: string[], groupIds?: string[] | null): Access | null => {
+    const base = expand(list, groupMap, raw.models)
+    const names = (groupIds ?? []).flatMap((id) => unified.get(id) ?? [])
+    if (base === null || !names.length) return base
+    const extra = expand(names, groupMap, raw.models)!
+    return base === ALL || extra === ALL ? ALL : new Set([...base, ...extra])
+  }
 
-  const teams: Team[] = raw.teams.map((t) => ({ ...t, access: access(t.models), tags: t.metadata?.tags ?? [], label: t.team_alias || t.team_id }))
+  const teams: Team[] = raw.teams.map((t) => ({ ...t, access: own(t.models, t.access_group_ids) ?? ALL, tags: t.metadata?.tags ?? [], label: t.team_alias || t.team_id }))
   const team = new Map(teams.map((t) => [t.team_id, t]))
-  const users: User[] = raw.users.map((u) => ({ ...u, access: access(u.models), label: u.user_email || u.user_alias || u.user_id }))
+  // "no-default-models" on a user refuses every personal-key call, whatever else is listed.
+  const users: User[] = raw.users.map((u) => ({
+    ...u,
+    access: u.models?.includes('no-default-models') ? new Set<string>() : own(u.models) ?? ALL,
+    label: u.user_email || u.user_alias || u.user_id,
+  }))
   const user = new Map(users.map((u) => [u.user_id, u]))
 
   const keys: Key[] = raw.keys.map((k) => {
     const parent = (k.team_id && team.get(k.team_id)?.access) || (k.user_id && user.get(k.user_id)?.access) || ALL
-    const own = expand(k.models, groupMap, raw.models)
+    const mine = own(k.models, k.access_group_ids)
     return {
       ...k,
-      access: own === null ? parent : intersect(own, parent),
+      access: mine === null ? parent : intersect(mine, parent),
       tags: uniq(k.metadata?.tags ?? []),
       status: keyStatus(k, now),
       label: k.key_alias || k.key_name || k.token.slice(0, 10),
@@ -114,11 +139,15 @@ export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
     groups: d.model_info?.access_groups ?? [],
     tags: uniq([...(d.litellm_params.tags ?? []), ...tableTags(d)]),
     keyCount: keys.filter((k) => canUse(k.access, d.model_name)).length,
+    // model_info.access_via_team_ids only covers the caller's own teams, so team reach is computed here.
+    teams: d.model_info?.team_id ? [d.model_info.team_id] : teams.filter((t) => canUse(t.access, d.model_name)).map((t) => t.team_id),
   }))
   const modelName = (idOrName: string) => models.find((m) => m.id === idOrName)?.model_name ?? idOrName
 
   // Tags live in three places: the tag table, key/team metadata and model routing params.
-  const described = new Map(raw.tags.map((t) => [t.name, t]))
+  // /tag/list also returns dynamic spend tags seen in requests (models: null, e.g. "User-Agent: ...").
+  // They configure nothing, so they appear only where a key, team or model uses them.
+  const described = new Map(raw.tags.filter((t) => t.models !== null && t.models !== undefined).map((t) => [t.name, t]))
   const tagNames = uniq([...described.keys(), ...keys.flatMap((k) => k.tags), ...teams.flatMap((t) => t.tags), ...models.flatMap((m) => m.tags)])
   const tags: TagRow[] = tagNames.map((name) => ({
     name,

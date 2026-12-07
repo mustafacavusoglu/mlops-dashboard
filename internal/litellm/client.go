@@ -37,9 +37,19 @@ func (c *client) get(ctx context.Context, path string, query url.Values) ([]byte
 		return nil, err
 	}
 	if res.StatusCode >= 300 {
-		return nil, fmt.Errorf("LiteLLM %s: HTTP %d: %s", path, res.StatusCode, truncate(body, 300))
+		return nil, &httpError{path: path, status: res.StatusCode, body: truncate(body, 300)}
 	}
 	return body, nil
+}
+
+type httpError struct {
+	path   string
+	status int
+	body   string
+}
+
+func (e *httpError) Error() string {
+	return fmt.Sprintf("LiteLLM %s: HTTP %d: %s", e.path, e.status, e.body)
 }
 
 // pageSize is LiteLLM's maximum page size for its paged lists.

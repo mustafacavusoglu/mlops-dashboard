@@ -67,6 +67,7 @@ func TestSnapshot(t *testing.T) {
 		Users  []json.RawMessage `json:"users"`
 		Models []json.RawMessage `json:"models"`
 		Tags   []json.RawMessage `json:"tags"`
+		Groups []json.RawMessage `json:"accessGroups"`
 		Errors map[string]string `json:"errors"`
 	}
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
@@ -81,6 +82,10 @@ func TestSnapshot(t *testing.T) {
 	// one failing list is reported, not fatal
 	if len(got.Users) != 0 || !strings.Contains(got.Errors["users"], "Enterprise only") {
 		t.Fatalf("users error = %q", got.Errors["users"])
+	}
+	// an optional list this LiteLLM lacks (404) is empty, not an error
+	if _, reported := got.Errors["accessGroups"]; reported || got.Groups == nil || len(got.Groups) != 0 {
+		t.Fatalf("accessGroups = %v, error %q", got.Groups, got.Errors["accessGroups"])
 	}
 	// upstream settings of a deployment never reach the browser
 	if strings.Contains(body, "internal:9000") || !strings.Contains(string(got.Models[0]), `"access_groups":["premium"]`) || !strings.Contains(string(got.Models[0]), `"tags":["prod"]`) {

@@ -3,10 +3,13 @@ import type { LitellmResponse, RawDeployment, RawKey } from '../litellm/types.ts
 
 const DAY = 86_400_000
 
+// LiteLLM's registry key: the bare name for hosted providers it knows, the full path otherwise.
+const registryKey = (model: string) => (model.startsWith('hosted_vllm/') ? model : model.slice(model.indexOf('/') + 1))
+
 const deployment = (name: string, model: string, groups: string[], tags: string[] = [], mode = 'chat'): RawDeployment => ({
   model_name: name,
   litellm_params: { model, tags },
-  model_info: { id: `id-${name}`, mode, access_groups: groups, litellm_provider: model.split('/')[0], max_input_tokens: 128_000, input_cost_per_token: 2.5e-6, output_cost_per_token: 1e-5 },
+  model_info: { id: `id-${name}`, mode, access_groups: groups, litellm_provider: model.split('/')[0], key: registryKey(model), max_input_tokens: 128_000, input_cost_per_token: 2.5e-6, output_cost_per_token: 1e-5 },
 })
 
 export function createDemoLitellm(now: Date): LitellmResponse {

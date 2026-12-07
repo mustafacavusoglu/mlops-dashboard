@@ -27,8 +27,9 @@ export function Keys({ lite, filter, navigate }: { lite: Litellm; filter: string
     },
     {
       key: 'st', label: 'Durum',
-      options: [{ value: 'active', label: 'Aktif' }, { value: 'blocked', label: 'Engelli' }, { value: 'expired', label: 'Süresi dolmuş' }, { value: 'expiring', label: '7 günde bitiyor' }],
-      match: (k, v) => k.status === v,
+      options: [{ value: 'active', label: 'Aktif' }, { value: 'blocked', label: 'Engelli' }, { value: 'expired', label: 'Süresi dolmuş' }, { value: 'expiring', label: '7 günde bitiyor' },
+        { value: 'off', label: 'Kullanılamıyor (engelli / süresi dolmuş)' }],
+      match: (k, v) => (v === 'off' ? k.status === 'blocked' || k.status === 'expired' : k.status === v),
     },
   ]
 

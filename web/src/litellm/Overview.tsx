@@ -27,7 +27,7 @@ export function LitellmOverview({ lite, navigate }: { lite: Litellm; navigate: N
   ]
   const onKpi = (key: string) => {
     if (key === 'keys') openKeys({})
-    else if (key === 'blocked') openKeys({ st: 'blocked' })
+    else if (key === 'blocked') openKeys({ st: 'off' })
     else if (key === 'all') openKeys({ scope: 'all' })
     else navigate({ page: key === 'models' ? 'litellm-models' : key === 'teams' ? 'litellm-teams' : 'litellm-tags', filter: serializeFilters({}) })
   }

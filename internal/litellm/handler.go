@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -23,14 +24,17 @@ type list struct {
 	query     url.Values
 	itemsKey  string // "" = the response is a bare array
 	sizeParam string // page-size parameter of paged lists, "" = not paged
+	optional  bool   // a 404 means this LiteLLM version has no such list: served empty, no error
 }
 
 var lists = []list{
-	{"keys", "/key/list", url.Values{"return_full_object": {"true"}, "include_team_keys": {"true"}}, "keys", "size"},
-	{"teams", "/v2/team/list", nil, "teams", "page_size"},
-	{"users", "/user/list", nil, "users", "page_size"},
-	{"models", "/model/info", nil, "data", ""},
-	{"tags", "/tag/list", nil, "", ""},
+	{"keys", "/key/list", url.Values{"return_full_object": {"true"}, "include_team_keys": {"true"}}, "keys", "size", false},
+	{"teams", "/v2/team/list", nil, "teams", "page_size", false},
+	{"users", "/user/list", nil, "users", "page_size", false},
+	{"models", "/model/info", nil, "data", "", false},
+	{"tags", "/tag/list", nil, "", "", false},
+	// Unified access groups (newer LiteLLM): keys and teams reach their models too.
+	{"accessGroups", "/v1/access_group", nil, "", "", true},
 }
 
 type Handler struct {
@@ -84,6 +88,10 @@ func (h *Handler) snapshot(ctx context.Context) map[string]any {
 		go func() {
 			defer wg.Done()
 			items, err := h.client.items(ctx, l)
+			var missing *httpError
+			if l.optional && errors.As(err, &missing) && missing.status == http.StatusNotFound {
+				items, err = []json.RawMessage{}, nil
+			}
 			if err == nil && l.name == "models" {
 				items, err = publicModels(items)
 			}
