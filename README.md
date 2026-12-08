@@ -17,6 +17,8 @@ InferenceService, `spec.predictor.model.runtime` alanındaki adla aynı namespac
 
 **Filtreleme:** Her grafikteki çubuk, segment, donut dilimi ve KPI kartı tıklanınca o sayfanın listesini filtreler; Genel bakış’taki grafikler ilgili türün sayfasını o filtreyle açar (ör. Sağlık durumu → Batch · Sorunlu). Aktif filtreler listenin üstünde kaldırılabilir etiketler olarak görünür ve URL’de tutulur (`#/batch?ns=kredi-skor&f=critical`), bu yüzden filtreli görünüm link olarak paylaşılabilir.
 
+**Ölçek planına uyum (KEDA + Thanos):** Zaman bazlı ölçeklenen (KEDA cron) LLM’ler için LLM sayfasında son 7 günün özeti bulunur: planına uyan model sayısı, ortalama ölçek artışı gecikmesi, hedefe hiç ulaşılamayan artışlar ve eksik/fazla GPU-saat. Tablo planına en az uyan modeli üstte gösterir; şu an hedefin altındaki modelin yanında nedeni yazar (ör. pod’un yerleştirilemediğine dair scheduler mesajı). Model detayında şu an hedefin altındaysa uyarı, son 7 günün KPI’ları, hedef (KEDA) ile sağlıklı replikayı üst üste çizen grafik (son 24 saat / son 7 gün; hedefin altı kırmızı, üstü sarı, olaylar sonucuyla etiketli: “↑3: 21 dk”, “↓2: 38 dk geç”, “ulaşılmadı”) ve olay tablosu vardır. `THANOS_URL` boşsa detayda yalnızca haftalık plan grafiği görünür.
+
 Genel bakış sayfası tüm türlerin sayılarını, namespace dağılımını, sağlık durumunu ve “dikkat gerektirenler” listesini (hazır olmayan modeller, son çalışması başarısız olan veya image’ı Nexus’ta bulunmayan batch işleri) gösterir.
 
 ## LiteLLM
@@ -62,11 +64,12 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` OpenShift Template’ini
 | `PROJECT_REFRESH_INTERVAL` | Proje JSON’unun yenilenme aralığı. |
 | `NEXUS_MANIFEST_URL_TEMPLATE` | `{namespace}` ve `{imageId}` içeren manifest URL şablonu. |
 | `IMAGE_CACHE_TTL`, `REGISTRY_CHECK_CONCURRENCY` | Nexus sonuç cache süresi ve aynı anda yapılabilecek kontrol sayısı. |
+| `THANOS_URL` | Ölçek geçmişi (plan ve gerçek replika) için Thanos querier adresi. Boşsa geçmiş kapalıdır; model detayında yalnızca haftalık plan görünür. |
 | `LITELLM_URL`, `LITELLM_MASTER_KEY` | LiteLLM proxy adresi (ConfigMap) ve master key (Secret). İsteğe bağlıdır ama ikisi birlikte verilir; ikisi de boşsa LiteLLM sayfaları “ayarlı değil” uyarısı gösterir. `UPSTREAM_TIMEOUT` LiteLLM istekleri için de geçerlidir. |
 | `LLM_RUNTIME_IMAGE_KEYWORDS`, `ML_RUNTIME_IMAGE_KEYWORDS` | Virgülle ayrılmış ServingRuntime image anahtar kelimeleri. |
 | `GPU_RESOURCE_NAME` | GPU kaynak adı (ör. `nvidia.com/gpu`). |
 | `MIG_RESOURCE_PREFIX` | MIG dilimi kaynak öneki (ör. `nvidia.com/mig-`); kalan kısım profil adıdır (`1g.5gb`, `3g.20gb`). |
-| `CRONWORKFLOW_RESOURCE`, `WORKFLOW_RESOURCE`, `INFERENCE_SERVICE_RESOURCE`, `SERVING_RUNTIME_RESOURCE`, `LLM_INFERENCE_SERVICE_RESOURCE` | İzlenen API’ler, `group/version/resource` biçiminde. Cluster’daki CRD sürümü farklıysa buradan değiştirilir. |
+| `CRONWORKFLOW_RESOURCE`, `WORKFLOW_RESOURCE`, `INFERENCE_SERVICE_RESOURCE`, `SERVING_RUNTIME_RESOURCE`, `LLM_INFERENCE_SERVICE_RESOURCE`, `SCALED_OBJECT_RESOURCE` | İzlenen API’ler, `group/version/resource` biçiminde. Cluster’daki CRD sürümü farklıysa buradan değiştirilir. |
 
 Azure PAT ve LiteLLM master key Secret’tan okunur ve loglanmaz. Template Secret oluşturmaz, adına ve anahtarına göre başvurur (`AZURE_SECRET_NAME`/`AZURE_SECRET_KEY`, `LITELLM_SECRET_NAME`/`LITELLM_SECRET_KEY`). Böylece LiteLLM’in kendi master key Secret’ı da doğrudan kullanılabilir. Ayrı bir Secret istenirse:
 
@@ -101,7 +104,7 @@ cd web && npm ci && npm run dev    # http://localhost:5173
 go test ./... -count=1
 npm test --prefix web
 npm run build --prefix web
-docker buildx build --platform linux/amd64,linux/arm64 -t mustafa12/monitor:0.0.35 --push .
+docker buildx build --platform linux/amd64,linux/arm64 -t mustafa12/monitor:0.0.36 --push .
 ```
 
 `npm run dev`, Vite dev sunucusunda `/api/dashboard` ve `/api/litellm` isteklerini `web/src/mock/` içindeki dummy veriyle yanıtlar. Bu dosya yalnızca dev sunucusunda yüklenir, production bundle’a girmez.
@@ -134,7 +137,7 @@ oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc app
 |---|---|---|
 | `NAMESPACE` | `mlops-apps` | Kurulacağı proje (namespace). |
 | `APP_NAME` | `mlops-dashboard` | Deployment, Service, Route, ServiceAccount adı; ConfigMap `<APP_NAME>-config` olur. |
-| `IMAGE` | `mustafa12/monitor:0.0.35` | Çalıştırılacak image. |
+| `IMAGE` | `mustafa12/monitor:0.0.36` | Çalıştırılacak image. |
 | `IMAGE_PULL_POLICY` | `IfNotPresent` | Image çekme politikası. |
 | `REPLICAS` | `1` | Pod sayısı. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
@@ -165,7 +168,9 @@ oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc app
 | `INFERENCE_SERVICE_RESOURCE` | `serving.kserve.io/v1beta1/inferenceservices` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
 | `SERVING_RUNTIME_RESOURCE` | `serving.kserve.io/v1alpha1/servingruntimes` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
 | `LLM_INFERENCE_SERVICE_RESOURCE` | `serving.kserve.io/v1alpha1/llminferenceservices` | Uygulama ayarı; açıklaması Konfigürasyon tablosunda. |
+| `SCALED_OBJECT_RESOURCE` | `keda.sh/v1alpha1/scaledobjects` | KEDA ScaledObject’leri; KEDA kurulu değilse atlanır. |
 | `LITELLM_URL` | `http://litellm:4000` | LiteLLM proxy adresi; boşsa LiteLLM sayfaları kapalı. |
+| `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Ölçek geçmişi için Thanos; boşsa kapalı. |
 
 Aynı liste `oc process --parameters -f deploy/openshift.yaml` ile de görülür. Zorunlu olanlar (`OPENSHIFT_CONSOLE_URL`, `AZURE_REPO_URL`, `AZURE_PROJECTS_PATH`, `NEXUS_MANIFEST_URL_TEMPLATE`) verilmezse `oc process` hata verir. ClusterRole cluster genelinde olduğu için adı `<APP_NAME>-<NAMESPACE>-reader` biçimindedir; aynı cluster’da birden çok ortam çakışmaz. Deployment `/healthz` ile probe edilir, `:8080` portunda API ve arayüzü aynı origin’den sunar ve Route üzerinden TLS edge ile yayınlanır.
 
@@ -176,6 +181,9 @@ ServiceAccount’a ClusterRole ile yalnızca `get`, `list`, `watch` izni verilir
 - `argoproj.io`: `cronworkflows`, `workflows`
 - core: `pods`, `namespaces`
 - `serving.kserve.io`: `inferenceservices`, `servingruntimes`, `llminferenceservices`
+- `keda.sh`: `scaledobjects`
+
+Ölçek geçmişi için ServiceAccount ayrıca OpenShift’in hazır `cluster-monitoring-view` ClusterRole’üne bağlanır (Thanos querier’dan yalnızca okuma).
 
 Kaynaklar cluster genelinde izlendiği için ClusterRoleBinding gerekir; pod okumaları yalnızca proje namespace’leriyle sınırlıdır. Kapsamı platform ekibinizle doğrulayın. Açılışta her API discovery ile kontrol edilir: cluster’da sunulmayan bir kaynak (ör. `LLMInferenceService` CRD’si kurulu değilse ya da sürümü farklıysa) atlanır, pod loguna `skipping resource not served by the cluster` yazılır ve kaynak durumunun açıklamasında gösterilir. CRD sonradan kurulursa pod’u yeniden başlatın.
 
@@ -185,6 +193,8 @@ Uygulama kullanıcı girişi sunmaz. Route’u yalnızca iç ağdan erişilebili
 
 ## Durum kuralları
 
+- **Zaman bazlı ölçekleme (KEDA):** Modelin iş yükünü (`<model>-predictor`, `<model>-kserve` ya da modelin adı) hedefleyen ScaledObject modele bağlanır. Her saatin hedef replikası, o saatte aktif olan cron tetikleyicilerinin en büyük `desiredReplicas` değeridir; hiçbiri aktif değilse `minReplicaCount` geçerlidir ve sonuç `maxReplicaCount` ile sınırlanır (KEDA varsayılanları 0 ve 100). Bir pencere, KEDA’daki gibi sonraki bitişi sonraki başlangıcından önce geliyorsa aktiftir. Haftalık grafik ilk tetikleyicinin timezone’unda çizilir. Sağlıklı replika, tüm container’ları hazır olan `Running` pod sayısıdır.
+- **Plan ve gerçek (Thanos):** ScaledObject’in ölçeklediği Deployment için hedef replika `kube_deployment_spec_replicas` (KEDA’nın HPA’sının istediği), sağlıklı replika `kube_deployment_status_replicas_available` metriğinden 1 dakika çözünürlükle okunur. Açılışta her iş yükünün son 7 günü bir kez, sonra 5 dakikada bir yalnızca son dakikalar çekilir; metrik başına tüm iş yükleri için tek sorgu atılır ve sonuç bellekte tutulur, sayfa istekleri Thanos’a gitmez. Hedef değişince ölçek artışı/inişi başlar; artışın gecikmesi sağlıklı replikanın hedefe ulaştığı ana kadar geçen süredir, hedef değişene kadar ulaşılmadıysa “ulaşılamadı” sayılır. Hedefe ulaşıldıktan sonra altına düşmek “düşüş” olayıdır. Eksik/fazla replika-saat, hedef ile sağlıklı replika farkının süreyle çarpımıdır; arayüz bunu replika başına GPU ile çarpar. Uygulama yeniden başlayınca geçmiş Thanos’tan yeniden okunur; platform Prometheus’un saklama süresi (varsayılan 15 gün) 7 günü karşılar.
 - Model durumu kaynağın `Ready` condition’ından gelir: `True` → Hazır, `False` → Hazır değil (reason/message gösterilir), condition yoksa Bilinmiyor.
 - Ayrılan GPU = replika başına GPU limiti (yoksa request) × `minReplicas` (belirtilmemişse 1). MIG dilimleri aynı şekilde profil bazında sayılır ve tam GPU’dan ayrı gösterilir; MIG “single” stratejisinde dilimler `nvidia.com/gpu` olarak göründüğü için tam GPU gibi sayılır.
 - CronWorkflow’un son çalışması `workflows.argoproj.io/scheduled-time` annotation’ına, yoksa creation time’a göre seçilir. Çalışma geçmişi Argo’nun sakladığı Workflow’lardan oluşur (en fazla son 10 gösterilir).

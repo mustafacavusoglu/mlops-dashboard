@@ -5,13 +5,14 @@ import { DetailList } from '../components/DetailList'
 import { KpiRow, type KpiItem } from '../components/Kpi'
 import { Panel } from '../components/Panel'
 import { PodList } from '../components/PodList'
+import { ScalingFleet, ScalingSection } from '../components/Scaling'
 import { SearchInput } from '../components/SearchInput'
 import { StatusBadge } from '../components/StatusBadge'
 import { StackedBars } from '../components/charts/StackedBars'
 import { HEALTH_SERIES, TYPE_SERIES, groupRows, namespacePick, namespaceSelection } from '../lib/chart'
 import { ConsoleLink } from '../lib/console'
 import { formatDateTime, formatRelative, matchesQuery } from '../lib/format'
-import { acceleratorLabel, allocatedGpu, allocatedMig, modelTone, unhealthyPods, usesAccelerator } from '../lib/status'
+import { acceleratorLabel, allocatedGpu, allocatedMig, healthyReplicas, modelTone, unhealthyPods, usesAccelerator } from '../lib/status'
 import type { Navigate } from '../lib/useRoute'
 import type { Model, ModelType } from '../types'
 
@@ -29,9 +30,21 @@ const FILTERS: Record<string, { label: string; match: (model: Model) => boolean 
   ...Object.fromEntries(HEALTH.map((s) => [s.key, { label: s.label, match: (m: Model) => modelTone(m) === s.key }])),
 }
 
-const replicas = (model: Model) =>
-  model.minReplicas === undefined && model.maxReplicas === undefined ? '—'
-    : model.minReplicas === model.maxReplicas ? String(model.minReplicas) : `${model.minReplicas ?? 1}–${model.maxReplicas ?? '∞'}`
+const range = (min?: number, max?: number) =>
+  min === undefined && max === undefined ? '—' : min === max ? String(min) : `${min ?? 1}–${max ?? '∞'}`
+
+/** KEDA's bounds and the replicas its cron triggers ask for now, else the InferenceService's own. */
+const replicas = (model: Model) => {
+  const s = model.scaling
+  if (!s) return range(model.minReplicas, model.maxReplicas)
+  const healthy = healthyReplicas(model)
+  return <div className="stack">
+    <span>{range(s.minReplicas, s.maxReplicas)}</span>
+    <small className={healthy !== undefined && healthy < s.desiredNow ? 'issue' : 'muted'}>
+      şimdi hedef {s.desiredNow}{healthy !== undefined ? ` · ${healthy} sağlıklı` : ''}
+    </small>
+  </div>
+}
 
 const podsColumn: Column<Model> = {
   key: 'pods', header: 'Pod’lar', sortValue: (m) => unhealthyPods(m) * 1000 + (m.pods?.length ?? 0),
@@ -61,7 +74,7 @@ const columns: Column<Model>[] = [
     </div>,
   },
   { key: 'format', header: 'Model', render: (m) => <div className="stack"><span>{m.modelFormat || '—'}</span><small className="muted truncate" title={m.storageUri}>{m.storageUri}</small></div>, secondary: true },
-  { key: 'replicas', header: 'Replika', render: replicas, sortValue: (m) => m.minReplicas ?? 1, secondary: true },
+  { key: 'replicas', header: 'Replika', render: replicas, sortValue: (m) => m.scaling?.desiredNow ?? m.minReplicas ?? 1, secondary: true },
   { key: 'gpu', header: 'GPU / MIG', render: (m) => acceleratorLabel(m) || '—', sortValue: (m) => m.gpu * 100 + Object.values(m.mig ?? {}).reduce((sum, n) => sum + n, 0) },
   { key: 'age', header: 'Yaş', render: (m) => formatRelative(m.createdAt), sortValue: (m) => m.createdAt ?? '', secondary: true },
 ]
@@ -81,11 +94,15 @@ function ModelDetail({ model }: { model: Model }) {
     ['Durum değişimi', model.stateSince && formatDateTime(model.stateSince)],
     ['Mesaj', model.message && <span className="issue">{model.message}</span>],
   ]} />
-  if (!model.pods) return details
-  return <div className="detail-grid detail-grid-2">
-    <section><h3>Model</h3>{details}</section>
-    <section><h3>Pod’lar ({model.pods.length})</h3><PodList pods={model.pods} namespace={model.namespace} /></section>
-  </div>
+  const scaling = model.scaling && <ScalingSection model={model} scaling={model.scaling} />
+  if (!model.pods) return <>{scaling}{details}</>
+  return <>
+    {scaling}
+    <div className="detail-grid detail-grid-2">
+      <section><h3>Model</h3>{details}</section>
+      <section><h3>Pod’lar ({model.pods.length})</h3><PodList pods={model.pods} namespace={model.namespace} /></section>
+    </div>
+  </>
 }
 
 export function Models({ type, models, namespace, filter, navigate }: {
@@ -131,6 +148,9 @@ export function Models({ type, models, namespace, filter, navigate }: {
         </> : null}
       </Panel>
     </div>
+    {models.some((m) => m.history) ? <Panel title="Ölçek planına uyum · son 7 gün" subtitle="KEDA’nın istediği replika ile sağlıklı çalışan replika (Thanos) · planına en az uyan üstte">
+      <ScalingFleet models={models} />
+    </Panel> : null}
     <Panel title="Modeller" subtitle="Satırı açarak runtime, image, endpoint ve pod ayrıntılarını görün"
       actions={<SearchInput value={query} onChange={setQuery} placeholder="Model, namespace, runtime ara" />}>
       <FilterBar namespace={namespace} filter={filter} filterLabel={active.label} shown={visible.length} total={models.length} navigate={navigate} />

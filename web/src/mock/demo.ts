@@ -3,6 +3,7 @@
  * imports this file, so it never reaches the production bundle. Output is
  * deterministic (seeded) and timestamps are relative to `now`.
  */
+import { demoHistory } from './history.ts'
 import type { CronWorkflow, DashboardResponse, Model, Pod, Project, RunSummary } from '../types.ts'
 
 const MINUTE = 60_000
@@ -221,11 +222,36 @@ function customPods(model: Model, index: number, now: number): Pod[] {
   })
 }
 
+/** Weekday office-hours KEDA cron scaling on two LLMs; one runs a replica short. */
+function withScaling(model: Model, index: number, now: number): Model {
+  const plan = ({ 'llama-3-1-8b-chat': [2, 3, 3], 'qwen2-5-14b-instruct': [1, 2, 1] } as Record<string, number[]>)[model.name]
+  if (!plan) return model
+  const [min, max, healthy] = plan
+  const week = Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, h) => (d < 5 && h >= 7 && h < 19 ? max : min)))
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Istanbul', weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(now))
+  const day = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.find((p) => p.type === 'weekday')!.value)
+  const desiredNow = week[day][Number(parts.find((p) => p.type === 'hour')!.value) % 24]
+  const pods = Array.from({ length: Math.max(desiredNow, healthy) }, (_, replica): Pod => replica < healthy ? {
+    name: `${model.name}-predictor-${replica}x${index}`, phase: 'Running', ready: 1, containers: 1,
+    restarts: 0, node: `gpu-worker-${replica + 1}`, startedAt: iso(now - (replica + 2) * HOUR), containerStates: ['kserve-container: Running'],
+  } : {
+    name: `${model.name}-predictor-${replica}x${index}`, phase: 'Pending', ready: 0, containers: 1, restarts: 0,
+    startedAt: iso(now - 3 * HOUR), unschedulable: '0/6 nodes are available: 3 Insufficient nvidia.com/gpu, 3 node(s) had untolerated taint.',
+  })
+  return {
+    ...model, minReplicas: min, maxReplicas: max, pods, history: demoHistory(model.name, min, max, now)?.summary,
+    scaling: {
+      name: `${model.name}-predictor`, target: `${model.name}-predictor`, minReplicas: min, maxReplicas: max, timezone: 'Europe/Istanbul', desiredNow, week,
+      windows: [{ start: '0 7 * * 1-5', end: '0 19 * * 1-5', timezone: 'Europe/Istanbul', desiredReplicas: max }],
+    },
+  }
+}
+
 export function createDemoDashboard(date: Date): DashboardResponse {
   const now = date.getTime()
   const random = seeded(42)
   const models = [
-    ...LLM_SEEDS.map((seed, i) => buildModel(seed, 'llm', i, now)),
+    ...LLM_SEEDS.map((seed, i) => withScaling(buildModel(seed, 'llm', i, now), i, now)),
     ...LLMISVC_SEEDS.map((seed, i) => buildModel(seed, 'llm', i + LLM_SEEDS.length, now)),
     ...ML_SEEDS.map((seed, i) => buildModel(seed, 'ml', i, now)),
     ...CUSTOM_SEEDS.map((seed, i) => {
@@ -258,6 +284,7 @@ export function createDemoDashboard(date: Date): DashboardResponse {
         CronWorkflow: 'argoproj.io~v1alpha1~CronWorkflow', Workflow: 'argoproj.io~v1alpha1~Workflow',
         InferenceService: 'serving.kserve.io~v1beta1~InferenceService', ServingRuntime: 'serving.kserve.io~v1alpha1~ServingRuntime',
         LLMInferenceService: 'serving.kserve.io~v1alpha1~LLMInferenceService',
+        ScaledObject: 'keda.sh~v1alpha1~ScaledObject',
       },
     },
     refreshIntervalSeconds: 30,
@@ -267,4 +294,10 @@ export function createDemoDashboard(date: Date): DashboardResponse {
     models,
     cronWorkflows,
   }
+}
+
+/** The /api/history answer for a demo model's Deployment. */
+export function createDemoHistory(date: Date, namespace: string, deployment: string) {
+  const model = createDemoDashboard(date).models.find((m) => m.namespace === namespace && m.scaling?.target === deployment)
+  return model?.scaling && demoHistory(model.name, model.scaling.minReplicas, model.scaling.maxReplicas, date.getTime())
 }

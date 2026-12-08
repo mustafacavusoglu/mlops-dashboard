@@ -13,6 +13,7 @@ export const SOURCE_LABELS: Record<keyof Sources, string> = {
   cluster: 'Kubernetes kaynakları',
   pods: 'Pod’lar',
   registry: 'Nexus registry',
+  history: 'Thanos (ölçek geçmişi)',
 }
 
 export function Sidebar({ items, page, sources, open, onNavigate, onClose }: {
@@ -38,8 +39,8 @@ export function Sidebar({ items, page, sources, open, onNavigate, onClose }: {
       </nav>
       {sources ? <div className="sources">
         <h3>Veri kaynakları</h3>
-        {(Object.keys(SOURCE_LABELS) as (keyof Sources)[]).map((key) => {
-          const source = sources[key]
+        {(Object.keys(SOURCE_LABELS) as (keyof Sources)[]).filter((key) => sources[key]).map((key) => {
+          const source = sources[key]!
           const { label, tone } = statusInfo(source.state)
           return <div key={key} className="source" title={source.error || `Son başarılı: ${formatDateTime(source.lastSuccess)}`}>
             <span className={`dot tone-${tone}`} aria-hidden="true" />

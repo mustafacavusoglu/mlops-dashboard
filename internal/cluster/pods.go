@@ -33,6 +33,16 @@ func PodView(pod *unstructured.Unstructured) model.Pod {
 		}
 	}
 	view.ContainerStates = containerStates(pod.Object)
+	raw, _, _ = unstructured.NestedFieldNoCopy(pod.Object, "status", "conditions")
+	conditions, _ := raw.([]any)
+	for _, item := range conditions {
+		if c, ok := item.(map[string]any); ok && c["type"] == "PodScheduled" && c["status"] == "False" {
+			view.Unschedulable, _, _ = unstructured.NestedString(c, "message")
+			if view.Unschedulable == "" {
+				view.Unschedulable, _, _ = unstructured.NestedString(c, "reason")
+			}
+		}
+	}
 	return view
 }
 

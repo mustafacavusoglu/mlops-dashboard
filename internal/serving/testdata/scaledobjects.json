@@ -1,0 +1,31 @@
+[
+  {
+    "apiVersion": "keda.sh/v1alpha1",
+    "kind": "ScaledObject",
+    "metadata": { "name": "llama-chat-predictor", "namespace": "chat" },
+    "spec": {
+      "scaleTargetRef": { "name": "llama-chat-predictor" },
+      "minReplicaCount": 2,
+      "maxReplicaCount": 3,
+      "triggers": [
+        { "type": "cron", "metadata": { "timezone": "Europe/Istanbul", "start": "0 7 * * 1-5", "end": "0 19 * * 1-5", "desiredReplicas": "3" } },
+        { "type": "prometheus", "metadata": { "query": "up" } }
+      ]
+    }
+  },
+  {
+    "apiVersion": "keda.sh/v1alpha1",
+    "kind": "ScaledObject",
+    "metadata": { "name": "orphan", "namespace": "chat" },
+    "spec": { "scaleTargetRef": { "name": "something-else" }, "triggers": [] }
+  },
+  {
+    "apiVersion": "keda.sh/v1alpha1",
+    "kind": "ScaledObject",
+    "metadata": { "name": "broken", "namespace": "fraud", "labels": { "serving.kserve.io/inferenceservice": "fraud-xgb" } },
+    "spec": {
+      "scaleTargetRef": { "name": "custom-name" },
+      "triggers": [{ "type": "cron", "metadata": { "start": "not a cron", "end": "0 19 * * *", "desiredReplicas": "2" } }]
+    }
+  }
+]

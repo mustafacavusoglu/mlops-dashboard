@@ -14,11 +14,13 @@ import (
 	"monitor/internal/cluster"
 	"monitor/internal/config"
 	"monitor/internal/dashboard"
+	"monitor/internal/history"
 	"monitor/internal/litellm"
 	"monitor/internal/projects"
 	"monitor/internal/registry"
 	"monitor/internal/webui"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -38,7 +40,7 @@ func main() {
 	// pods are watched per namespace, where CronWorkflows (last-run pods) and
 	// InferenceServices (serving pods) run.
 	clusterWatcher := cluster.NewWatcher("cluster", clients,
-		[]schema.GroupVersionResource{res.CronWorkflows, res.Workflows, res.InferenceServices, res.ServingRuntimes, res.LLMInferenceServices, cluster.Namespaces},
+		[]schema.GroupVersionResource{res.CronWorkflows, res.Workflows, res.InferenceServices, res.ServingRuntimes, res.LLMInferenceServices, res.ScaledObjects, cluster.Namespaces},
 		cluster.AllNamespaces)
 	podWatcher := cluster.NewWatcher("pods", clients,
 		[]schema.GroupVersionResource{cluster.Pods},
@@ -60,15 +62,37 @@ func main() {
 	go clusterWatcher.Run(ctx)
 	go podWatcher.Run(ctx)
 
+	// Scaling history from Thanos: the Deployments KEDA ScaledObjects scale.
+	var historySource *history.Source
+	if cfg.ThanosURL != "" {
+		historySource = history.NewSource(cfg.ThanosURL, cfg.UpstreamTimeout, func() []history.Workload {
+			var workloads []history.Workload
+			for _, so := range clusterWatcher.Snapshot().Objects[res.ScaledObjects] {
+				if target, _, _ := unstructured.NestedString(so.Object, "spec", "scaleTargetRef", "name"); target != "" {
+					workloads = append(workloads, history.Workload{Namespace: so.GetNamespace(), Deployment: target})
+				}
+			}
+			return workloads
+		})
+		go historySource.Run(ctx)
+	}
+
 	// One mux per app under /api; a new app adds its own route here.
 	api := http.NewServeMux()
-	api.Handle("/api/dashboard", dashboard.NewHandler(dashboard.Sources{
+	sources := dashboard.Sources{
 		Projects: projectSource.Snapshot,
 		Cluster:  clusterWatcher.Snapshot,
 		Pods:     podWatcher.Snapshot,
 		Images:   imageChecker,
-	}, cfg))
+	}
+	if historySource != nil {
+		sources.History = historySource
+	}
+	api.Handle("/api/dashboard", dashboard.NewHandler(sources, cfg))
 	api.Handle("/api/litellm", litellm.NewHandler(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout))
+	if historySource != nil {
+		api.Handle("/api/history", historySource)
+	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           webui.New(api, cfg.WebDir),

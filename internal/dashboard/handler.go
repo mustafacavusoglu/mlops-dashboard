@@ -31,6 +31,11 @@ type Sources struct {
 	Cluster  func() cluster.Snapshot // cluster-wide resources
 	Pods     func() cluster.Snapshot // pods of the watched project namespaces
 	Images   batch.ImageChecker
+	// History is nil when THANOS_URL is empty.
+	History interface {
+		Summary(namespace, deployment string) *model.ScalingHistory
+		Health() model.SourceHealth
+	}
 }
 
 type Handler struct {
@@ -83,6 +88,17 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 		pods,
 		h.cfg.Serving,
 	)
+	serving.AttachScaling(models, objects[res.ScaledObjects], now)
+	var historyHealth *model.SourceHealth
+	if h.sources.History != nil {
+		health := h.sources.History.Health()
+		historyHealth = &health
+		for i := range models {
+			if s := models[i].Scaling; s != nil {
+				models[i].History = h.sources.History.Summary(models[i].Namespace, s.Target)
+			}
+		}
+	}
 
 	projectHealth := model.SourceHealth{State: model.StateReady, LastSuccess: projectSnapshot.LastSuccess}
 	switch {
@@ -101,6 +117,7 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 			Cluster:  clusterSnapshot.Health,
 			Pods:     podSnapshot.Health,
 			Registry: batch.ResolveImages(ctx, cronWorkflows, h.sources.Images),
+			History:  historyHealth,
 		},
 		Namespaces:    namespaces(projectSnapshot.Namespaces(), models, cronWorkflows),
 		Projects:      coverage(projectSnapshot.Projects, objects, res, pods),
@@ -120,6 +137,7 @@ func (h *Handler) console() model.Console {
 		"InferenceService":    ref(res.InferenceServices, "InferenceService"),
 		"ServingRuntime":      ref(res.ServingRuntimes, "ServingRuntime"),
 		"LLMInferenceService": ref(res.LLMInferenceServices, "LLMInferenceService"),
+		"ScaledObject":        ref(res.ScaledObjects, "ScaledObject"),
 	}}
 }
 

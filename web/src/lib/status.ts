@@ -52,6 +52,9 @@ export function batchIssues(workflow: CronWorkflow): string[] {
 
 export const podHealthy = (pod: Pod) => pod.phase === 'Succeeded' || (pod.phase === 'Running' && pod.ready === pod.containers)
 
+/** Pods running with every container ready; undefined when the model reports no pods. */
+export const healthyReplicas = (model: Model) => model.pods ? model.pods.filter((pod) => pod.phase === 'Running' && pod.ready === pod.containers && pod.containers > 0).length : undefined
+
 export const unhealthyPods = (model: Model) => (model.pods ?? []).filter((pod) => !podHealthy(pod)).length
 
 export function modelIssues(model: Model): string[] {

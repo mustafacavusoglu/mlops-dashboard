@@ -98,8 +98,8 @@ export default function App() {
           {lite.data ? <LitellmApp lite={lite.data} page={page} filter={filter} navigate={navigate} />
             : lite.error ? null : <div className="loading">LiteLLM verileri yükleniyor…</div>}
         </> : <>
-        {data ? (Object.keys(SOURCE_LABELS) as (keyof Sources)[]).filter((key) => data.sources[key].state === 'degraded').map((key) =>
-          <div key={key} className="notice notice-warning" role="status"><strong>{SOURCE_LABELS[key]}:</strong> {data.sources[key].error}</div>) : null}
+        {data ? (Object.keys(SOURCE_LABELS) as (keyof Sources)[]).filter((key) => data.sources[key]?.state === 'degraded').map((key) =>
+          <div key={key} className="notice notice-warning" role="status"><strong>{SOURCE_LABELS[key]}:</strong> {data.sources[key]?.error}</div>) : null}
         {error ? <div className="notice" role="alert">Veri yenilenemedi: {error}{data ? ' · Son alınan veriler gösteriliyor.' : ''}</div> : null}
         {!data ? (error ? null : <div className="loading">Veriler yükleniyor…</div>)
           : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} />

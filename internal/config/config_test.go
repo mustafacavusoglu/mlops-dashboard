@@ -28,6 +28,7 @@ var validEnv = map[string]string{
 	"INFERENCE_SERVICE_RESOURCE":     "serving.kserve.io/v1beta1/inferenceservices",
 	"SERVING_RUNTIME_RESOURCE":       "serving.kserve.io/v1alpha1/servingruntimes",
 	"LLM_INFERENCE_SERVICE_RESOURCE": "serving.kserve.io/v1alpha1/llminferenceservices",
+	"SCALED_OBJECT_RESOURCE":         "keda.sh/v1alpha1/scaledobjects",
 	"UI_REFRESH_INTERVAL":            "30s",
 	"OPENSHIFT_CONSOLE_URL":          "https://console.apps.example.test/",
 }

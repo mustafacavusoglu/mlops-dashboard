@@ -18,7 +18,7 @@ parameters:
     description: Name of the Deployment, Service, Route, ServiceAccount and ConfigMap.
     value: mlops-dashboard
   - name: IMAGE
-    value: mustafa12/monitor:0.0.35
+    value: mustafa12/monitor:0.0.36
   - name: IMAGE_PULL_POLICY
     value: IfNotPresent
   - name: REPLICAS
@@ -90,6 +90,12 @@ parameters:
     value: serving.kserve.io/v1alpha1/servingruntimes
   - name: LLM_INFERENCE_SERVICE_RESOURCE
     value: serving.kserve.io/v1alpha1/llminferenceservices
+  - name: SCALED_OBJECT_RESOURCE
+    description: KEDA ScaledObjects shown as time-based scaling on models; skipped when KEDA is not installed.
+    value: keda.sh/v1alpha1/scaledobjects
+  - name: THANOS_URL
+    description: Thanos querier for scaling history (plan vs actual replicas); empty turns it off. Needs the cluster-monitoring-view binding below.
+    value: https://thanos-querier.openshift-monitoring.svc:9091
   - name: LITELLM_URL
     description: LiteLLM proxy address; empty turns the LiteLLM pages off.
     value: http://litellm:4000
@@ -121,7 +127,9 @@ objects:
       INFERENCE_SERVICE_RESOURCE: ${INFERENCE_SERVICE_RESOURCE}
       SERVING_RUNTIME_RESOURCE: ${SERVING_RUNTIME_RESOURCE}
       LLM_INFERENCE_SERVICE_RESOURCE: ${LLM_INFERENCE_SERVICE_RESOURCE}
+      SCALED_OBJECT_RESOURCE: ${SCALED_OBJECT_RESOURCE}
       LITELLM_URL: ${LITELLM_URL}
+      THANOS_URL: ${THANOS_URL}
 
   - apiVersion: v1
     kind: ServiceAccount
@@ -145,6 +153,9 @@ objects:
       - apiGroups: [serving.kserve.io]
         resources: [inferenceservices, servingruntimes, llminferenceservices]
         verbs: [get, list, watch]
+      - apiGroups: [keda.sh]
+        resources: [scaledobjects]
+        verbs: [get, list, watch]
 
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
@@ -158,6 +169,20 @@ objects:
       apiGroup: rbac.authorization.k8s.io
       kind: ClusterRole
       name: ${APP_NAME}-${NAMESPACE}-reader
+
+  # Read-only metrics through thanos-querier (scaling history); OpenShift's own role.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: ${APP_NAME}-${NAMESPACE}-monitoring-view
+    subjects:
+      - kind: ServiceAccount
+        name: ${APP_NAME}
+        namespace: ${NAMESPACE}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cluster-monitoring-view
 
   - apiVersion: apps/v1
     kind: Deployment

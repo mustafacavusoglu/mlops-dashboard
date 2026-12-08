@@ -41,6 +41,9 @@ type Config struct {
 	// LiteLLM pages are optional: leave both empty to turn them off.
 	LiteLLMURL       string
 	LiteLLMMasterKey string // from Secret
+
+	// ThanosURL turns on scaling history (plan vs actual replicas); empty turns it off.
+	ThanosURL string
 }
 
 // ServingRules classifies KServe InferenceServices by their ServingRuntime image.
@@ -60,6 +63,7 @@ type Resources struct {
 	InferenceServices    schema.GroupVersionResource
 	ServingRuntimes      schema.GroupVersionResource
 	LLMInferenceServices schema.GroupVersionResource
+	ScaledObjects        schema.GroupVersionResource // KEDA; skipped when not installed
 }
 
 func Load() (Config, error) {
@@ -89,11 +93,13 @@ func Load() (Config, error) {
 			InferenceServices:    e.resource("INFERENCE_SERVICE_RESOURCE"),
 			ServingRuntimes:      e.resource("SERVING_RUNTIME_RESOURCE"),
 			LLMInferenceServices: e.resource("LLM_INFERENCE_SERVICE_RESOURCE"),
+			ScaledObjects:        e.resource("SCALED_OBJECT_RESOURCE"),
 		},
 		UIRefreshInterval: e.duration("UI_REFRESH_INTERVAL"),
 		ConsoleURL:        strings.TrimRight(e.str("OPENSHIFT_CONSOLE_URL"), "/"),
 		LiteLLMURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("LITELLM_URL")), "/"),
 		LiteLLMMasterKey:  strings.TrimSpace(os.Getenv("LITELLM_MASTER_KEY")),
+		ThanosURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("THANOS_URL")), "/"),
 	}
 	if (cfg.LiteLLMURL == "") != (cfg.LiteLLMMasterKey == "") {
 		e.fail("LITELLM_URL and LITELLM_MASTER_KEY must be set together")

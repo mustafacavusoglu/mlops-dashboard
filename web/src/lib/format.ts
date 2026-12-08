@@ -33,7 +33,12 @@ export function formatRelative(value?: string, now = Date.now()) {
 export function formatDuration(start?: string, end?: string, now = Date.now()) {
   const from = toDate(start)
   if (!from) return '—'
-  let seconds = Math.max(0, Math.round(((toDate(end)?.getTime() ?? now) - from.getTime()) / 1000))
+  return formatSeconds(((toDate(end)?.getTime() ?? now) - from.getTime()) / 1000)
+}
+
+/** Compact duration of a number of seconds, e.g. "3 sa 33 dk". */
+export function formatSeconds(total: number) {
+  let seconds = Math.max(0, Math.round(total))
   const parts: string[] = []
   for (const [label, size] of [['g', 86_400], ['sa', 3_600], ['dk', 60], ['sn', 1]] as const) {
     if (seconds >= size || (label === 'sn' && !parts.length)) {

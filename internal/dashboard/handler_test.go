@@ -26,6 +26,7 @@ var resources = config.Resources{
 	InferenceServices:    schema.GroupVersionResource{Group: "serving.kserve.io", Version: "v1beta1", Resource: "inferenceservices"},
 	ServingRuntimes:      schema.GroupVersionResource{Group: "serving.kserve.io", Version: "v1alpha1", Resource: "servingruntimes"},
 	LLMInferenceServices: schema.GroupVersionResource{Group: "serving.kserve.io", Version: "v1alpha1", Resource: "llminferenceservices"},
+	ScaledObjects:        schema.GroupVersionResource{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledobjects"},
 }
 
 type fakeImages struct{ t *testing.T }
