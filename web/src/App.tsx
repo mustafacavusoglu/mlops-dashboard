@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { SOURCE_LABELS, Sidebar, type NavItem } from './components/Sidebar'
 import { Topbar, type Theme } from './components/Topbar'
 import { batchIssues, modelIssues, projectGap } from './lib/status'
@@ -92,7 +93,7 @@ export default function App() {
         generatedAt={litellmPage ? lite.data?.generatedAt : data?.generatedAt} refreshing={litellmPage ? lite.loading : refreshing}
         onRefresh={() => void (litellmPage ? lite.refresh() : refresh())}
         theme={theme} onTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')} onMenu={() => setMenuOpen(true)} />
-      <main className="content">
+      <main className="content"><ErrorBoundary key={page} label="Sayfa">
         {litellmPage ? <>
           {lite.error ? <div className="notice" role="alert">LiteLLM verisi alınamadı: {lite.error}{lite.data ? ' · Son alınan veriler gösteriliyor.' : ''}</div> : null}
           {lite.data ? <LitellmApp lite={lite.data} page={page} filter={filter} navigate={navigate} />
@@ -107,7 +108,7 @@ export default function App() {
           : page === 'projects' ? <Projects projects={projects} namespace={namespace} filter={filter} navigate={navigate} />
           : <Models key={page} type={page as ModelType} models={models.filter((m) => m.type === page)} namespace={namespace} filter={filter} navigate={navigate} />}
         </>}
-      </main>
+      </ErrorBoundary></main>
     </div>
   </div></ConsoleContext.Provider>
 }

@@ -45,7 +45,7 @@ export function ScalingSection({ model, scaling: s }: { model: Model; scaling: S
   const h = model.history
   const ongoing = h?.ongoing
   const cause = ongoing || (healthy !== undefined && healthy < s.desiredNow) ? shortageCause(model) : undefined
-  const events = detail?.events.filter((e) => e.kind !== 'down' || eventOutcome(e, now).tone !== 'good') ?? []
+  const events = (detail?.events ?? []).filter((e) => e.kind !== 'down' || eventOutcome(e, now).tone !== 'good') ?? []
 
   return <section className="scaling-section">
     <h3>Zaman bazlı ölçekleme (KEDA)<ConsoleLink kind="ScaledObject" namespace={model.namespace} name={s.name} /></h3>
@@ -72,7 +72,7 @@ export function ScalingSection({ model, scaling: s }: { model: Model; scaling: S
         <span><i className="lg-target" />Hedef (KEDA)</span><span><i className="lg-available" />Sağlıklı replika</span>
         <span><i className="lg-short" />Hedefin altında</span><span><i className="lg-extra" />Hedefin üstünde</span>
       </div>
-      {detail ? <PlanActual samples={detail.samples} events={detail.events} now={now}
+      {detail ? <PlanActual samples={detail.samples ?? []} events={detail.events ?? []} now={now}
         from={range === 'day' ? now - 86_400_000 : Date.parse(detail.summary.from)} to={now} />
         : <p className="chart-empty">{error ? `Geçmiş alınamadı: ${error}` : 'Geçmiş yükleniyor…'}</p>}
       {events.length ? <>
@@ -96,7 +96,7 @@ export function ScalingSection({ model, scaling: s }: { model: Model; scaling: S
     </> : <ReplicaSchedule scaling={s} healthy={healthy} />}
 
     <DetailList items={[
-      ['Plan', s.windows.length ? <ul className="plain-list">{s.windows.map((w, i) => <li key={i}>
+      ['Plan', s.windows?.length ? <ul className="plain-list">{s.windows.map((w, i) => <li key={i}>
         <strong>{windowLabel(w.start, w.end)}</strong> → {w.desiredReplicas} replika <small className="muted"><code>{w.start}</code> → <code>{w.end}</code>{w.timezone ? ` · ${w.timezone}` : ''}</small>
       </li>)}</ul> : 'Cron tetikleyicisi yok', 'wide'],
       ['Pencere dışında', `${s.minReplicas} replika (minReplicaCount)`],

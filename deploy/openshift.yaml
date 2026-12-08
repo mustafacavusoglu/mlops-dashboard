@@ -18,7 +18,7 @@ parameters:
     description: Name of the Deployment, Service, Route, ServiceAccount and ConfigMap.
     value: mlops-dashboard
   - name: IMAGE
-    value: mustafa12/monitor:0.0.36
+    value: mustafa12/monitor:0.0.37
   - name: IMAGE_PULL_POLICY
     value: IfNotPresent
   - name: REPLICAS

@@ -18,11 +18,11 @@ type sample struct {
 func analyze(samples []sample, step time.Duration) (model.ScalingHistory, []model.ScalingEvent) {
 	var summary model.ScalingHistory
 	if len(samples) == 0 {
-		return summary, nil
+		return summary, []model.ScalingEvent{}
 	}
 	summary.From, summary.To = at(samples[0].t), at(samples[len(samples)-1].t)
 	hours := step.Hours()
-	var events []model.ScalingEvent
+	events := []model.ScalingEvent{} // [] not null in JSON: the UI maps over it
 	var period, drop *model.ScalingEvent
 	reached := true // the period already running when data starts counts as reached
 	var total, onTarget, periodTotal, periodOK float64

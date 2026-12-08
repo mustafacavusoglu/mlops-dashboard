@@ -1,8 +1,11 @@
 package history
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+
+	"monitor/internal/model"
 )
 
 // minutes builds one sample per minute from (minutes, target, available) runs.
@@ -69,5 +72,17 @@ func TestAnalyzeUnreachedScaleUpThatEnded(t *testing.T) {
 	summary, events := analyze(minutes([3]int64{10, 1, 1}, [3]int64{30, 2, 1}, [3]int64{10, 1, 1}), time.Minute)
 	if summary.Unreached != 1 || summary.Ongoing != nil || events[1].Kind != "up" || events[1].End == nil || events[1].MaxAvailable != 1 {
 		t.Fatalf("summary = %+v events = %+v", summary, events)
+	}
+}
+
+// A target that never changed has no events; JSON must carry [] (the UI maps over it), not null.
+func TestAnalyzeSteadyTargetEventsNotNull(t *testing.T) {
+	samples := []sample{{0, 2, 2}, {60, 2, 2}, {120, 2, 2}}
+	_, events := analyze(samples, time.Minute)
+	if got, _ := json.Marshal(events); string(got) != "[]" {
+		t.Fatalf("events JSON = %s, want []", got)
+	}
+	if got, _ := json.Marshal(func() []model.ScalingEvent { _, e := analyze(nil, time.Minute); return e }()); string(got) != "[]" {
+		t.Fatalf("empty input events JSON = %s, want []", got)
 	}
 }

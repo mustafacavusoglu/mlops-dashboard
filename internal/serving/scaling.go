@@ -46,7 +46,7 @@ func AttachScaling(models []model.Model, scaledObjects []*unstructured.Unstructu
 }
 
 func scalingView(so *unstructured.Unstructured, now time.Time) *model.Scaling {
-	s := &model.Scaling{Name: so.GetName(), MinReplicas: kedaMinReplicas, MaxReplicas: kedaMaxReplicas}
+	s := &model.Scaling{Name: so.GetName(), MinReplicas: kedaMinReplicas, MaxReplicas: kedaMaxReplicas, Windows: []model.ScalingWindow{}}
 	if n := cluster.NestedInt(so.Object, "spec", "minReplicaCount"); n != nil {
 		s.MinReplicas = *n
 	}

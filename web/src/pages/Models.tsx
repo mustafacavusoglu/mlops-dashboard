@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { ErrorBoundary } from '../components/ErrorBoundary'
 import { FilterBar } from '../components/FilterBar'
 import { DataTable, NameCell, type Column } from '../components/DataTable'
 import { DetailList } from '../components/DetailList'
@@ -94,7 +95,7 @@ function ModelDetail({ model }: { model: Model }) {
     ['Durum değişimi', model.stateSince && formatDateTime(model.stateSince)],
     ['Mesaj', model.message && <span className="issue">{model.message}</span>],
   ]} />
-  const scaling = model.scaling && <ScalingSection model={model} scaling={model.scaling} />
+  const scaling = model.scaling && <ErrorBoundary label="Ölçekleme bölümü"><ScalingSection model={model} scaling={model.scaling} /></ErrorBoundary>
   if (!model.pods) return <>{scaling}{details}</>
   return <>
     {scaling}
