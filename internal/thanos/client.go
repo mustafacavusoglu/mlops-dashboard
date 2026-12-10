@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"monitor/internal/readonly"
 )
 
 // In-cluster service account files: the token Thanos authorizes
@@ -43,7 +45,9 @@ func New(baseURL string, timeout time.Duration) *Client {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	return &Client{url: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: timeout, Transport: transport}}
+	return &Client{url: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: timeout, Transport: readonly.Transport(transport),
+		// the query API answers directly; the service account token is not sent anywhere a redirect points
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 // Point is one sample: unix seconds and a finite value.

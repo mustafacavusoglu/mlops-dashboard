@@ -156,13 +156,13 @@ func TestHandlerIsReadOnlyAndNeverNull(t *testing.T) {
 	s.refreshTrends(context.Background(), time.Now())
 
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/insight", nil))
+	s.Handler(nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/insight", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST = %d, want 405", rec.Code)
 	}
 	rec = httptest.NewRecorder()
 	// a query string is ignored: nothing from the request reaches PromQL
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/api/insight?query=up&namespace=x"}`, nil))
+	s.Handler(nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/api/insight?query=up&namespace=x"}`, nil))
 	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("GET = %d %v", rec.Code, rec.Header())
 	}
@@ -256,5 +256,32 @@ func TestQueriesAreBalanced(t *testing.T) {
 		if depth['('] != 0 || depth['['] != 0 || depth['{'] != 0 || quotes%2 != 0 {
 			t.Fatalf("%s is unbalanced: %s", q.name, q.expr)
 		}
+	}
+}
+
+// A viewer gets the custom metrics a manager screen shows, and no error text from Thanos.
+func TestViewerGetsManagerMetricsOnly(t *testing.T) {
+	srv, _ := fakeThanos(t)
+	s := NewSource(thanos.New(srv.URL, time.Second), rules, func() []Workload { return nil }, func() []CustomMetric {
+		return []CustomMetric{{ID: "pending", Query: `custom_pending_pods`, Label: "namespace"}, {ID: "cache", Query: `custom_cache_hit`}, {ID: "broken", Query: `DCGM_broken(`}}
+	})
+	now := time.Date(2026, 12, 10, 10, 0, 30, 0, time.UTC)
+	s.refreshInstant(context.Background(), now)
+	s.mu.Lock()
+	s.health.Error = "thanos /api/v1/query: HTTP 502"
+	s.mu.Unlock()
+
+	get := func(editor bool) string {
+		rec := httptest.NewRecorder()
+		s.Handler(func(*http.Request) bool { return editor }, func() map[string]bool { return map[string]bool{"pending": true, "broken": true} }).
+			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/insight", nil))
+		return rec.Body.String()
+	}
+	editor, viewer := get(true), get(false)
+	if !strings.Contains(editor, `"cache"`) || !strings.Contains(editor, "HTTP 502") {
+		t.Fatalf("the editor's answer is reduced: %s", editor)
+	}
+	if strings.Contains(viewer, `"cache"`) || strings.Contains(viewer, "HTTP") || !strings.Contains(viewer, `"pending"`) || !strings.Contains(viewer, `"broken":{"error":"okunamadı"}`) {
+		t.Fatalf("viewer answer: %s", viewer)
 	}
 }

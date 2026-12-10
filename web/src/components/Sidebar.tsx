@@ -20,6 +20,7 @@ export const SOURCE_LABELS: Record<keyof Sources, string> = {
   pods: 'Pod’lar',
   registry: 'Nexus registry',
   history: 'Thanos (ölçek geçmişi)',
+  values: 'Proje values.yaml',
 }
 
 export function Sidebar({ items, page, screen, sources, insight, open, onNavigate, onClose }: {

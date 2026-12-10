@@ -33,7 +33,8 @@ function ModeSwitch({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => void
 
 export function Topbar({ title, subtitle, mode, onMode, namespaces, namespace, onNamespace, generatedAt, refreshing, onRefresh, theme, onTheme, onMenu }: {
   title: string; subtitle: string
-  mode: Mode; onMode: (mode: Mode) => void
+  /** Without onMode the viewer has one view only and the switch is not shown. */
+  mode: Mode; onMode?: (mode: Mode) => void
   /** Null hides the picker, on pages that have no namespaces (e.g. LiteLLM). */
   namespaces: string[] | null; namespace: string; onNamespace: (value: string) => void
   generatedAt?: string; refreshing: boolean; onRefresh: () => void
@@ -43,7 +44,7 @@ export function Topbar({ title, subtitle, mode, onMode, namespaces, namespace, o
     <button type="button" className="icon-button menu-button" aria-label="Menüyü aç" onClick={onMenu}><Icon name="menu" /></button>
     <div className="topbar-title"><h1>{title}</h1><p>{subtitle}</p></div>
     <div className="topbar-actions">
-      <ModeSwitch mode={mode} onMode={onMode} />
+      {onMode ? <ModeSwitch mode={mode} onMode={onMode} /> : null}
       {namespaces ? <NamespaceSelect namespaces={namespaces} value={namespace} onChange={onNamespace} /> : null}
       <UpdatedAgo at={generatedAt} />
       <button type="button" className={`icon-button ${refreshing ? 'spinning' : ''}`} aria-label="Yenile" title="Yenile" onClick={onRefresh} disabled={refreshing}>

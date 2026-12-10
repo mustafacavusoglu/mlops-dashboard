@@ -6,6 +6,8 @@ import { batchIssues, modelIssues, projectGap } from './lib/status'
 import type { ModelType, Sources } from './types'
 import { ConsoleContext } from './lib/console'
 import { useDashboard } from './lib/useDashboard'
+import { isManagerPage, pageAllowed, screensFor } from './lib/roles'
+import { SIGN_OUT, useMe } from './lib/useMe'
 import { ALL_NAMESPACES, MODE_HOME, lastMode, pageMode, rememberMode, useRoute, type Page } from './lib/useRoute'
 import { EDIT, NewScreen, ScreenPage } from './exec/ScreenPage'
 import { KIND_LABEL, resolveScreen, screenRef } from './exec/screens'
@@ -42,28 +44,54 @@ function initialTheme(): Theme {
   return 'light'
 }
 
+/** Asks who is signed in first: a user in neither access group gets a plain page and no data is requested. */
 export default function App() {
+  const me = useMe()
+  if (!me.loaded) return <div className="loading">Yükleniyor…</div>
+  if (me.role === 'none') return <main className="no-access" role="alert">
+    {me.retry ? <>
+      <h1>Yetki bilgisi şu an okunamıyor</h1>
+      <p>OpenShift’e ulaşılamadı; birkaç saniyede bir yeniden deneniyor. Sayfayı kapatmanız gerekmez.</p>
+    </> : me.signin ? <>
+      <h1>Oturumunuz yenilenmeli</h1>
+      <p>OpenShift oturum bilginiz okunamadı ya da süresi doldu. Yetkilerinizin görünmesi için yeniden giriş yapın.</p>
+      <p><a className="button primary" href={SIGN_OUT}>Yeniden giriş yap</a></p>
+    </> : <>
+      <h1>Bu uygulamayı görme yetkiniz yok</h1>
+      <p>OpenShift hesabınız{me.user ? ` (${me.user})` : ''} izin verilen gruplardan birinde değil. Erişim için MLOps ekibine başvurun.</p>
+    </>}
+  </main>
+  return <Shell editor={me.role === 'editor'} signin={me.signin} />
+}
+
+function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
   const { data, error, refreshing, refresh } = useDashboard()
   const [{ page, namespace, filter, screen }, navigate] = useRoute()
   const [theme, setTheme] = useState(initialTheme)
   const [menuOpen, setMenuOpen] = useState(false)
   const litellmPage = isLitellmPage(page)
   const screens = useScreens()
+  // A viewer has the manager view only: its built-in pages and the shared screens made for managers.
+  // An editor has everything, and alone creates, copies and edits screens.
+  const { shared: sharedScreens, personal: personalScreens } = useMemo(() => screensFor(editor, screens.shared.screens, screens.personal), [editor, screens.shared.screens, screens.personal])
   // A manager page is a built-in screen; the `screen` page shows a shared or personal one, or (no id) the "new screen" page.
-  const current = resolveScreen(page, screen, screens.shared.screens, screens.personal)
+  const current = resolveScreen(page, screen, sharedScreens, personalScreens)
   const screenPage = page === 'screen' || !!current
-  const newScreen = page === 'screen' && !screen
-  const mode = current ? (current.screen.audience === 'manager' ? 'exec' : 'mlops') : page === 'screen' ? lastMode() : pageMode(page)
+  const newScreen = editor && page === 'screen' && !screen
+  const mode = !editor ? 'exec' : current ? (current.screen.audience === 'manager' ? 'exec' : 'mlops') : page === 'screen' ? lastMode() : pageMode(page)
   const execMode = mode === 'exec'
   const editing = current?.kind === 'personal' && filter === EDIT
+  // a page a viewer may not open (typed or followed as a link) leads to the manager summary
+  const allowed = pageAllowed(editor, page, screen, !!current, !!screens.shared.loaded)
+  useEffect(() => { if (!allowed) navigate({ page: 'exec' }) }, [allowed, navigate])
   const usesLite = !!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'litellm'))
-  const lite = useLitellm(litellmPage || usesLite)
+  const lite = useLitellm(editor && (litellmPage || usesLite))
   // the manager screens and the LLM page (engine figures) read Thanos
   const usesInsight = !!current || page === 'llm'
   const insight = useInsight(usesInsight)
   const fixedNamespaces = !!current?.screen.namespaces?.length
 
-  useEffect(() => { rememberMode(mode) }, [mode])
+  useEffect(() => { if (editor) rememberMode(mode) }, [editor, mode])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -91,10 +119,11 @@ export default function App() {
     const view = 'Yönetici görünümü'
     // after the built-in pages of a mode: the shared and personal screens made for it, then "new screen"
     const own = (group: string): NavItem[] => [
-      ...([['shared', screens.shared.screens], ['personal', screens.personal]] as const).flatMap(([kind, list]) =>
-        list.filter((item) => (item.audience === 'manager') === execMode)
+      ...([['shared', sharedScreens], ['personal', personalScreens]] as const).flatMap(([kind, list]) =>
+        // a shared screen that replaces a manager page is that page: it is not listed a second time
+        list.filter((item) => (item.audience === 'manager') === execMode && !(kind === 'shared' && item.replaces))
           .map((item): NavItem => ({ group, page: 'screen', screen: screenRef(item, kind), label: item.title, icon: 'layout', badge: KIND_LABEL[kind] }))),
-      { group, page: 'screen', screen: '', label: 'Yeni ekran', icon: 'plus' },
+      ...(editor ? [{ group, page: 'screen', screen: '', label: 'Yeni ekran', icon: 'plus' } satisfies NavItem] : []),
     ]
     if (execMode) return [
       { group: view, page: 'exec', label: 'Özet', icon: 'overview', alerts: problems(models) + batchProblems },
@@ -118,7 +147,7 @@ export default function App() {
       { group: gw, page: 'litellm-users', label: 'Kullanıcılar', icon: 'users', count: lists?.users.length },
       ...own('Ekranlar'),
     ]
-  }, [models, cronWorkflows, projects, lite.data, execMode, screens.shared.screens, screens.personal])
+  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, personalScreens, editor])
 
   const goTo = (item: NavItem) => {
     navigate({ page: item.page, screen: item.screen ?? '' })
@@ -129,12 +158,13 @@ export default function App() {
   return <ConsoleContext.Provider value={data?.console ?? { url: '', refs: {} }}><div className="layout">
     <Sidebar items={navItems} page={page} screen={screen} sources={data?.sources} insight={usesInsight ? insight.data?.health : undefined} open={menuOpen} onNavigate={goTo} onClose={() => setMenuOpen(false)} />
     <div className="main">
-      <Topbar {...text} mode={mode} onMode={(next) => next !== mode && navigate({ page: MODE_HOME[next] })} namespaces={litellmPage || fixedNamespaces || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
+      <Topbar {...text} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || fixedNamespaces || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
         generatedAt={litellmPage ? lite.data?.generatedAt : data?.generatedAt} refreshing={litellmPage ? lite.loading : refreshing}
         onRefresh={() => void (litellmPage ? lite.refresh() : refresh())}
         theme={theme} onTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')} onMenu={() => setMenuOpen(true)} />
       <main className="content"><ErrorBoundary key={`${page}/${screen}`} label="Sayfa">
-        {litellmPage ? <>
+        {signin ? <div className="notice notice-warning" role="status">OpenShift oturum bilginiz okunamadı ya da süresi doldu; şu an yalnızca herkese açık görünümü görüyorsunuz. <a href={SIGN_OUT}>Yeniden giriş yapın</a>.</div> : null}
+        {!allowed ? <div className="loading">Yükleniyor…</div> : litellmPage ? <>
           {lite.error ? <div className="notice" role="alert">LiteLLM verisi alınamadı: {lite.error}{lite.data ? ' · Son alınan veriler gösteriliyor.' : ''}</div> : null}
           {lite.data ? <LitellmApp lite={lite.data} page={page} filter={filter} navigate={navigate} />
             : lite.error ? null : <div className="loading">LiteLLM verileri yükleniyor…</div>}
@@ -145,9 +175,11 @@ export default function App() {
         {current && insight.error && !insight.data ? <div className="notice notice-warning" role="status">Metrikler alınamadı: {insight.error}</div> : null}
         {usesInsight && insight.data?.health.state === 'degraded' ? <div className="notice notice-warning" role="status"><strong>Metrik sistemi (Thanos):</strong> {insight.data.health.error}</div> : null}
         {screenPage && screens.shared.health?.error ? <div className="notice notice-warning" role="status"><strong>Ortak ekranlar:</strong> {screens.shared.health.error}</div> : null}
+        {/* a manager page may be replaced by a shared screen: it waits for them instead of showing the built-in one first */}
         {!data ? (error ? null : <div className="loading">Veriler yükleniyor…</div>)
-          : current ? <ScreenPage key={`${current.kind}/${current.screen.id}`} screen={current.screen} kind={current.kind} filter={filter} screens={screens} navigate={navigate}
-              data={{ dashboard: data, namespace, insight: insight.data, insightOff: !!insight.off, lite, liteOff: /ayarlı değil/.test(lite.error) }} />
+          : isManagerPage(page) && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
+          : current ? <ScreenPage key={`${current.kind}/${current.screen.id}`} screen={current.screen} kind={current.kind} filter={filter} screens={screens} navigate={navigate} canEdit={editor}
+              data={{ dashboard: data, namespace, insight: insight.data, insightOff: !!insight.off, lite, liteOff: !editor || /ayarlı değil/.test(lite.error), liteDenied: !editor }} />
           : newScreen ? <NewScreen audience={execMode ? 'manager' : 'mlops'} screens={screens} navigate={navigate} />
           : page === 'screen' && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>

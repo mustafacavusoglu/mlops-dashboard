@@ -35,6 +35,14 @@ type Sources struct {
 		Summary(namespace, deployment string) (summary *model.ScalingHistory, read bool)
 		Health() model.SourceHealth
 	}
+	// Values adds the input and output tables of batch jobs; nil when off.
+	Values interface {
+		Attach(views []model.CronWorkflow)
+		Health() model.SourceHealth
+	}
+	// Editor reports whether the user behind a request is an editor. A viewer
+	// gets forViewer's share of the snapshot. Nil: everyone gets all of it.
+	Editor func(*http.Request) bool
 }
 
 // snapshotTTL is how long one computed snapshot answers every request. The data
@@ -46,9 +54,10 @@ type Handler struct {
 	sources Sources
 	cfg     config.Config
 
-	mu       sync.Mutex
-	cached   model.DashboardResponse
-	cachedAt time.Time
+	mu           sync.Mutex
+	cached       model.DashboardResponse
+	cachedViewer model.DashboardResponse
+	cachedAt     time.Time
 }
 
 func NewHandler(sources Sources, cfg config.Config) *Handler {
@@ -63,19 +72,96 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !webui.GetOnly(w, r) {
 		return
 	}
-	webui.WriteJSON(w, r, h.current(r.Context()))
+	webui.WriteJSON(w, r, h.current(r.Context(), h.sources.Editor == nil || h.sources.Editor(r)))
 }
 
-// current returns the snapshot, building a new one when the last is older than
-// snapshotTTL. Requests that arrive while one is being built wait for it.
-func (h *Handler) current(ctx context.Context) model.DashboardResponse {
+// current returns the snapshot for an editor or for a viewer, building a new
+// one when the last is older than snapshotTTL. Requests that arrive while one
+// is being built wait for it.
+func (h *Handler) current(ctx context.Context, editor bool) model.DashboardResponse {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if now := time.Now().UTC(); now.Sub(h.cachedAt) >= snapshotTTL {
 		// not tied to the request that happened to trigger it
 		h.cached, h.cachedAt = h.snapshot(context.WithoutCancel(ctx), now), now
+		h.cachedViewer = forViewer(h.cached)
 	}
-	return h.cached
+	if editor {
+		return h.cached
+	}
+	return h.cachedViewer
+}
+
+// forViewer is the share of a snapshot the manager view is made of: which
+// models and jobs exist, whether they work, how many replicas and how much
+// capacity they hold, and how they follow their scaling plan. Left out is
+// what only the MLOps view shows: where things run and what they are built
+// from (images, storage and endpoint addresses, node names), the cluster's
+// own error text, and the links into the OpenShift console.
+func forViewer(full model.DashboardResponse) model.DashboardResponse {
+	out := full
+	out.Console = model.Console{Refs: map[string]string{}}
+	quiet := func(h model.SourceHealth) model.SourceHealth {
+		if h.Error != "" {
+			h.Error = "ayrıntı editörlere gösterilir"
+		}
+		return h
+	}
+	out.Sources = model.Sources{Projects: quiet(full.Sources.Projects), Cluster: quiet(full.Sources.Cluster), Pods: quiet(full.Sources.Pods), Registry: quiet(full.Sources.Registry)}
+	if full.Sources.History != nil {
+		history := quiet(*full.Sources.History)
+		out.Sources.History = &history
+	}
+	if full.Sources.Values != nil {
+		values := quiet(*full.Sources.Values)
+		out.Sources.Values = &values
+	}
+	pods := func(list []model.Pod) []model.Pod {
+		if list == nil {
+			return nil // unknown stays unknown
+		}
+		kept := make([]model.Pod, len(list))
+		for i, p := range list {
+			kept[i] = model.Pod{Name: p.Name, Phase: p.Phase, Ready: p.Ready, Containers: p.Containers, Restarts: p.Restarts, StartedAt: p.StartedAt, Component: p.Component}
+			if p.Node != "" {
+				kept[i].Node = "-" // that the pod is placed is what counts a replica; where is not passed on
+			}
+		}
+		return kept
+	}
+	out.Models = make([]model.Model, len(full.Models))
+	for i, m := range full.Models {
+		m.Failure, m.Message = "", ""
+		m.Images, m.ImagesFromPods, m.StorageURI, m.URL = nil, false, "", ""
+		m.Pods = pods(m.Pods)
+		if m.Scaling != nil {
+			scaling := *m.Scaling
+			scaling.Error, scaling.Message = "", ""
+			m.Scaling = &scaling
+		}
+		out.Models[i] = m
+	}
+	out.CronWorkflows = make([]model.CronWorkflow, len(full.CronWorkflows))
+	for i, w := range full.CronWorkflows {
+		// whether each image is in the registry counts as a problem in the manager
+		// view too; which image and where it is looked for is not passed on
+		images := make([]model.ImageResult, len(w.Images))
+		for j, image := range w.Images {
+			images[j] = model.ImageResult{Reference: fmt.Sprintf("imaj %d", j+1), Status: image.Status, CheckedAt: image.CheckedAt}
+		}
+		w.Images = images
+		w.Data = nil // database servers and tables are for the MLOps view
+		if w.LastRun != nil {
+			run := *w.LastRun
+			run.Pods = pods(run.Pods)
+			if run.Pods == nil {
+				run.Pods = []model.Pod{}
+			}
+			w.LastRun = &run
+		}
+		out.CronWorkflows[i] = w
+	}
+	return out
 }
 
 func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardResponse {
@@ -101,6 +187,12 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 		}
 	}
 	serving.AttachScaling(models, objects[res.ScaledObjects], now)
+	var valuesHealth *model.SourceHealth
+	if h.sources.Values != nil {
+		h.sources.Values.Attach(cronWorkflows) // before the registry lookup below, which checks the declared image ids
+		health := h.sources.Values.Health()
+		valuesHealth = &health
+	}
 	var historyHealth *model.SourceHealth
 	if h.sources.History != nil {
 		health := h.sources.History.Health()
@@ -132,6 +224,7 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 			Pods:     podSnapshot.Health,
 			Registry: batch.ResolveImages(ctx, cronWorkflows, h.sources.Images),
 			History:  historyHealth,
+			Values:   valuesHealth,
 		},
 		Namespaces:    namespaces(projectSnapshot.Namespaces(), models, cronWorkflows),
 		Projects:      coverage(projectSnapshot.Projects, objects, res, pods),

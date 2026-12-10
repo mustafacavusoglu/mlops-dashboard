@@ -16,6 +16,11 @@ type ImageChecker interface {
 // ResolveImages fills the registry status of every project image in place and
 // returns the registry's health as seen by this lookup. The manifest URL uses
 // the CronWorkflow's namespace and the image ID.
+//
+// The image id that the project's values.yaml declares for a job (view.Data)
+// is checked as well and kept with that entry. It does not count towards the
+// registry's health, and it is not one of the job's images: the file is the
+// project team's, and what it declares is not what runs.
 func ResolveImages(ctx context.Context, views []model.CronWorkflow, checker ImageChecker) model.SourceHealth {
 	var urls []string
 	for i := range views {
@@ -26,12 +31,25 @@ func ResolveImages(ctx context.Context, views []model.CronWorkflow, checker Imag
 				urls = append(urls, image.URL)
 			}
 		}
+		for j := range views[i].Data {
+			if data := &views[i].Data[j]; imageID.MatchString(data.ImageID) {
+				data.Image = &model.ImageResult{Reference: data.ImageID, ImageID: data.ImageID, URL: checker.ManifestURL(views[i].Namespace, data.ImageID), Status: model.ImageUnknown}
+				urls = append(urls, data.Image.URL)
+			}
+		}
 	}
 	results := checker.Lookup(ctx, urls)
 
 	health := model.SourceHealth{State: model.StateReady}
 	failed := make(map[string]struct{})
 	for i := range views {
+		for j := range views[i].Data {
+			if image := views[i].Data[j].Image; image != nil {
+				if result, found := results[image.URL]; found {
+					image.Status, image.Error, image.CheckedAt = result.Status, result.Error, result.CheckedAt
+				}
+			}
+		}
 		for j := range views[i].Images {
 			image := &views[i].Images[j]
 			result, found := results[image.URL]

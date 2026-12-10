@@ -21,8 +21,9 @@ const (
 	scheduledTimeAnno = "workflows.argoproj.io/scheduled-time"
 )
 
-// imageID is a tag or a digest; "..", slashes and the like are not.
-var imageID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._:-]{0,127}$`)
+// imageID is a tag or a sha256 digest; "..", slashes, a colon elsewhere and
+// the like are not, and never reach a registry URL.
+var imageID = regexp.MustCompile(`^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}|sha256:[a-f0-9]{64})$`)
 
 func BuildViews(cronWorkflows, workflows, pods []*unstructured.Unstructured, now time.Time) []model.CronWorkflow {
 	workflowsByCron := groupByLabel(workflows, cronWorkflowLabel)

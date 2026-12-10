@@ -1,0 +1,295 @@
+// Package deploy holds no program. One test holds the app to reading only
+// (TestTheAppOnlyReads). The other keeps install.example.yaml, the
+// single-file install with example values, in step with the Template:
+//
+//	go test ./deploy/              fails when the two differ
+//	UPDATE=1 go test ./deploy/     writes install.example.yaml again
+package deploy
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+)
+
+// examples are the values written where the Template has no default, or where
+// the default must be looked at before going live. A line that carries one of
+// them is marked in the output.
+var examples = map[string]string{
+	"OPENSHIFT_CONSOLE_URL":       "https://console-openshift-console.apps.CLUSTER.DOMAIN",
+	"AZURE_REPO_URL":              "https://dev.azure.com/ORG/PROJECT/_git/REPOSITORY",
+	"AZURE_PROJECTS_PATH":         "/path/to/project.json",
+	"NEXUS_MANIFEST_URL_TEMPLATE": "https://nexus.example.com/repository/docker-internal/v2/mlops/app-{namespace}/manifests/{imageId}",
+	// optional, but it names the environment's repositories: shown filled in, to be changed or emptied
+	"AZURE_VALUES_REPO_URL_TEMPLATE": "https://dev.azure.com/ORG/PROJECT/_git/{namespace}",
+	// optional as well: the file through which shared screens and edited manager pages reach everyone
+	"AZURE_SCREENS_PATH": "/path/to/screens.json",
+	// not a valid length on purpose: the proxy refuses to start until it is replaced
+	"COOKIE_SECRET": "DEGISTIR",
+}
+
+// marked are defaults that work as they are but name something of the
+// environment, so they are pointed out too.
+var marked = []string{"IMAGE", "THANOS_URL", "LITELLM_URL"}
+
+const header = `# MLOps Monitor: tek dosyayla kurulum (örnek değerlerle).
+#
+# Kullanım:
+#   1. Kopyalayın:   cp deploy/install.example.yaml deploy/install.prod.yaml
+#   2. "DEĞİŞTİR" yazan satırları kendi ortamınıza göre doldurun (dosyada aratın).
+#      session_secret için 32 karakterlik rastgele bir değer üretin:   openssl rand -hex 16
+#   3. Uygulayın (cluster-admin ile):   oc apply -f deploy/install.prod.yaml
+#   4. Doğrulayın:   oc rollout status deployment/mlops-dashboard -n mlops-apps
+#                    oc get route mlops-dashboard -n mlops-apps -o jsonpath='{.spec.host}{"\n"}'
+#
+# Yetkiyi sonradan değiştirmek için "mlops-dashboard-access" ConfigMap'indeki listeleri düzenleyip
+# aynı komutu yeniden çalıştırın; pod yeniden başlamadan bir iki dakikada geçerli olur.
+#
+# Farklı bir namespace ya da uygulama adı için "mlops-apps" ve "mlops-dashboard" adlarını dosyanın
+# tamamında değiştirin, ya da parametreli kurulumu kullanın (README, "Parametreli Kurulum").
+#
+# Bu dosya deploy/openshift.yaml Template'inden üretilir (deploy/install_test.go); elle düzenlemeyin,
+# kopyasını düzenleyin. Doldurulmuş kopya sır içerir: Git'e eklemeyin (*.prod.yaml .gitignore'dadır).
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mlops-apps
+---
+# Azure Repos PAT'i ve LiteLLM anahtarı. LiteLLM kullanılmayacaksa LITELLM_MASTER_KEY satırını silin
+# ve aşağıdaki ConfigMap'te LITELLM_URL değerini boş bırakın.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mlops-dashboard-secrets
+  namespace: mlops-apps
+type: Opaque
+stringData:
+  AZURE_TOKEN: DEGISTIR-AZURE-PAT # <-- DEĞİŞTİR
+  LITELLM_MASTER_KEY: DEGISTIR-LITELLM-ANAHTARI # <-- DEĞİŞTİR
+---
+`
+
+var param = regexp.MustCompile(`\$\{\{?([A-Z_]+)\}?\}`)
+
+func render(t *testing.T) string {
+	t.Helper()
+	template, err := os.ReadFile("openshift.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Parameters []struct {
+			Name, Value string
+			Required    bool
+		} `json:"parameters"`
+	}
+	if err := yaml.Unmarshal(template, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, p := range parsed.Parameters {
+		values[p.Name] = p.Value
+		if example, ok := examples[p.Name]; ok {
+			values[p.Name] = example
+		} else if p.Required {
+			t.Fatalf("required parameter %s has no example value", p.Name)
+		}
+	}
+	point := map[string]bool{}
+	for name := range examples {
+		point[name] = true
+	}
+	for _, name := range marked {
+		point[name] = true
+	}
+
+	access, err := os.ReadFile("access.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the access file without its own "how to use" lines, which this file's header replaces
+	_, accessManifest, found := strings.Cut(string(access), "apiVersion:")
+	if !found {
+		t.Fatal("access.example.yaml has no manifest")
+	}
+	out := header + "# Yetki: kim görebilir (viewers), kim düzenleyebilir (editors). OpenShift grup adları, birebir aynı yazımla.\n" +
+		"# Herkes için tek satır:  - \"*\"   Boş liste kimseye izin vermez:  viewers: []\n" +
+		"apiVersion:" + strings.Replace(accessManifest, "      - yonetim\n", "      - yonetim # <-- DEĞİŞTİR (ve altındaki grup satırları)\n", 1)
+
+	_, objects, found := strings.Cut(string(template), "\nobjects:\n")
+	if !found {
+		t.Fatal("the Template has no objects")
+	}
+	for _, line := range strings.Split(strings.TrimRight(objects, "\n"), "\n") {
+		change := false
+		line = param.ReplaceAllStringFunc(line, func(ref string) string {
+			name := param.FindStringSubmatch(ref)[1]
+			value, known := values[name]
+			if !known {
+				t.Fatalf("the Template uses ${%s}, which is not a parameter", name)
+			}
+			change = change || point[name]
+			return value
+		})
+		switch {
+		case strings.HasPrefix(line, "  - "): // a new object of the list
+			out += "---\n" + line[4:]
+		case strings.HasPrefix(line, "    "):
+			out += line[4:]
+		default: // a comment between two objects, or a blank line
+			out += strings.TrimPrefix(line, "  ")
+		}
+		if change {
+			out += " # <-- DEĞİŞTİR"
+		}
+		out += "\n"
+	}
+	return out
+}
+
+func TestInstallExampleMatchesTheTemplate(t *testing.T) {
+	want := render(t)
+	// what is written must be manifests oc can read: every document parses and has a kind
+	for i, doc := range strings.Split(want, "\n---\n") {
+		var object struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &object); err != nil {
+			t.Fatalf("document %d does not parse: %v\n%s", i, err, doc)
+		}
+		if i > 0 && (object.Kind == "" || object.Metadata.Name == "") {
+			t.Fatalf("document %d has no kind or name:\n%s", i, doc)
+		}
+		if strings.Contains(doc, "${") {
+			t.Fatalf("document %d still has a parameter in it", i)
+		}
+	}
+	if os.Getenv("UPDATE") != "" {
+		if err := os.WriteFile("install.example.yaml", []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	got, err := os.ReadFile("install.example.yaml")
+	if err != nil {
+		t.Fatalf("%v (write it with: UPDATE=1 go test ./deploy/)", err)
+	}
+	if string(got) != want {
+		t.Fatal(fmt.Sprintf("install.example.yaml is out of step with openshift.yaml or access.example.yaml (%d bytes, want %d); write it again with: UPDATE=1 go test ./deploy/", len(got), len(want)))
+	}
+}
+
+// The app only reads: it changes nothing in the cluster or in any system it
+// talks to (Azure Repos, Nexus, Thanos, LiteLLM). Three things make that so,
+// and this test holds them in place:
+//
+//   - the ClusterRole grants nothing but list and watch;
+//   - every HTTP and Kubernetes client is built on readonly.Transport, which
+//     refuses any request other than GET and HEAD before it is sent (tested
+//     in internal/readonly) - this, not the search below, is the guarantee;
+//   - the token the login proxy passes on can only read who the user is.
+//
+// The search of the source for write calls is a tripwire for a reviewer, not
+// a proof: a write can be written in ways no pattern finds.
+func TestTheAppOnlyReads(t *testing.T) {
+	template, err := os.ReadFile("openshift.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Parameters []struct {
+			Name, Value string
+		} `json:"parameters"`
+		Objects []struct {
+			Kind  string `json:"kind"`
+			Rules []struct {
+				Verbs []string `json:"verbs"`
+			} `json:"rules"`
+			RoleRef struct {
+				Name string `json:"name"`
+			} `json:"roleRef"`
+		} `json:"objects"`
+	}
+	if err := yaml.Unmarshal(template, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	roles, bound := 0, []string{}
+	for _, object := range parsed.Objects {
+		switch object.Kind {
+		case "ClusterRole", "Role":
+			roles++
+			for _, rule := range object.Rules {
+				for _, verb := range rule.Verbs {
+					if verb != "list" && verb != "watch" {
+						t.Errorf("the %s grants %q; only list and watch are read", object.Kind, verb)
+					}
+				}
+			}
+		case "ClusterRoleBinding", "RoleBinding":
+			bound = append(bound, object.RoleRef.Name)
+		}
+	}
+	defaults := map[string]string{}
+	for _, p := range parsed.Parameters {
+		defaults[p.Name] = p.Value
+	}
+	// user:info reads the user's name and groups and nothing else; the registry is asked without a download
+	if defaults["OAUTH_SCOPE"] != "user:info" || defaults["REGISTRY_CHECK_METHOD"] != "HEAD" {
+		t.Errorf("OAUTH_SCOPE = %q, REGISTRY_CHECK_METHOD = %q", defaults["OAUTH_SCOPE"], defaults["REGISTRY_CHECK_METHOD"])
+	}
+	if !strings.Contains(string(template), `"--scope=${OAUTH_SCOPE}"`) || strings.Contains(string(template), "- --openshift-sar") || strings.Contains(string(template), "- --openshift-delegate-urls") {
+		t.Error("the login proxy's arguments changed: it must ask for OAUTH_SCOPE only and make no access reviews")
+	}
+	// its own reader role, and OpenShift's read-only view of the metrics
+	if roles != 1 || len(bound) != 2 || !strings.HasSuffix(bound[0], "-reader") || bound[1] != "cluster-monitoring-view" {
+		t.Errorf("roles = %d, bound to %q: a role or binding was added; it must be read-only and listed here", roles, bound)
+	}
+
+	writes := regexp.MustCompile(`http\.Method(Post|Put|Patch|Delete)|"(POST|PUT|PATCH|DELETE)"|http\.Post|\.PostForm\(|` +
+		`\.(Create|Update|UpdateStatus|Patch|Delete|DeleteCollection|Apply|Evict)\(|` +
+		`\.(UpdateScale|ApplyScale|ApplyStatus|CreateToken|Verb|Post|Put)\(|` +
+		`os\.(WriteFile|Create|OpenFile|Remove|RemoveAll|Mkdir|MkdirAll|Rename|Chmod|Chown|Symlink|Link|Truncate)\(|"os/exec"|ioutil\.WriteFile`)
+	// whoever makes a client makes it on the read-only transport
+	makesClient := regexp.MustCompile(`http\.Client\{|rest\.InClusterConfig\(|rest\.TransportFor\(|http\.DefaultClient|http\.Get\(|http\.Head\(`)
+	checked, clients := 0, 0
+	for _, root := range []string{"../cmd", "../internal"} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			source, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			checked++
+			if makesClient.Match(source) {
+				clients++
+				if !strings.Contains(string(source), "readonly.Transport") || strings.Contains(string(source), "http.DefaultClient") {
+					t.Errorf("%s makes an HTTP or Kubernetes client that is not on readonly.Transport", path)
+				}
+			}
+			for number, line := range strings.Split(string(source), "\n") {
+				if found := writes.FindString(line); found != "" && !strings.HasPrefix(strings.TrimSpace(line), "//") {
+					t.Errorf("%s:%d has %q: the app must not change anything, here or elsewhere", path, number+1, found)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if checked < 20 || clients < 6 {
+		t.Fatalf("%d source files read, %d of them make a client: the test no longer looks at the program", checked, clients)
+	}
+}

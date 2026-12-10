@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"monitor/internal/model"
+	"monitor/internal/readonly"
 )
 
 const manifestAccept = "application/vnd.docker.distribution.manifest.v2+json, " +
@@ -30,6 +31,7 @@ type cacheEntry struct {
 
 type Checker struct {
 	urlTemplate string
+	method      string
 	ttl         time.Duration
 	client      *http.Client
 	slots       chan struct{}
@@ -39,11 +41,16 @@ type Checker struct {
 	inflight map[string]struct{}
 }
 
-func NewChecker(urlTemplate string, ttl time.Duration, maxConcurrent int, timeout time.Duration) *Checker {
+// NewChecker asks the registry with method, HEAD or GET. HEAD asks whether
+// the manifest is there without fetching it. That is the point: a registry
+// (Nexus) may record a GET as a download of the image and then keep the
+// image out of a clean-up that goes by "last downloaded".
+func NewChecker(urlTemplate, method string, ttl time.Duration, maxConcurrent int, timeout time.Duration) *Checker {
 	return &Checker{
 		urlTemplate: urlTemplate,
+		method:      method,
 		ttl:         ttl,
-		client:      &http.Client{Timeout: timeout},
+		client:      &http.Client{Timeout: timeout, Transport: readonly.Transport(nil)},
 		slots:       make(chan struct{}, maxConcurrent),
 		cache:       make(map[string]cacheEntry),
 		inflight:    make(map[string]struct{}),
@@ -118,11 +125,11 @@ func (c *Checker) get(ctx context.Context, manifestURL string) model.ImageResult
 	result := model.ImageResult{Reference: manifestURL, URL: manifestURL, CheckedAt: &checkedAt, Status: model.ImageError}
 	fail := func(err error) model.ImageResult {
 		result.Error = err.Error()
-		slog.Info("registry image check failed", "method", http.MethodGet, "url", manifestURL, "error", err)
+		slog.Info("registry image check failed", "method", c.method, "url", manifestURL, "error", err)
 		return result
 	}
-	slog.Info("registry image check request", "method", http.MethodGet, "url", manifestURL)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
+	slog.Info("registry image check request", "method", c.method, "url", manifestURL)
+	req, err := http.NewRequestWithContext(ctx, c.method, manifestURL, nil)
 	if err != nil {
 		return fail(err)
 	}

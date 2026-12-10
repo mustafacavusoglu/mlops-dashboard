@@ -1,11 +1,13 @@
 package batch
 
 import (
+	"context"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"monitor/internal/model"
 	"monitor/internal/testutil"
 )
 
@@ -61,7 +63,7 @@ func TestProjectImagesReadsEveryImageFieldWithTheNamespace(t *testing.T) {
 		"templates": []any{
 			map[string]any{"name": "run", "container": map[string]any{"image": "nexus.example.com:5000/mlops/app-metin-analiz:a1b2c3d"}},
 			map[string]any{"name": "set", "containerSet": map[string]any{"containers": []any{
-				map[string]any{"name": "a", "image": "nexus.example.com/mlops/app-metin-analiz@sha256:abc"},
+				map[string]any{"name": "a", "image": "nexus.example.com/mlops/app-metin-analiz@sha256:" + strings.Repeat("ab", 32)},
 			}}},
 			map[string]any{"name": "untagged", "script": map[string]any{"image": "nexus.example.com:5000/mlops/app-metin-analiz"}},
 			map[string]any{"name": "tool", "container": map[string]any{"image": "busybox:1.36"}},
@@ -72,7 +74,7 @@ func TestProjectImagesReadsEveryImageFieldWithTheNamespace(t *testing.T) {
 		got = append(got, image.ImageID)
 	}
 	// Parameter values are not image fields; an untagged image has no ID; busybox lacks the namespace.
-	if want := []string{"sha256:abc", "a1b2c3d"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"sha256:" + strings.Repeat("ab", 32), "a1b2c3d"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("image IDs = %v, want %v", got, want)
 	}
 }
@@ -88,5 +90,66 @@ func TestProjectImagesIgnoresIDsThatAreNotTagsOrDigests(t *testing.T) {
 	images := projectImages(spec, "proje")
 	if len(images) != 2 || images[0].ImageID != "v1.2-rc_3" || !strings.HasPrefix(images[1].ImageID, "sha256:") {
 		t.Fatalf("images = %+v", images)
+	}
+}
+
+// The image id a project's values.yaml declares is checked in the registry as well.
+// registryStub knows one image id, "v1"; every other id is missing, and "bozuk" fails.
+type registryStub struct{ asked []string }
+
+func (r *registryStub) ManifestURL(namespace, imageID string) string {
+	return "https://nexus.example/" + namespace + "/" + imageID
+}
+
+func (r *registryStub) Lookup(_ context.Context, urls []string) map[string]model.ImageResult {
+	r.asked = urls
+	results := map[string]model.ImageResult{}
+	for _, url := range urls {
+		switch {
+		case strings.HasSuffix(url, "/v1"):
+			results[url] = model.ImageResult{Status: model.ImageExist}
+		case strings.HasSuffix(url, "/bozuk"):
+			results[url] = model.ImageResult{Status: model.ImageError, Error: "HTTP 400"}
+		default:
+			results[url] = model.ImageResult{Status: model.ImageMissing}
+		}
+	}
+	return results
+}
+
+func TestDeclaredImageIsCheckedApartFromTheJobsOwn(t *testing.T) {
+	hostile := []string{"..", "", "a:b", "a/b", "a?b", "x%2F..%2F..", "sha256:kisa", strings.Repeat("x", 129)}
+	data := []model.BatchData{{ImageID: "v1"}, {ImageID: "v2"}, {ImageID: "bozuk"}, {ImageID: "sha256:" + strings.Repeat("ab", 32)}}
+	for _, id := range hostile {
+		data = append(data, model.BatchData{ImageID: id})
+	}
+	views := []model.CronWorkflow{{
+		Namespace: "proje", Name: "is",
+		Images: []model.ImageResult{{Reference: "registry/mlops/app-proje:v1", ImageID: "v1", Status: model.ImageUnknown}},
+		Data:   data,
+	}}
+	registry := &registryStub{}
+	health := ResolveImages(context.Background(), views, registry)
+
+	// what the file declares never becomes one of the job's images, whatever the registry says of it
+	if images := views[0].Images; len(images) != 1 || images[0].Status != model.ImageExist {
+		t.Fatalf("images = %+v", images)
+	}
+	got := views[0].Data
+	if got[0].Image.Status != model.ImageExist || got[1].Image.Status != model.ImageMissing || got[2].Image.Status != model.ImageError || got[3].Image == nil {
+		t.Fatalf("declared = %+v %+v %+v %+v", got[0].Image, got[1].Image, got[2].Image, got[3].Image)
+	}
+	// a declared id the registry cannot answer for does not mark the registry as failing for everyone
+	if health.State != model.StateReady || health.Error != "" {
+		t.Fatalf("health = %+v", health)
+	}
+	// an id that is not a tag or a digest is never asked about
+	for i, id := range hostile {
+		if got[4+i].Image != nil {
+			t.Errorf("%q was checked: %+v", id, got[4+i].Image)
+		}
+	}
+	if len(registry.asked) != 5 {
+		t.Fatalf("asked = %q", registry.asked)
 	}
 }

@@ -3,8 +3,11 @@
 #   oc process -f deploy/openshift.yaml --param-file=deploy/params.example.env | oc apply -f -
 #
 # Access: the app listens on 127.0.0.1 only. The oauth-proxy sidecar is the only
-# way in; it signs users in with OpenShift and lets through only those who may
-# "get" the app's Service, which the Role below gives to VIEWER_GROUP.
+# way in; it signs users in with OpenShift. The app then decides by the user's
+# OpenShift groups, which are listed in the access ConfigMap
+# (deploy/access.example.yaml, applied before this Template): viewers may open
+# the app and see the manager view; editors also see the MLOps view and the
+# LiteLLM pages and create screens.
 #
 # The Azure and LiteLLM Secrets are not created here; they are referenced by
 # name and key, so an existing Secret (for example LiteLLM's own master key
@@ -25,7 +28,7 @@ parameters:
     value: mlops-dashboard
   - name: IMAGE
     description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
-    value: mustafa12/monitor:0.0.38
+    value: mustafa12/monitor:0.0.39
   - name: IMAGE_PULL_POLICY
     description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent
@@ -44,9 +47,12 @@ parameters:
     value: 512Mi
 
   # Access
-  - name: VIEWER_GROUP
-    description: OpenShift group (for example a synced directory group) whose members may open the dashboard.
-    required: true
+  - name: ACCESS_CONFIGMAP
+    description: ConfigMap that holds access.yaml, the lists of viewer and editor groups (see deploy/access.example.yaml). It must exist before the pod starts; a change to it takes effect within a minute or two, without a restart.
+    value: mlops-dashboard-access
+  - name: OAUTH_SCOPE
+    description: Scope of the access token the proxy asks for and passes to the app. user:info is all the app needs (it reads the user's groups) and lets the token do nothing else. If the cluster refuses that scope at login, "user:info user:check-access" may be used. Never a wider scope (user:full) - the app would then hold tokens that can change things.
+    value: user:info
   - name: OAUTH_PROXY_IMAGE
     description: OpenShift oauth-proxy. The default is the cluster's own ImageStream, so nothing new is mirrored; where registry.redhat.io is mirrored, a pinned openshift4/ose-oauth-proxy digest is better.
     value: image-registry.openshift-image-registry.svc:5000/openshift/oauth-proxy:v4.4
@@ -55,7 +61,7 @@ parameters:
     generate: expression
     from: "[a-zA-Z0-9]{32}"
   - name: SESSION_DURATION
-    description: How long a login lasts before OpenShift is asked again. The access check runs at login only, so a user removed from VIEWER_GROUP keeps access for at most this long. Shorter is stricter; an open dashboard must be reloaded when it ends.
+    description: How long a login lasts before the user signs in again. Group membership is read again every minute, so this only bounds a session whose OpenShift token was revoked. An open dashboard must be reloaded when it ends.
     value: 8h0m0s
 
   # Secrets (referenced, not created)
@@ -89,6 +95,15 @@ parameters:
   - name: AZURE_SCREENS_PATH
     description: Path of the shared screens JSON in the same repo and branch; empty turns shared screens off.
     value: ""
+  - name: AZURE_VALUES_REPO_URL_TEMPLATE
+    description: Repository of each project, for the input and output tables of its batch jobs, e.g. https://dev.azure.com/ORG/PROJECT/_git/{namespace}. {namespace} is the project's namespace, {project} its key as written in the project list. Empty turns this off. The Azure token must be able to read these repositories.
+    value: ""
+  - name: AZURE_VALUES_BRANCH
+    description: Branch of the project repositories that holds values.yaml.
+    value: main
+  - name: AZURE_VALUES_PATH
+    description: Path of values.yaml in a project repository (its project.batchDeploys list is read).
+    value: /Projects/MainProject/values.yaml
   - name: CUSTOM_METRICS
     description: Set to "on" to let the shared screens file define PromQL queries. A query there can read any cluster metric and show it to every viewer, so turn it on only when changes to that file need a reviewed pull request.
     value: "off"
@@ -101,6 +116,9 @@ parameters:
     value: 24h
   - name: REGISTRY_CHECK_CONCURRENCY
     value: "4"
+  - name: REGISTRY_CHECK_METHOD
+    description: HEAD or GET. HEAD asks whether an image is in the registry without fetching its manifest, so the check is not recorded as a download (Nexus "last downloaded"). Use GET only if the registry does not answer HEAD.
+    value: HEAD
   - name: LLM_RUNTIME_IMAGE_KEYWORDS
     value: vllm
   - name: ML_RUNTIME_IMAGE_KEYWORDS
@@ -145,11 +163,16 @@ objects:
       AZURE_REPO_BRANCH: ${AZURE_REPO_BRANCH}
       AZURE_PROJECTS_PATH: ${AZURE_PROJECTS_PATH}
       AZURE_SCREENS_PATH: ${AZURE_SCREENS_PATH}
+      AZURE_VALUES_REPO_URL_TEMPLATE: ${AZURE_VALUES_REPO_URL_TEMPLATE}
+      AZURE_VALUES_BRANCH: ${AZURE_VALUES_BRANCH}
+      AZURE_VALUES_PATH: ${AZURE_VALUES_PATH}
+      ACCESS_FILE: /etc/mlops-monitor/access/access.yaml
       CUSTOM_METRICS: ${CUSTOM_METRICS}
       PROJECT_REFRESH_INTERVAL: ${PROJECT_REFRESH_INTERVAL}
       NEXUS_MANIFEST_URL_TEMPLATE: ${NEXUS_MANIFEST_URL_TEMPLATE}
       IMAGE_CACHE_TTL: ${IMAGE_CACHE_TTL}
       REGISTRY_CHECK_CONCURRENCY: ${REGISTRY_CHECK_CONCURRENCY}
+      REGISTRY_CHECK_METHOD: ${REGISTRY_CHECK_METHOD}
       LLM_RUNTIME_IMAGE_KEYWORDS: ${LLM_RUNTIME_IMAGE_KEYWORDS}
       ML_RUNTIME_IMAGE_KEYWORDS: ${ML_RUNTIME_IMAGE_KEYWORDS}
       GPU_RESOURCE_NAME: ${GPU_RESOURCE_NAME}
@@ -182,33 +205,6 @@ objects:
       annotations:
         serviceaccounts.openshift.io/oauth-redirectreference.primary: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"${APP_NAME}"}}'
     automountServiceAccountToken: true
-
-  # Who may open the dashboard: the proxy asks OpenShift, with the user's own
-  # token, whether the user may "get" this one Service.
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata:
-      name: ${APP_NAME}-viewer
-      namespace: ${NAMESPACE}
-    rules:
-      - apiGroups: [""]
-        resources: [services]
-        resourceNames: ["${APP_NAME}"]
-        verbs: [get]
-
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: ${APP_NAME}-viewer
-      namespace: ${NAMESPACE}
-    subjects:
-      - apiGroup: rbac.authorization.k8s.io
-        kind: Group
-        name: ${VIEWER_GROUP}
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: ${APP_NAME}-viewer
 
   # Cluster-scoped, so the name includes the namespace to keep environments apart.
   # list and watch only: the app reads through informers and never gets one object.
@@ -303,22 +299,28 @@ objects:
                       name: ${LITELLM_SECRET_NAME}
                       key: ${LITELLM_SECRET_KEY}
                       optional: true
+              volumeMounts:
+                - name: access
+                  mountPath: /etc/mlops-monitor/access
+                  readOnly: true
               # The app has no port on the pod network, so the kubelet cannot
               # probe it over HTTP; the binary checks its own /healthz on loopback.
+              # "probe" exists only in images that enforce the access file: with
+              # an older image the pod never becomes ready, instead of running open.
               startupProbe:
                 exec:
-                  command: ["/monitor", "healthcheck"]
+                  command: ["/monitor", "probe"]
                 periodSeconds: 5
                 timeoutSeconds: 3
                 failureThreshold: 24
               readinessProbe:
                 exec:
-                  command: ["/monitor", "healthcheck"]
+                  command: ["/monitor", "probe"]
                 periodSeconds: 10
                 timeoutSeconds: 3
               livenessProbe:
                 exec:
-                  command: ["/monitor", "healthcheck"]
+                  command: ["/monitor", "probe"]
                 periodSeconds: 20
                 timeoutSeconds: 3
               resources:
@@ -344,13 +346,18 @@ objects:
                 - --http-address=
                 - --upstream=http://127.0.0.1:8080
                 - --openshift-service-account=${APP_NAME}
-                - '--openshift-sar={"namespace":"${NAMESPACE}","resource":"services","resourceName":"${APP_NAME}","verb":"get"}'
+                # No --openshift-sar: the proxy signs the user in, and the app decides
+                # who may see what from the user's OpenShift groups (access.yaml).
                 - --tls-cert=/etc/tls/private/tls.crt
                 - --tls-key=/etc/tls/private/tls.key
                 - --cookie-secret-file=/etc/proxy/secrets/session_secret
                 - --cookie-expire=${SESSION_DURATION}
                 - --skip-provider-button=true
                 - --pass-basic-auth=false
+                # The app asks OpenShift for the user's groups with the user's own
+                # token, which can read who the user is and nothing else.
+                - --pass-access-token=true
+                - "--scope=${OAUTH_SCOPE}"
               ports:
                 - name: https
                   containerPort: 8443
@@ -395,6 +402,10 @@ objects:
                 capabilities:
                   drop: [ALL]
           volumes:
+            # Who may see what. Not optional: without it the pod does not start.
+            - name: access
+              configMap:
+                name: ${ACCESS_CONFIGMAP}
             # Created by OpenShift for the Service below (serving-cert annotation).
             - name: proxy-tls
               secret:

@@ -4,7 +4,11 @@
  */
 import { validateScreen, type Screen } from './validate.ts'
 
-/** Hazır: built in, read-only. Ortak: from the central file, read-only. Kişisel: made in this browser. */
+/**
+ * Hazır: built in, read-only. Ortak: from the central file, read-only. Kişisel: made in this browser.
+ * A manager page shows its built-in screen unless a shared screen replaces it (Screen.replaces):
+ * that is how the MLOps team edits what managers see.
+ */
 export type ScreenKind = 'builtin' | 'shared' | 'personal'
 export const KIND_LABEL: Record<ScreenKind, string> = { builtin: 'Hazır', shared: 'Ortak', personal: 'Kişisel' }
 
@@ -75,12 +79,16 @@ export function storePersonal(screens: Screen[]): boolean {
 }
 
 /**
- * The screen a route shows: a manager page is the built-in screen of that
- * name; the `screen` page shows a shared one ("id") or a personal one ("~id").
+ * The screen a route shows: a manager page is the shared screen that replaces
+ * it, else the built-in screen of that name; the `screen` page shows a shared
+ * one ("id") or a personal one ("~id").
  */
 export function resolveScreen(page: string, ref: string, shared: Screen[], personal: Screen[]): { screen: Screen; kind: ScreenKind } | undefined {
   const find = (list: Screen[], id: string, kind: ScreenKind) => { const screen = list.find((item) => item.id === id); return screen && { screen, kind } }
-  if (page !== 'screen') return find(BUILTIN_SCREENS, page, 'builtin')
+  if (page !== 'screen') {
+    const replacement = shared.find((item) => item.replaces === page)
+    return replacement ? { screen: replacement, kind: 'shared' } : find(BUILTIN_SCREENS, page, 'builtin')
+  }
   return ref.startsWith(PERSONAL_PREFIX) ? find(personal, ref.slice(PERSONAL_PREFIX.length), 'personal') : find(shared, ref, 'shared')
 }
 

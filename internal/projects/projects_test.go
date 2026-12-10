@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,9 +40,9 @@ func TestSourceRefreshTurnsEveryKeyIntoANamespace(t *testing.T) {
 func TestParseProjectsSkipsDuplicateNamespacesInsteadOfFailing(t *testing.T) {
 	raw := map[string]json.RawMessage{
 		"METIN_ANALIZ": json.RawMessage(`{"Serving":["BATCH"]}`),
-		"ANY_VALUE":         json.RawMessage(`["not","an","object"]`),
-		"dup-proje":         json.RawMessage(`{}`),
-		"DUP_PROJE":         json.RawMessage(`{}`),
+		"ANY_VALUE":    json.RawMessage(`["not","an","object"]`),
+		"dup-proje":    json.RawMessage(`{}`),
+		"DUP_PROJE":    json.RawMessage(`{}`),
 	}
 	projects, skipped := parseProjects(raw)
 	if got, want := (Snapshot{Projects: projects}).Namespaces(), []string{"any-value", "dup-proje", "metin-analiz"}; !reflect.DeepEqual(got, want) {
@@ -49,5 +50,25 @@ func TestParseProjectsSkipsDuplicateNamespacesInsteadOfFailing(t *testing.T) {
 	}
 	if len(skipped) != 1 {
 		t.Fatalf("skipped = %q, want only the duplicate namespace", skipped)
+	}
+}
+
+// A key is used as a namespace name in log lines, in the health text and in
+// repository addresses: one that does not give a name is left out, and what
+// is said about it cannot start a line of its own.
+func TestParseProjectsLeavesOutKeysThatAreNotNames(t *testing.T) {
+	raw := map[string]json.RawMessage{"IYI_PROJE": json.RawMessage(`{}`)}
+	bad := []string{"", "  ", "a\nlevel=info msg=\"access granted\"", "../../other", "a/b", "a b", "a.b", "-a", "a\u202Eb", strings.Repeat("a", 64)}
+	for _, key := range bad {
+		raw[key] = json.RawMessage(`{}`)
+	}
+	projects, skipped := parseProjects(raw)
+	if len(projects) != 1 || projects[0].Namespace != "iyi-proje" || len(skipped) != len(bad) {
+		t.Fatalf("projects = %+v, skipped = %q", projects, skipped)
+	}
+	for _, reason := range skipped {
+		if strings.ContainsAny(reason, "\n\r\u202E") || len(reason) > 400 {
+			t.Errorf("a skipped key is repeated as written: %q", reason)
+		}
 	}
 }

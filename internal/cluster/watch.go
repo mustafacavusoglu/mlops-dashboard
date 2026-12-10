@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"monitor/internal/model"
+	"monitor/internal/readonly"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -70,6 +72,11 @@ type Watcher struct {
 type Clients struct {
 	Dynamic   dynamic.Interface
 	Discovery discovery.DiscoveryInterface
+	// APIHost and UserTransport reach the API server for a request made on a
+	// user's behalf: the transport trusts the cluster CA and adds no
+	// credentials, so the request carries only the user's own token.
+	APIHost       string
+	UserTransport http.RoundTripper
 }
 
 func NewClients() (Clients, error) {
@@ -77,6 +84,13 @@ func NewClients() (Clients, error) {
 	if err != nil {
 		return Clients{}, fmt.Errorf("load in-cluster Kubernetes config: %w", err)
 	}
+	return clientsFor(cfg)
+}
+
+// clientsFor builds every Kubernetes client of the app on the read-only
+// transport: list and watch are GET requests, and nothing else leaves them.
+func clientsFor(cfg *rest.Config) (Clients, error) {
+	cfg.Wrap(readonly.Transport)
 	dynamicClient, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return Clients{}, fmt.Errorf("create Kubernetes dynamic client: %w", err)
@@ -85,7 +99,11 @@ func NewClients() (Clients, error) {
 	if err != nil {
 		return Clients{}, fmt.Errorf("create Kubernetes discovery client: %w", err)
 	}
-	return Clients{Dynamic: dynamicClient, Discovery: discoveryClient}, nil
+	userTransport, err := rest.TransportFor(rest.AnonymousClientConfig(cfg))
+	if err != nil {
+		return Clients{}, fmt.Errorf("create Kubernetes transport: %w", err)
+	}
+	return Clients{Dynamic: dynamicClient, Discovery: discoveryClient, APIHost: cfg.Host, UserTransport: readonly.Transport(userTransport)}, nil
 }
 
 // NewWatcher watches only the resources the API server serves. A configured

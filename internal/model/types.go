@@ -86,6 +86,40 @@ type CronWorkflow struct {
 	LastRun         *WorkflowRun  `json:"lastRun,omitempty"`
 	History         []RunSummary  `json:"history"` // newest first
 	Images          []ImageResult `json:"images"`
+	// Data is where the job reads its input and writes its output, from the
+	// batchDeploys of the project's values.yaml; empty when none is known.
+	Data []BatchData `json:"data,omitempty"`
+}
+
+// How a batch deploy of values.yaml was matched to a CronWorkflow.
+const (
+	MatchImage    = "image"    // the CronWorkflow runs the deploy's image id
+	MatchSchedule = "schedule" // same cron expression only: a guess
+	MatchOnly     = "only"     // the namespace's one deploy and one CronWorkflow: a guess
+)
+
+// BatchData is one batch deploy of the project's values.yaml: its tables and
+// the image id it declares.
+type BatchData struct {
+	ImageID string `json:"imageId,omitempty"`
+	// Match is one of the Match* constants. Only MatchImage is evidence that
+	// the CronWorkflow is this deploy.
+	Match string `json:"match"`
+	// Stale: the file could not be read the last time; this is an earlier reading.
+	Stale bool `json:"stale,omitempty"`
+	// Image is the registry check of ImageID. It is kept apart from the
+	// CronWorkflow's own images: what a file declares is not what runs.
+	Image  *ImageResult `json:"image,omitempty"`
+	Input  *TableRef    `json:"input,omitempty"`
+	Output *TableRef    `json:"output,omitempty"`
+}
+
+// TableRef names a database table: server, database, schema and table.
+type TableRef struct {
+	Server   string `json:"server,omitempty"`
+	Database string `json:"database,omitempty"`
+	Schema   string `json:"schema,omitempty"`
+	Table    string `json:"table,omitempty"`
 }
 
 // Model is an online-serving deployment: a KServe InferenceService classified
@@ -193,6 +227,7 @@ type Sources struct {
 	Pods     SourceHealth  `json:"pods"`
 	Registry SourceHealth  `json:"registry"`
 	History  *SourceHealth `json:"history,omitempty"` // Thanos; absent when off
+	Values   *SourceHealth `json:"values,omitempty"`  // projects' values.yaml; absent when off
 }
 
 // Project is a project from the project JSON (only its namespace), with what

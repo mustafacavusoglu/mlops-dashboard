@@ -1,0 +1,388 @@
+# MLOps Monitor: tek dosyayla kurulum (örnek değerlerle).
+#
+# Kullanım:
+#   1. Kopyalayın:   cp deploy/install.example.yaml deploy/install.prod.yaml
+#   2. "DEĞİŞTİR" yazan satırları kendi ortamınıza göre doldurun (dosyada aratın).
+#      session_secret için 32 karakterlik rastgele bir değer üretin:   openssl rand -hex 16
+#   3. Uygulayın (cluster-admin ile):   oc apply -f deploy/install.prod.yaml
+#   4. Doğrulayın:   oc rollout status deployment/mlops-dashboard -n mlops-apps
+#                    oc get route mlops-dashboard -n mlops-apps -o jsonpath='{.spec.host}{"\n"}'
+#
+# Yetkiyi sonradan değiştirmek için "mlops-dashboard-access" ConfigMap'indeki listeleri düzenleyip
+# aynı komutu yeniden çalıştırın; pod yeniden başlamadan bir iki dakikada geçerli olur.
+#
+# Farklı bir namespace ya da uygulama adı için "mlops-apps" ve "mlops-dashboard" adlarını dosyanın
+# tamamında değiştirin, ya da parametreli kurulumu kullanın (README, "Parametreli Kurulum").
+#
+# Bu dosya deploy/openshift.yaml Template'inden üretilir (deploy/install_test.go); elle düzenlemeyin,
+# kopyasını düzenleyin. Doldurulmuş kopya sır içerir: Git'e eklemeyin (*.prod.yaml .gitignore'dadır).
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mlops-apps
+---
+# Azure Repos PAT'i ve LiteLLM anahtarı. LiteLLM kullanılmayacaksa LITELLM_MASTER_KEY satırını silin
+# ve aşağıdaki ConfigMap'te LITELLM_URL değerini boş bırakın.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mlops-dashboard-secrets
+  namespace: mlops-apps
+type: Opaque
+stringData:
+  AZURE_TOKEN: DEGISTIR-AZURE-PAT # <-- DEĞİŞTİR
+  LITELLM_MASTER_KEY: DEGISTIR-LITELLM-ANAHTARI # <-- DEĞİŞTİR
+---
+# Yetki: kim görebilir (viewers), kim düzenleyebilir (editors). OpenShift grup adları, birebir aynı yazımla.
+# Herkes için tek satır:  - "*"   Boş liste kimseye izin vermez:  viewers: []
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # Template'teki ACCESS_CONFIGMAP ve NAMESPACE ile aynı olmalı.
+  name: mlops-dashboard-access
+  namespace: mlops-apps
+data:
+  access.yaml: |
+    # Uygulamayı açabilir ve yalnızca Yönetici görünümünü görür.
+    viewers:
+      - yonetim # <-- DEĞİŞTİR (ve altındaki grup satırları)
+      - risk-ekibi
+
+    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur ve düzenler.
+    editors:
+      - mlops-team
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mlops-dashboard-config
+  namespace: mlops-apps
+data:
+  # Loopback only: the oauth-proxy container in the same pod is the only client.
+  HTTP_ADDR: "127.0.0.1:8080"
+  WEB_DIR: /app/web
+  OPENSHIFT_CONSOLE_URL: https://console-openshift-console.apps.CLUSTER.DOMAIN # <-- DEĞİŞTİR
+  UI_REFRESH_INTERVAL: 30s
+  UPSTREAM_TIMEOUT: 10s
+  AZURE_REPO_URL: https://dev.azure.com/ORG/PROJECT/_git/REPOSITORY # <-- DEĞİŞTİR
+  AZURE_REPO_BRANCH: main
+  AZURE_PROJECTS_PATH: /path/to/project.json # <-- DEĞİŞTİR
+  AZURE_SCREENS_PATH: /path/to/screens.json # <-- DEĞİŞTİR
+  AZURE_VALUES_REPO_URL_TEMPLATE: https://dev.azure.com/ORG/PROJECT/_git/{namespace} # <-- DEĞİŞTİR
+  AZURE_VALUES_BRANCH: main
+  AZURE_VALUES_PATH: /Projects/MainProject/values.yaml
+  ACCESS_FILE: /etc/mlops-monitor/access/access.yaml
+  CUSTOM_METRICS: off
+  PROJECT_REFRESH_INTERVAL: 5m
+  NEXUS_MANIFEST_URL_TEMPLATE: https://nexus.example.com/repository/docker-internal/v2/mlops/app-{namespace}/manifests/{imageId} # <-- DEĞİŞTİR
+  IMAGE_CACHE_TTL: 24h
+  REGISTRY_CHECK_CONCURRENCY: 4
+  REGISTRY_CHECK_METHOD: HEAD
+  LLM_RUNTIME_IMAGE_KEYWORDS: vllm
+  ML_RUNTIME_IMAGE_KEYWORDS: triton
+  GPU_RESOURCE_NAME: nvidia.com/gpu
+  MIG_RESOURCE_PREFIX: nvidia.com/mig-
+  CRONWORKFLOW_RESOURCE: argoproj.io/v1alpha1/cronworkflows
+  WORKFLOW_RESOURCE: argoproj.io/v1alpha1/workflows
+  INFERENCE_SERVICE_RESOURCE: serving.kserve.io/v1beta1/inferenceservices
+  SERVING_RUNTIME_RESOURCE: serving.kserve.io/v1alpha1/servingruntimes
+  LLM_INFERENCE_SERVICE_RESOURCE: serving.kserve.io/v1alpha1/llminferenceservices
+  SCALED_OBJECT_RESOURCE: keda.sh/v1alpha1/scaledobjects
+  LITELLM_URL: http://litellm:4000 # <-- DEĞİŞTİR
+  THANOS_URL: https://thanos-querier.openshift-monitoring.svc:9091 # <-- DEĞİŞTİR
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mlops-dashboard-proxy
+  namespace: mlops-apps
+type: Opaque
+stringData:
+  session_secret: DEGISTIR # <-- DEĞİŞTİR
+
+# The ServiceAccount is also the OAuth client of the proxy: after login,
+# OpenShift redirects only to the Route named here.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlops-dashboard
+  namespace: mlops-apps
+  annotations:
+    serviceaccounts.openshift.io/oauth-redirectreference.primary: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"mlops-dashboard"}}'
+automountServiceAccountToken: true
+
+# Cluster-scoped, so the name includes the namespace to keep environments apart.
+# list and watch only: the app reads through informers and never gets one object.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mlops-dashboard-mlops-apps-reader
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [cronworkflows, workflows]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [pods, namespaces]
+    verbs: [list, watch]
+  - apiGroups: [serving.kserve.io]
+    resources: [inferenceservices, servingruntimes, llminferenceservices]
+    verbs: [list, watch]
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [list, watch]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mlops-dashboard-mlops-apps-reader
+subjects:
+  - kind: ServiceAccount
+    name: mlops-dashboard
+    namespace: mlops-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mlops-dashboard-mlops-apps-reader
+
+# Read-only metrics through thanos-querier; OpenShift's own role. Kept
+# cluster-wide because the questions are cluster-wide (GPU capacity, every
+# scaled Deployment); the per-namespace port 9092 answers one namespace per query.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mlops-dashboard-mlops-apps-monitoring-view
+subjects:
+  - kind: ServiceAccount
+    name: mlops-dashboard
+    namespace: mlops-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-monitoring-view
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlops-dashboard
+  namespace: mlops-apps
+  labels:
+    app.kubernetes.io/name: mlops-dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mlops-dashboard
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mlops-dashboard
+    spec:
+      serviceAccountName: mlops-dashboard
+      automountServiceAccountToken: true
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dashboard
+          image: mustafa12/monitor:0.0.39 # <-- DEĞİŞTİR
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: mlops-dashboard-config
+          env:
+            # Both optional: no Azure token means an anonymous read; no
+            # LiteLLM key with LITELLM_URL set stops startup with a clear error.
+            - name: AZURE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: mlops-dashboard-secrets
+                  key: AZURE_TOKEN
+                  optional: true
+            - name: LITELLM_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mlops-dashboard-secrets
+                  key: LITELLM_MASTER_KEY
+                  optional: true
+          volumeMounts:
+            - name: access
+              mountPath: /etc/mlops-monitor/access
+              readOnly: true
+          # The app has no port on the pod network, so the kubelet cannot
+          # probe it over HTTP; the binary checks its own /healthz on loopback.
+          # "probe" exists only in images that enforce the access file: with
+          # an older image the pod never becomes ready, instead of running open.
+          startupProbe:
+            exec:
+              command: ["/monitor", "probe"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            exec:
+              command: ["/monitor", "probe"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["/monitor", "probe"]
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 1
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+
+        - name: oauth-proxy
+          image: image-registry.openshift-image-registry.svc:5000/openshift/oauth-proxy:v4.4
+          imagePullPolicy: IfNotPresent
+          args:
+            - --provider=openshift
+            - --https-address=:8443
+            - --http-address=
+            - --upstream=http://127.0.0.1:8080
+            - --openshift-service-account=mlops-dashboard
+            # No --openshift-sar: the proxy signs the user in, and the app decides
+            # who may see what from the user's OpenShift groups (access.yaml).
+            - --tls-cert=/etc/tls/private/tls.crt
+            - --tls-key=/etc/tls/private/tls.key
+            - --cookie-secret-file=/etc/proxy/secrets/session_secret
+            - --cookie-expire=8h0m0s
+            - --skip-provider-button=true
+            - --pass-basic-auth=false
+            # The app asks OpenShift for the user's groups with the user's own
+            # token, which can read who the user is and nothing else.
+            - --pass-access-token=true
+            - "--scope=user:info"
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /oauth/healthz
+              port: https
+              scheme: HTTPS
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /oauth/healthz
+              port: https
+              scheme: HTTPS
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /oauth/healthz
+              port: https
+              scheme: HTTPS
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: proxy-tls
+              mountPath: /etc/tls/private
+              readOnly: true
+            - name: proxy-secret
+              mountPath: /etc/proxy/secrets
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        # Who may see what. Not optional: without it the pod does not start.
+        - name: access
+          configMap:
+            name: mlops-dashboard-access
+        # Created by OpenShift for the Service below (serving-cert annotation).
+        - name: proxy-tls
+          secret:
+            secretName: mlops-dashboard-tls
+        - name: proxy-secret
+          secret:
+            secretName: mlops-dashboard-proxy
+      restartPolicy: Always
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlops-dashboard
+  namespace: mlops-apps
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: mlops-dashboard-tls
+spec:
+  selector:
+    app.kubernetes.io/name: mlops-dashboard
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+      protocol: TCP
+
+# TLS from the browser to the router and again from the router to the proxy.
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: mlops-dashboard
+  namespace: mlops-apps
+  annotations:
+    haproxy.router.openshift.io/hsts_header: max-age=31536000;includeSubDomains
+spec:
+  host: 
+  to:
+    kind: Service
+    name: mlops-dashboard
+  port:
+    targetPort: https
+  tls:
+    termination: reencrypt
+    insecureEdgeTerminationPolicy: Redirect
+
+# Only the OpenShift router reaches the pod, and only on the proxy port.
+# Egress is not restricted here: Azure Repos and Nexus are outside the cluster,
+# and a NetworkPolicy cannot name them; an EgressFirewall can.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlops-dashboard
+  namespace: mlops-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mlops-dashboard
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/ingress: ""
+      ports:
+        - protocol: TCP
+          port: 8443

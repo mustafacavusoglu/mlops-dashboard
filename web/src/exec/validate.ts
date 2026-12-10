@@ -7,6 +7,9 @@
 import { PAGES } from '../lib/pages.ts'
 
 export type Audience = 'manager' | 'mlops'
+/** The built-in pages of the manager view (the server's parser has the same list). */
+export const MANAGER_PAGES = ['exec', 'exec-capacity', 'exec-usage', 'exec-reliability'] as const
+export type ManagerPage = (typeof MANAGER_PAGES)[number]
 export type Width = 'kpi' | 'half' | 'full'
 export type WidgetOptions = Record<string, string | number | boolean>
 export type ScreenWidget = { widget: string; width?: Width; options?: WidgetOptions }
@@ -16,6 +19,12 @@ export type Screen = {
   title: string
   description?: string
   audience: Audience
+  /**
+   * The built-in manager page this screen takes the place of. A shared screen
+   * with it is what everyone sees on that page; on a personal screen it is a
+   * draft and replaces nothing until it is in the central file.
+   */
+  replaces?: ManagerPage
   /** Fixed namespaces; without them the screen follows the namespace picker. */
   namespaces?: string[]
   widgets: ScreenWidget[]
@@ -61,6 +70,9 @@ export function validateScreen(input: unknown): { screen?: Screen; errors: strin
     errors.push(`description: en çok ${LIMITS.description} karakterlik metin olmalı.`)
   }
   if (!AUDIENCES.includes(input.audience as Audience)) errors.push('audience: "manager" ya da "mlops" olmalı.')
+  if (input.replaces !== undefined && (!(MANAGER_PAGES as readonly unknown[]).includes(input.replaces) || input.audience !== 'manager')) {
+    errors.push(`replaces: ${MANAGER_PAGES.join(', ')} sayfalarından biri olmalı ve yalnızca "manager" ekranında bulunabilir.`)
+  }
 
   let namespaces: string[] | undefined
   if (input.namespaces !== undefined) {
@@ -98,7 +110,7 @@ export function validateScreen(input: unknown): { screen?: Screen; errors: strin
   const description = (input.description as string | undefined)?.trim()
   return {
     errors,
-    screen: { id: input.id as string, title, ...(description ? { description } : {}), audience: input.audience as Audience, ...(namespaces ? { namespaces } : {}), widgets },
+    screen: { id: input.id as string, title, ...(description ? { description } : {}), audience: input.audience as Audience, ...(input.replaces ? { replaces: input.replaces as ManagerPage } : {}), ...(namespaces ? { namespaces } : {}), widgets },
   }
 }
 

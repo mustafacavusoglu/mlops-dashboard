@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,7 +32,7 @@ func fakeRegistry(checker *Checker, requests *atomic.Int64) {
 	checker.client.Transport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
 		requests.Add(1)
 		status := http.StatusNotFound
-		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/manifests/exists") {
+		if r.Method == http.MethodHead && strings.HasSuffix(r.URL.Path, "/manifests/exists") {
 			status = http.StatusOK
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header), Request: r}, nil
@@ -56,7 +57,7 @@ func waitForCache(t *testing.T, checker *Checker, url string) cacheEntry {
 }
 
 func TestManifestURLFillsTemplate(t *testing.T) {
-	checker := NewChecker(template, time.Hour, 1, time.Second)
+	checker := NewChecker(template, http.MethodHead, time.Hour, 1, time.Second)
 	got := checker.ManifestURL("metin-analiz", "a1b2c3d")
 	want := "https://nexus.example.test/repository/docker-internal/v2/mlops/app-metin-analiz/manifests/a1b2c3d"
 	if got != want {
@@ -66,7 +67,7 @@ func TestManifestURLFillsTemplate(t *testing.T) {
 
 func TestLookupChecksInBackgroundAndReusesCache(t *testing.T) {
 	logs := captureLogs(t)
-	checker := NewChecker(template, 24*time.Hour, 1, time.Second)
+	checker := NewChecker(template, http.MethodHead, 24*time.Hour, 1, time.Second)
 	var requests atomic.Int64
 	fakeRegistry(checker, &requests)
 	exists, absent := checker.ManifestURL("payments", "exists"), checker.ManifestURL("payments", "absent")
@@ -83,12 +84,12 @@ func TestLookupChecksInBackgroundAndReusesCache(t *testing.T) {
 
 	second := checker.Lookup(context.Background(), []string{exists, absent})
 	if second[exists].Status != "exist" || second[absent].Status != "missing" || requests.Load() != 2 {
-		t.Fatalf("cached = %#v, requests = %d; want exist/missing and 2 GETs", second, requests.Load())
+		t.Fatalf("cached = %#v, requests = %d; want exist/missing and 2 requests", second, requests.Load())
 	}
 	output := logs.String()
 	for _, want := range []string{
 		`msg="registry image check cycle" references=2 started=2`,
-		`msg="registry image check request" method=GET url=` + absent,
+		`msg="registry image check request" method=HEAD url=` + absent,
 		`msg="registry image check result" url=` + absent + ` status=404 state=missing`,
 	} {
 		if !strings.Contains(output, want) {
@@ -103,7 +104,7 @@ func TestLookupChecksInBackgroundAndReusesCache(t *testing.T) {
 
 // Security review F-13: an expired result of an image nobody uses any more leaves the cache.
 func TestCacheDropsExpiredUnusedImages(t *testing.T) {
-	checker := NewChecker(template, time.Millisecond, 8, time.Second)
+	checker := NewChecker(template, http.MethodHead, time.Millisecond, 8, time.Second)
 	var requests atomic.Int64
 	fakeRegistry(checker, &requests)
 	old := make([]string, 200)
@@ -123,5 +124,35 @@ func TestCacheDropsExpiredUnusedImages(t *testing.T) {
 	checker.mu.Unlock()
 	if size != 1 {
 		t.Fatalf("cache holds %d entries, want only the image still in use", size)
+	}
+}
+
+// The registry is asked with HEAD: the manifest is not fetched, so the check
+// is not a download of the image. GET stays available for a registry that
+// does not answer HEAD; nothing else can be sent.
+func TestRegistryIsAskedWithTheConfiguredMethod(t *testing.T) {
+	var methods []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		if strings.HasSuffix(r.URL.Path, "/absent") {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	for _, method := range []string{http.MethodHead, http.MethodGet} {
+		checker := NewChecker(server.URL+"/{namespace}/manifests/{imageId}", method, time.Hour, 1, time.Second)
+		if got := checker.get(context.Background(), checker.ManifestURL("p", "v1")); got.Status != "exist" {
+			t.Errorf("%s: %+v", method, got)
+		}
+		if got := checker.get(context.Background(), checker.ManifestURL("p", "absent")); got.Status != "missing" {
+			t.Errorf("%s: %+v", method, got)
+		}
+	}
+	if strings.Join(methods, " ") != "HEAD HEAD GET GET" {
+		t.Fatalf("the registry saw %q", methods)
+	}
+	methods = nil
+	if got := NewChecker(server.URL+"/{namespace}/{imageId}", http.MethodDelete, time.Hour, 1, time.Second).get(context.Background(), server.URL+"/p/v1"); got.Status != "error" || len(methods) != 0 {
+		t.Fatalf("DELETE: %+v, the registry saw %q", got, methods)
 	}
 }

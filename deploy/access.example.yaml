@@ -1,0 +1,32 @@
+# Yetki: kim görebilir, kim düzenleyebilir.
+#
+# Kullanım:
+#   1. Kopyalayın:      cp deploy/access.example.yaml deploy/access.prod.yaml
+#   2. Aşağıdaki iki listeyi kendi OpenShift gruplarınızla doldurun (mevcut gruplar: oc get groups).
+#   3. Uygulayın:       oc apply -f deploy/access.prod.yaml
+#
+# Sonradan değiştirmek için dosyayı düzenleyip aynı komutu yeniden çalıştırın;
+# değişiklik bir iki dakika içinde, pod yeniden başlamadan geçerli olur.
+#
+# Kurallar:
+#   - Grup adı OpenShift'teki adla birebir aynı yazılır (büyük/küçük harf dahil).
+#   - Herkes için tek satır yazılır:   - "*"     (giriş yapabilen her OpenShift kullanıcısı)
+#     "*" başka grup adlarıyla aynı listede olamaz.
+#   - Boş liste kimseye izin vermez:   viewers: []
+#   - Editör ayrıca viewers listesinde olmak zorunda değildir.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # Template'teki ACCESS_CONFIGMAP ve NAMESPACE ile aynı olmalı.
+  name: mlops-dashboard-access
+  namespace: mlops-apps
+data:
+  access.yaml: |
+    # Uygulamayı açabilir ve yalnızca Yönetici görünümünü görür.
+    viewers:
+      - yonetim
+      - risk-ekibi
+
+    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur ve düzenler.
+    editors:
+      - mlops-team

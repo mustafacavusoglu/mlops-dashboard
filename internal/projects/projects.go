@@ -14,6 +14,8 @@ import (
 	"monitor/internal/azure"
 	"monitor/internal/config"
 	"monitor/internal/model"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 type Snapshot struct {
@@ -118,8 +120,11 @@ func parseProjects(raw map[string]json.RawMessage) ([]model.Project, []string) {
 	owners := make(map[string]string, len(raw))
 	for _, key := range keys {
 		namespace := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(key), "_", "-"))
-		if namespace == "" {
-			skipped = append(skipped, "empty project key")
+		// The namespace is used as a name from here on: in log lines, in the
+		// health text and in repository addresses. A key that does not give a
+		// namespace name (empty, a line break, a slash) is left out here.
+		if len(validation.IsDNS1123Label(namespace)) > 0 {
+			skipped = append(skipped, fmt.Sprintf("%.80q does not give a namespace name", key))
 			continue
 		}
 		if owner, taken := owners[namespace]; taken {

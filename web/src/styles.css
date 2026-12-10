@@ -516,3 +516,10 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
 @media (max-width: 860px) { .screen-form { grid-template-columns: 1fr; } .edit-actions { margin-left: 0; } }
 /* a half-width card with no neighbour takes the whole row */
 .screen-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+/* A signed-in user who is in neither access group */
+.no-access { max-width: 520px; margin: 18vh auto 0; padding: 0 24px; text-align: center; }
+.no-access h1 { font-size: 20px; margin: 0 0 8px; }
+.no-access p { color: var(--muted); line-height: 1.5; margin: 0; }
+.no-access p + p { margin-top: 16px; }
+.no-access .button { display: inline-block; text-decoration: none; }

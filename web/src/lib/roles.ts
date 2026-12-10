@@ -1,0 +1,26 @@
+import type { Screen } from '../exec/validate.ts'
+import type { Page } from './pages.ts'
+
+/**
+ * What each role is offered. A viewer has the manager view: its built-in
+ * pages and the shared screens made for managers. An editor has everything,
+ * and alone creates, copies and edits screens.
+ * The server decides the role and refuses what a viewer may not read
+ * (/api/litellm); these rules only decide what the UI shows.
+ */
+export const isManagerPage = (page: Page) => page.startsWith('exec')
+
+/** The shared and personal screens a role sees. */
+export function screensFor(editor: boolean, shared: Screen[], personal: Screen[]) {
+  return editor ? { shared, personal } : { shared: shared.filter((screen) => screen.audience === 'manager'), personal: [] }
+}
+
+/**
+ * Whether the role may stay on a page. `found` says the route's screen exists
+ * among the screens of the role; while the shared screens are still loading,
+ * a screen link waits instead of being turned away.
+ */
+export function pageAllowed(editor: boolean, page: Page, screen: string, found: boolean, sharedLoaded: boolean) {
+  if (editor || isManagerPage(page)) return true
+  return page === 'screen' && !!screen && (found || !sharedLoaded)
+}

@@ -7,3 +7,5 @@ web/dist/
 *.tsbuildinfo
 worktrees
 .claude/worktrees/
+# filled-in install files hold secrets and environment addresses
+deploy/*.prod.*

@@ -50,15 +50,20 @@ var (
 	views            = map[string]bool{"kpi": true, "table": true, "trend": true}
 	// optionNames are the options a card of the catalog reads (web/src/exec/widget.ts).
 	optionNames = map[string]bool{"type": true, "limit": true, "range": true, "metric": true, "view": true}
+	// managerPages are the built-in pages of the manager view (web/src/exec/validate.ts).
+	managerPages = map[string]bool{"exec": true, "exec-capacity": true, "exec-usage": true, "exec-reliability": true}
 )
 
 type Screen struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Description string   `json:"description,omitempty"`
-	Audience    string   `json:"audience"` // "manager" or "mlops": the mode that lists it
-	Namespaces  []string `json:"namespaces,omitempty"`
-	Widgets     []Widget `json:"widgets"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Audience    string `json:"audience"` // "manager" or "mlops": the mode that lists it
+	// Replaces names a built-in manager page: the screen is shown in its
+	// place, for everyone. This is how the manager pages are edited.
+	Replaces   string   `json:"replaces,omitempty"`
+	Namespaces []string `json:"namespaces,omitempty"`
+	Widgets    []Widget `json:"widgets"`
 }
 
 type Widget struct {
@@ -136,11 +141,14 @@ func Parse(data []byte) (screens []Screen, metrics []Metric, skipped []string, e
 		if err == nil && seen["s/"+s.ID] {
 			err = fmt.Errorf("id %q is used twice", s.ID)
 		}
+		if err == nil && s.Replaces != "" && seen["r/"+s.Replaces] {
+			err = fmt.Errorf("replaces %q, which a screen above already replaces", s.Replaces)
+		}
 		if err != nil {
 			skipped = append(skipped, fmt.Sprintf("screen %d (%.40q): %v", i+1, s.ID, err))
 			continue
 		}
-		seen["s/"+s.ID] = true
+		seen["s/"+s.ID], seen["r/"+s.Replaces] = true, true
 		screens = append(screens, s)
 	}
 	return screens, metrics, skipped, nil
@@ -188,6 +196,8 @@ func checkScreen(s Screen) error {
 		return fmt.Errorf("description must be at most %d characters", maxDescription)
 	case !audiences[s.Audience]:
 		return fmt.Errorf("audience must be manager or mlops")
+	case s.Replaces != "" && (!managerPages[s.Replaces] || s.Audience != "manager"):
+		return fmt.Errorf("replaces must be exec, exec-capacity, exec-usage or exec-reliability, on a screen with audience manager")
 	case len(s.Namespaces) > maxNamespaces:
 		return fmt.Errorf("at most %d namespaces", maxNamespaces)
 	case len(s.Widgets) == 0 || len(s.Widgets) > maxWidgets:
@@ -317,9 +327,41 @@ func (s *Source) Snapshot() Snapshot {
 	return s.snapshot
 }
 
-// ServeHTTP answers GET /api/screens from memory.
-func (s *Source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if webui.GetOnly(w, r) {
-		webui.WriteJSON(w, r, s.Snapshot())
+// ManagerMetrics are the ids of the custom metrics that a screen made for
+// managers shows; a viewer is sent the results of these and of no other.
+func (s *Source) ManagerMetrics() map[string]bool {
+	ids := map[string]bool{}
+	for _, screen := range s.Snapshot().Screens {
+		if screen.Audience != "manager" {
+			continue
+		}
+		for _, w := range screen.Widgets {
+			if id, ok := w.Options["metric"].(string); ok && w.Widget == "metric" {
+				ids[id] = true
+			}
+		}
 	}
+	return ids
+}
+
+// Handler answers GET /api/screens from memory. A viewer gets the screens
+// made for managers; an editor (editor reports true, or is nil) gets all.
+func (s *Source) Handler(editor func(*http.Request) bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !webui.GetOnly(w, r) {
+			return
+		}
+		snapshot := s.Snapshot()
+		if editor != nil && !editor(r) {
+			all := snapshot.Screens
+			snapshot.Screens = make([]Screen, 0, len(all))
+			for _, screen := range all {
+				if screen.Audience == "manager" {
+					snapshot.Screens = append(snapshot.Screens, screen)
+				}
+			}
+			snapshot.Health.Error = "" // which entries were skipped is for whoever edits the file
+		}
+		webui.WriteJSON(w, r, snapshot)
+	})
 }

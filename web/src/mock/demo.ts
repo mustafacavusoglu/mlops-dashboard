@@ -187,6 +187,21 @@ function buildCronWorkflow([namespace, name, schedule]: (typeof BATCH_SEEDS)[num
       status: missingImage ? 'missing' : 'exist',
       checkedAt: iso(now - (index + 1) * 13 * MINUTE),
     }],
+    // most projects keep their tables in values.yaml; some have no file yet
+    ...(index % 5 === 4 ? {} : { data: [{
+      // one project's values.yaml already names the next image, which is not deployed yet
+      imageId: index === 2 ? 'f91c0de7' : imageId,
+      match: index === 2 ? 'schedule' as const : 'image' as const,
+      image: {
+        reference: index === 2 ? 'f91c0de7' : imageId,
+        imageId: index === 2 ? 'f91c0de7' : imageId,
+        url: `https://nexus.example.com/repository/docker-internal/v2/mlops/app-${namespace}/manifests/${index === 2 ? 'f91c0de7' : imageId}`,
+        status: index === 2 ? 'exist' : missingImage ? 'missing' : 'exist',
+        checkedAt: iso(now - 9 * MINUTE),
+      },
+      input: { server: 'sqlprod01.company.local', database: 'Analitik', schema: 'dbo', table: `${name.replaceAll('-', '_').toUpperCase()}_GIRDI` },
+      output: { server: 'sqldw02.company.local', database: 'SkorAmbari', schema: 'MLOPS', table: `${name.replaceAll('-', '_').toUpperCase()}_SKOR` },
+    }] }),
   }
 }
 

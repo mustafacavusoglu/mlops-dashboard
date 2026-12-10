@@ -509,13 +509,35 @@ func (s *Source) Snapshot(now time.Time) Snapshot {
 	return snap
 }
 
-// ServeHTTP answers GET /api/insight from memory. It takes no parameters.
-func (s *Source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/api/insight" {
-		http.NotFound(w, r)
-		return
-	}
-	if webui.GetOnly(w, r) {
-		webui.WriteJSON(w, r, s.Snapshot(time.Now().UTC()))
-	}
+// Handler answers GET /api/insight from memory. It takes no parameters. An
+// editor (editor reports true, or is nil) gets everything. A viewer gets the
+// figures of the manager view: of the custom metrics only those a manager
+// screen shows (managerMetrics), and no error text from Thanos.
+func (s *Source) Handler(editor func(*http.Request) bool, managerMetrics func() map[string]bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/insight" {
+			http.NotFound(w, r)
+			return
+		}
+		if !webui.GetOnly(w, r) {
+			return
+		}
+		snap := s.Snapshot(time.Now().UTC())
+		if editor != nil && !editor(r) {
+			snap.Health.Error = ""
+			shown := managerMetrics()
+			custom := make(map[string]CustomResult, len(shown))
+			for id, result := range snap.Custom {
+				if !shown[id] {
+					continue
+				}
+				if result.Error != "" {
+					result.Error = "okunamadı"
+				}
+				custom[id] = result
+			}
+			snap.Custom = custom
+		}
+		webui.WriteJSON(w, r, snap)
+	})
 }

@@ -6,7 +6,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,8 +23,19 @@ type Config struct {
 	AzureRepoURL      string
 	AzureRepoBranch   string
 	AzureProjectsPath string
+	// AzureValuesRepoURLTemplate is the repository of each project, with
+	// {project} (the key in the project list) or {namespace} in it; the batch
+	// jobs' input and output tables are read from AzureValuesPath there, on
+	// AzureValuesBranch. An empty template turns this off.
+	AzureValuesRepoURLTemplate string
+	AzureValuesBranch          string
+	AzureValuesPath            string
 	// AzureScreensPath is the shared screens JSON in the same repository; empty turns shared screens off.
 	AzureScreensPath string
+	// AccessFile is the YAML file that lists the OpenShift groups of viewers
+	// and editors (mounted from a ConfigMap). Required: an app started without
+	// it would be open to everyone by accident.
+	AccessFile string
 	// CustomMetrics lets the screens file define PromQL queries (CUSTOM_METRICS=on). Off unless set.
 	CustomMetrics          bool
 	AzureToken             string // optional, from Secret
@@ -33,7 +46,9 @@ type Config struct {
 	NexusManifestURLTemplate string
 	ImageCacheTTL            time.Duration
 	RegistryCheckConcurrency int
-	UpstreamTimeout          time.Duration
+	// RegistryCheckMethod is HEAD or GET: how the registry is asked for a manifest.
+	RegistryCheckMethod string
+	UpstreamTimeout     time.Duration
 
 	Serving   ServingRules
 	Resources Resources
@@ -73,20 +88,25 @@ type Resources struct {
 func Load() (Config, error) {
 	var e env
 	cfg := Config{
-		HTTPAddr:                 e.str("HTTP_ADDR"),
-		WebDir:                   e.str("WEB_DIR"),
-		AzureRepoURL:             e.str("AZURE_REPO_URL"),
-		AzureRepoBranch:          e.str("AZURE_REPO_BRANCH"),
-		AzureProjectsPath:        e.str("AZURE_PROJECTS_PATH"),
-		AzureScreensPath:         strings.TrimSpace(os.Getenv("AZURE_SCREENS_PATH")),
-		CustomMetrics:            strings.EqualFold(strings.TrimSpace(os.Getenv("CUSTOM_METRICS")), "on"),
-		AzureToken:               strings.TrimSpace(os.Getenv("AZURE_TOKEN")),
-		AzureTokenFile:           strings.TrimSpace(os.Getenv("AZURE_TOKEN_FILE")),
-		ProjectRefreshInterval:   e.duration("PROJECT_REFRESH_INTERVAL"),
-		NexusManifestURLTemplate: e.str("NEXUS_MANIFEST_URL_TEMPLATE"),
-		ImageCacheTTL:            e.duration("IMAGE_CACHE_TTL"),
-		RegistryCheckConcurrency: e.positiveInt("REGISTRY_CHECK_CONCURRENCY"),
-		UpstreamTimeout:          e.duration("UPSTREAM_TIMEOUT"),
+		HTTPAddr:                   e.str("HTTP_ADDR"),
+		WebDir:                     e.str("WEB_DIR"),
+		AzureRepoURL:               e.str("AZURE_REPO_URL"),
+		AzureRepoBranch:            e.str("AZURE_REPO_BRANCH"),
+		AzureProjectsPath:          e.str("AZURE_PROJECTS_PATH"),
+		AzureScreensPath:           strings.TrimSpace(os.Getenv("AZURE_SCREENS_PATH")),
+		AzureValuesRepoURLTemplate: strings.TrimSpace(os.Getenv("AZURE_VALUES_REPO_URL_TEMPLATE")),
+		AzureValuesBranch:          strings.TrimSpace(os.Getenv("AZURE_VALUES_BRANCH")),
+		AzureValuesPath:            strings.TrimSpace(os.Getenv("AZURE_VALUES_PATH")),
+		AccessFile:                 e.str("ACCESS_FILE"),
+		CustomMetrics:              strings.EqualFold(strings.TrimSpace(os.Getenv("CUSTOM_METRICS")), "on"),
+		AzureToken:                 strings.TrimSpace(os.Getenv("AZURE_TOKEN")),
+		AzureTokenFile:             strings.TrimSpace(os.Getenv("AZURE_TOKEN_FILE")),
+		ProjectRefreshInterval:     e.duration("PROJECT_REFRESH_INTERVAL"),
+		NexusManifestURLTemplate:   e.str("NEXUS_MANIFEST_URL_TEMPLATE"),
+		ImageCacheTTL:              e.duration("IMAGE_CACHE_TTL"),
+		RegistryCheckConcurrency:   e.positiveInt("REGISTRY_CHECK_CONCURRENCY"),
+		RegistryCheckMethod:        e.str("REGISTRY_CHECK_METHOD"),
+		UpstreamTimeout:            e.duration("UPSTREAM_TIMEOUT"),
 		Serving: ServingRules{
 			LLMImageKeywords:  e.list("LLM_RUNTIME_IMAGE_KEYWORDS"),
 			MLImageKeywords:   e.list("ML_RUNTIME_IMAGE_KEYWORDS"),
@@ -109,6 +129,17 @@ func Load() (Config, error) {
 	}
 	if (cfg.LiteLLMURL == "") != (cfg.LiteLLMMasterKey == "") {
 		e.fail("LITELLM_URL and LITELLM_MASTER_KEY must be set together")
+	}
+	if cfg.RegistryCheckMethod != "" && cfg.RegistryCheckMethod != "HEAD" && cfg.RegistryCheckMethod != "GET" {
+		e.fail("REGISTRY_CHECK_METHOD must be HEAD or GET")
+	}
+	if cfg.AzureValuesRepoURLTemplate != "" {
+		if problem := valuesTemplateProblem(cfg.AzureValuesRepoURLTemplate, cfg.AzureRepoURL); problem != "" {
+			e.fail("AZURE_VALUES_REPO_URL_TEMPLATE %s", problem)
+		}
+		if cfg.AzureValuesBranch == "" || cfg.AzureValuesPath == "" {
+			e.fail("AZURE_VALUES_BRANCH and AZURE_VALUES_PATH must be set with AZURE_VALUES_REPO_URL_TEMPLATE")
+		}
 	}
 	// A shorter interval makes every open tab ask without pause.
 	if cfg.UIRefreshInterval > 0 && cfg.UIRefreshInterval < time.Second {
@@ -137,6 +168,36 @@ func Load() (Config, error) {
 type env struct {
 	missing  []string
 	problems []string
+}
+
+// repoNameLiteral is what may stand beside the placeholder in the repository name.
+var repoNameLiteral = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
+
+// valuesTemplateProblem says what is wrong with the template of the projects'
+// repositories, or "". The Azure token is sent to these addresses, so they
+// must be on the server of AZURE_REPO_URL; and a project chooses the
+// repository name only, never the server, the organisation or one repository
+// for all.
+func valuesTemplateProblem(template, repoURL string) string {
+	t, err := url.Parse(template)
+	// no escape either: the placeholder is replaced in the address as it is written here
+	if err != nil || t.Scheme != "https" || t.Host == "" || t.User != nil || strings.ContainsAny(template, `?#%\`) {
+		return "must be an https Azure Repos repository URL without a user name, a query, a fragment, a % escape or a backslash"
+	}
+	if repo, err := url.Parse(repoURL); err != nil || !strings.EqualFold(t.Host, repo.Host) {
+		return "must be on the same server as AZURE_REPO_URL"
+	}
+	before, name, found := strings.Cut(t.Path, "/_git/")
+	literal := strings.NewReplacer("{project}", "", "{namespace}", "").Replace(name)
+	switch {
+	case !found || strings.ContainsAny(before, "{}"):
+		return "must contain /_git/, with {project} or {namespace} only after it"
+	case literal == name:
+		return "must contain {project} or {namespace}"
+	case !repoNameLiteral.MatchString(literal):
+		return "must end in one repository name: {project} or {namespace}, with only letters, digits, '.', '_' and '-' beside it"
+	}
+	return ""
 }
 
 func (e *env) str(key string) string {

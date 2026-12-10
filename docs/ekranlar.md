@@ -6,9 +6,11 @@ Bir ekran, kart kataloğundan seçilmiş kartların sıralı listesidir. Yöneti
 
 | Tür | Nerede durur | Kim görür | Nasıl değişir |
 |---|---|---|---|
-| **Hazır** | Uygulamanın içinde | Herkes | Yeni sürümle. “Kopyala ve düzenle” ile kişisel kopyası alınır. |
+| **Hazır** | Uygulamanın içinde | Herkes | Editör “Bu sayfayı düzenle” ile değiştirir; değişiklik ortak dosyaya girince herkes için geçerli olur (aşağıda “Yönetici Sayfalarını Düzenleme”). “Kopyala ve düzenle” ayrı bir kişisel kopya açar. |
 | **Ortak** | Azure Repos’taki ekran dosyasında (`AZURE_SCREENS_PATH`) | Herkes | Dosyaya yapılan, gözden geçirilmiş bir commit ile. Uygulama dosyayı `PROJECT_REFRESH_INTERVAL` aralığıyla yeniden okur; yeniden kurulum gerekmez. |
 | **Kişisel** | Kullanıcının tarayıcısında (`localStorage`) | Yalnızca o tarayıcı | Arayüzden: “Yeni ekran” ya da “Kopyala ve düzenle”. |
+
+Ekranı yalnızca editörler (yetki dosyasındaki `editors` listesi) oluşturur, kopyalar, düzenler, içe ve dışa aktarır; viewer rolündeki kullanıcı hazır ekranları ve yöneticiler için hazırlanmış ortak ekranları (`audience: manager`) yalnızca görür.
 
 Uygulamanın yazma ucu yoktur: sunucu hiçbir ekranı kaydetmez. Bu bilinçli bir karardır; uygulama salt okunur ve durumsuz kalır, saldırı yüzeyi büyümez. Kişisel bir ekran herkese açılacaksa “Dışa aktar” ile JSON’u alınır ve ortak dosyaya eklenir.
 
@@ -19,6 +21,24 @@ Uygulamanın yazma ucu yoktur: sunucu hiçbir ekranı kaydetmez. Bu bilinçli bi
 3. **Kart ekle** kataloğu açar. Kartlar gruplanmıştır; her birinin ne gösterdiği ve veri kaynağı yazar. Kaynağı kapalı olan kart (Thanos ya da LiteLLM ayarlı değilse) işaretlenir.
 4. Her kartta yukarı/aşağı taşıma, genişlik, varsa seçenekler ve kaldırma düğmeleri vardır.
 5. **Kaydet** ekranı tarayıcıya yazar. **Dışa aktar** JSON’unu verir, **İçe aktar** yapıştırılan JSON’u doğrulayıp ekler.
+
+## Yönetici Sayfalarını Düzenleme
+
+Yönetici görünümünün dört hazır sayfası (Özet, Kapasite, Kullanım, Güvenilirlik) MLOps ekibince değiştirilebilir: kart eklenir, çıkarılır, sıralanır, başlık ve açıklama değiştirilir. Bunun için `AZURE_SCREENS_PATH` tanımlı olmalıdır.
+
+1. Editör, Yönetici görünümünde sayfayı açar ve **Bu sayfayı düzenle**’ye basar. Sayfanın bir taslağı açılır; taslak kişiseldir, yalnız o tarayıcıda durur ve kimsenin ekranını değiştirmez.
+2. Kartlar düzenlenir, **Kaydet**’e basılır. Taslak sol menüde Kişisel ekranlar arasında görünür ve istenildiği kadar düzenlenir.
+3. **Dışa aktar** ile JSON’u alınır ve ortak ekran dosyasının `screens` listesine eklenir. Kayıtta `"replaces": "exec-capacity"` gibi bir alan vardır: bu ekranın hangi hazır sayfanın yerini aldığını söyler.
+4. Commit dosyanın dalına girince uygulama dosyayı bir sonraki okuyuşunda (`PROJECT_REFRESH_INTERVAL`) herkes, viewer’lar dahil, o sayfada yeni ekranı görür. Sayfanın sol menüdeki yeri ve adresi değişmez.
+
+Yeniden düzenlemek için aynı adımlar izlenir ve dosyadaki eski kayıt yenisiyle değiştirilir. Kayıt dosyadan silinirse hazır sayfa geri gelir. Dosya okunamazsa son geçerli hâli kullanılır.
+
+```json
+{ "id": "kapasite-yeni", "title": "Kapasite", "audience": "manager", "replaces": "exec-capacity",
+  "widgets": [ { "widget": "kpi-gpu-total" }, { "widget": "gpu-meters" }, { "widget": "gpu-namespaces" } ] }
+```
+
+Değişiklik neden doğrudan arayüzden kaydedilmiyor: uygulamanın yazma ucu yoktur ve yöneticilerin gördüğü ekranın her değişikliği, kimin yaptığı belli ve gözden geçirilmiş bir commit olarak kalır.
 
 ## Ortak Ekran Dosyası
 
@@ -51,6 +71,7 @@ Dosya, proje listesinin durduğu Azure deposunda ve aynı dalda tutulur. Örnek:
 | `id` | `^[a-z0-9][a-z0-9-]{0,39}$`, dosya içinde tekil. |
 | `title` | 1–60 karakter. `description` en çok 200. Kontrol karakteri olamaz. |
 | `audience` | `manager` ya da `mlops`: ekranın listelendiği görünüm. |
+| `replaces` | İsteğe bağlı: `exec` (Özet), `exec-capacity`, `exec-usage` ya da `exec-reliability`. Ekran o hazır yönetici sayfasının yerini alır. Yalnızca `audience: manager` ekranında bulunabilir; bir sayfanın yerini yalnızca bir ekran alabilir (ikincisi atlanır). |
 | `namespaces` | İsteğe bağlı, en çok 50 geçerli namespace adı. |
 | `widgets` | 1–40 kart. `widget` katalogdaki kart kimliği, `width` `kpi`, `half` ya da `full`. |
 | `options` | En çok 10 anahtar; değerler metin (en çok 100 karakter), sayı ya da `true`/`false`. |

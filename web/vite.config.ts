@@ -7,14 +7,21 @@ import { createDemoLitellm } from './src/mock/litellm.ts'
 /**
  * `DEMO_THANOS=off npm run dev` shows the app as it is without THANOS_URL: no scaling history, no /api/insight.
  * `DEMO_SCREENS=off` shows it without the central screens file.
+ * `DEMO_ROLE=viewer` shows it as a viewer sees it, `DEMO_ROLE=none` as a user in neither access group.
  */
 const thanosOff = process.env.DEMO_THANOS === 'off'
+const role = process.env.DEMO_ROLE === 'viewer' ? 'viewer' : process.env.DEMO_ROLE === 'none' ? '' : 'editor'
+const viewer = role !== 'editor'
 
-/** Serves dummy data at /api/dashboard, /api/history, /api/insight, /api/screens and /api/litellm during `npm run dev` only. */
+/** Serves dummy data at /api/me, /api/dashboard, /api/history, /api/insight, /api/screens and /api/litellm during `npm run dev` only. */
 const demoApi = (): Plugin => ({
   name: 'demo-api',
   apply: 'serve',
   configureServer(server) {
+    server.middlewares.use('/api/me', (_req, res) => {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.end(JSON.stringify({ user: viewer ? 'yonetici' : 'mlops', role }))
+    })
     server.middlewares.use('/api/dashboard', (_req, res) => {
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
       const dashboard = createDemoDashboard(new Date())
@@ -41,8 +48,9 @@ const demoApi = (): Plugin => ({
       res.end(JSON.stringify(process.env.DEMO_SCREENS === 'off' ? { enabled: false, health: { state: 'ready' }, screens: [], metrics: [] } : createDemoScreens(new Date())))
     })
     server.middlewares.use('/api/litellm', (_req, res) => {
+      res.statusCode = viewer ? 403 : 200
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
-      res.end(JSON.stringify(createDemoLitellm(new Date())))
+      res.end(JSON.stringify(viewer ? { error: 'Bu sayfa yalnızca editör yetkisi olanlara açıktır.' } : createDemoLitellm(new Date())))
     })
   },
 })

@@ -1,4 +1,5 @@
 export type ImageResult = {
+  /** The image as the CronWorkflow names it; for the image id values.yaml declares, the id. */
   reference: string
   imageId?: string
   url?: string
@@ -48,6 +49,23 @@ export type CronWorkflow = {
   lastRun?: WorkflowRun
   history: RunSummary[]
   images: ImageResult[]
+  /** Where the job reads and writes, from the project's values.yaml (batchDeploys); absent when unknown. */
+  data?: BatchData[]
+}
+
+/** A database table: server, database, schema and table. */
+export type TableRef = { server?: string; database?: string; schema?: string; table?: string }
+/** One batch deploy of the project's values.yaml, as matched to the CronWorkflow. */
+export type BatchData = {
+  imageId?: string
+  /** How it was matched: the job runs this image id ('image'), or a guess by cron expression ('schedule') or because the namespace has one of each ('only'). */
+  match: 'image' | 'schedule' | 'only'
+  /** The file could not be read the last time: this is an earlier reading. */
+  stale?: boolean
+  /** Registry check of imageId. Not one of the job's images: what the file declares is not what runs. */
+  image?: ImageResult
+  input?: TableRef
+  output?: TableRef
 }
 
 export type ModelType = 'llm' | 'ml' | 'custom'
@@ -135,6 +153,8 @@ export type Sources = {
   registry: SourceHealth
   /** Thanos; absent when THANOS_URL is empty. */
   history?: SourceHealth
+  /** The projects' values.yaml files; absent when off. */
+  values?: SourceHealth
 }
 
 /** A project from the project JSON and what the cluster holds for it. */

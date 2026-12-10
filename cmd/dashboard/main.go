@@ -13,6 +13,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"monitor/internal/access"
 	"monitor/internal/azure"
 	"monitor/internal/cluster"
 	"monitor/internal/config"
@@ -20,10 +21,13 @@ import (
 	"monitor/internal/history"
 	"monitor/internal/insight"
 	"monitor/internal/litellm"
+	"monitor/internal/model"
 	"monitor/internal/projects"
+	"monitor/internal/readonly"
 	"monitor/internal/registry"
 	"monitor/internal/screens"
 	"monitor/internal/thanos"
+	"monitor/internal/values"
 	"monitor/internal/webui"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -31,7 +35,11 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+	// "probe" is the container probe. Its name changes with what the Template
+	// relies on the image to enforce: an image that does not know this name
+	// fails the probe, so a Template that leaves access control to the app
+	// never runs an older image that would let everyone in.
+	if len(os.Args) > 1 && os.Args[1] == "probe" {
 		os.Exit(healthcheck())
 	}
 	cfg, err := config.Load()
@@ -68,7 +76,7 @@ func main() {
 			}
 			return namespaces
 		})
-	imageChecker := registry.NewChecker(cfg.NexusManifestURLTemplate, cfg.ImageCacheTTL, cfg.RegistryCheckConcurrency, cfg.UpstreamTimeout)
+	imageChecker := registry.NewChecker(cfg.NexusManifestURLTemplate, cfg.RegistryCheckMethod, cfg.ImageCacheTTL, cfg.RegistryCheckConcurrency, cfg.UpstreamTimeout)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -106,9 +114,26 @@ func main() {
 	if historySource != nil {
 		sources.History = historySource
 	}
+	// Who may open the app and who is an editor, by OpenShift group: read from
+	// the access file, and read again while running.
+	roles, err := access.FromFile(clients.APIHost, clients.UserTransport, cfg.AccessFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	go roles.Watch(ctx, cfg.AccessFile, 30*time.Second)
+	// Input and output tables of the batch jobs, from each project's own values.yaml.
+	if cfg.AzureValuesRepoURLTemplate != "" {
+		valuesSource := values.NewSource(azure.New(cfg, nil).FileOf(cfg.AzureValuesBranch), cfg.AzureValuesRepoURLTemplate, cfg.AzureValuesPath,
+			cfg.ProjectRefreshInterval, func() []model.Project { return projectSource.Snapshot().Projects })
+		go valuesSource.Run(ctx)
+		sources.Values = valuesSource
+	}
+	// a viewer gets the manager view's share of each answer, an editor all of it
+	sources.Editor = roles.Editor
 	api.Handle("/api/dashboard", dashboard.NewHandler(sources, cfg))
-	api.Handle("/api/litellm", litellm.NewHandler(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout))
-	api.Handle("/api/screens", screenSource)
+	// keys, teams and users of the gateway are for editors only
+	api.Handle("/api/litellm", roles.RequireEditor(litellm.NewHandler(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout)))
+	api.Handle("/api/screens", screenSource.Handler(roles.Editor))
 	// Manager-view and custom-metric figures from Thanos, read on a fixed cadence
 	// and served from memory. Without THANOS_URL the route is absent (404), which
 	// the UI reads as "Thanos off".
@@ -136,14 +161,20 @@ func main() {
 				return custom
 			})
 		go insightSource.Run(ctx)
-		api.Handle("/api/insight", insightSource)
+		api.Handle("/api/insight", insightSource.Handler(roles.Editor, screenSource.ManagerMetrics))
 	}
 	if historySource != nil {
-		api.Handle("/api/history", historySource)
+		// minute-by-minute replica history is part of the MLOps view
+		api.Handle("/api/history", roles.RequireEditor(historySource))
 	}
+	// Every API route is behind the guard: a user in neither setting gets
+	// nothing. Only /api/me is outside, so such a user can be told why.
+	guarded := http.NewServeMux()
+	guarded.Handle("/api/me", roles.Me())
+	guarded.Handle("/api/", roles.Guard(api))
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           webui.New(api, cfg.WebDir),
+		Handler:           webui.New(guarded, cfg.WebDir),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second, // requests have no body
 		WriteTimeout:      60 * time.Second,
@@ -166,7 +197,7 @@ func main() {
 	}
 }
 
-// healthcheck is the container probe ("/monitor healthcheck"): the server
+// healthcheck is the container probe ("/monitor probe"): the server
 // listens on loopback only, behind the login proxy, so the kubelet cannot
 // reach /healthz itself and the image has no shell or curl.
 func healthcheck() int {
@@ -175,7 +206,7 @@ func healthcheck() int {
 		log.Printf("healthcheck: HTTP_ADDR: %v", err)
 		return 1
 	}
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: readonly.Transport(nil)}
 	resp, err := client.Get("http://" + net.JoinHostPort("127.0.0.1", port) + "/healthz")
 	if err != nil {
 		log.Printf("healthcheck: %v", err)

@@ -2,13 +2,15 @@
 
 OpenShift üzerindeki yapay zekâ platformunu tek adresten izleyen, salt okunur bir dashboard: LLM ve ML modelleri, batch işleri, GPU kapasitesi, kullanım ve LiteLLM gateway’i. Hiçbir sisteme yazmaz, veritabanı tutmaz.
 
-Üst bardaki **MLOps | Yönetici** anahtarı iki görünüm arasında geçer; son seçim tarayıcıda hatırlanır.
+Giriş OpenShift hesabıyla yapılır ve iki rol vardır: **viewer** yalnızca Yönetici görünümünü görür; **editör** her şeyi görür, ekran oluşturur ve üst bardaki **MLOps | Yönetici** anahtarıyla iki görünüm arasında geçer. Kimin hangi rolde olduğu OpenShift gruplarıyla, küçük bir YAML dosyasından yönetilir ([yetki dosyası](#3-yetki-dosyası)): her rol için bir grup listesi ya da herkes için `*`.
 
 | Görünüm | Kimin için | İçerik |
 |---|---|---|
 | **MLOps** | Platformu işleten ekip | Model, runtime, pod, ölçek planı ve batch ayrıntıları; LiteLLM anahtar, takım ve model erişimi. |
 | **Yönetici** | Yöneticiler | Dört sade sayfa: Özet, Kapasite, Kullanım, Güvenilirlik. Kubernetes terimi içermez. |
-| **Ekranlar** | Herkes | Kart kataloğundan kurulan özel ekranlar: hazır, ortak (Git’ten) ve kişisel. Ayrıntı: [docs/ekranlar.md](docs/ekranlar.md). |
+| **Ekranlar** | Editör kurar, herkes görür | Kart kataloğundan kurulan özel ekranlar: hazır, ortak (Git’ten) ve kişisel. Ayrıntı: [docs/ekranlar.md](docs/ekranlar.md). |
+
+**Kurulum yapacaksanız** (ya da bir yapay zekâ asistanına yaptıracaksanız) doğrudan [Canlıya Alma Rehberi](#canlıya-alma-rehberi) bölümüne gidin: adımlar, komutlar ve beklenen sonuçlar sırayla oradadır.
 
 Seçili sayfa, namespace ve filtre URL’de tutulur (`#/batch?ns=kredi-skor&f=critical`); filtreli görünüm link olarak paylaşılabilir.
 
@@ -19,7 +21,7 @@ Seçili sayfa, namespace ve filtre URL’de tutulur (`#/batch?ns=kredi-skor&f=cr
 | LLM modelleri | `LLMInferenceService`, `InferenceService` | Her `LLMInferenceService` LLM’dir. `InferenceService`, çalışan image’ı `LLM_RUNTIME_IMAGE_KEYWORDS` (ör. `vllm`) içeriyorsa LLM’dir. |
 | ML modelleri | `InferenceService` | Image `ML_RUNTIME_IMAGE_KEYWORDS` (ör. `triton`) içeriyorsa ML’dir. İki listeye de uyan LLM sayılır. |
 | Custom Serve | `InferenceService` | Image’ı iki listeye de uymayan tüm `InferenceService`’ler. |
-| Batch modelleri | `CronWorkflow`, `Workflow`, pod | Cluster’daki tüm namespace’lerin CronWorkflow’ları, son çalışmaları ve pod’ları. |
+| Batch modelleri | `CronWorkflow`, `Workflow`, pod, proje `values.yaml` | Cluster’daki tüm namespace’lerin CronWorkflow’ları, son çalışmaları ve pod’ları; her işin okuduğu ve yazdığı veritabanı tablosu. |
 | Projeler | Proje JSON’u | Her proje için namespace var mı, kaç CronWorkflow, InferenceService ve pod bulundu. |
 | Genel bakış | Hepsi | Sayılar, namespace dağılımı, sağlık durumu ve “dikkat gerektirenler”. |
 
@@ -30,6 +32,12 @@ Seçili sayfa, namespace ve filtre URL’de tutulur (`#/batch?ns=kredi-skor&f=cr
 **Ölçek planına uyum (KEDA + Thanos).** Zaman bazlı ölçeklenen modeller için son 7 günün özeti: planına uyan model sayısı, ölçek artışı gecikmesi, hedefe ulaşılamayan artışlar, eksik ve fazla GPU-saat. Model ayrıntısında hedef ile sağlıklı replikayı üst üste çizen grafik ve olay tablosu vardır. ScaledObject’in durumu (hazır değil, fallback, duraklatılmış) model sorunu olarak gösterilir. Kurallar için bkz. [Durum kuralları](#durum-kuralları).
 
 **Motor metrikleri (vLLM).** `THANOS_URL` açıksa LLM sayfasındaki her modelin satırında anlık yükü (istek/sn, işlenen istek) ve varsa uyarısı (kuyruk, dolu KV cache, yüksek hata oranı) görünür. Model ayrıntısında vLLM’in kendi metrikleri vardır: işlenen ve kuyruktaki istek, istek ve token hızı, ilk token süresi, token arası süre, yanıt süresi, kuyrukta bekleme (p95’ler), KV cache doluluğu, önbellek isabeti, kesilen istekler ve hata oranı. Aynı veriler “Dil modeli motorları” kartıyla özel ekranlara konabilir.
+
+**Batch işlerinin tabloları.** `AZURE_VALUES_REPO_URL_TEMPLATE` verilirse her projenin kendi deposundaki `values.yaml` okunur ve Batch sayfasında her işin girdi ve çıktı tablosu gösterilir: sunucu, veritabanı, şema ve tablo (`project.batchDeploys[].inputDB` ve `outputDB`). Dosyadan yalnızca bu alanlar alınır; kullanıcı listeleri, e-postalar ve diğer alanlar okunmaz. Bir kayıt, CronWorkflow’un çalıştırdığı imajın kimliğiyle (`imageId`) eşleştirilir; aynı imaj birden çok zamanlamada çalışıyorsa zamanlama (`cronExpression`) ayırır. İmaj kimliği tutmuyorsa yalnızca zamanlamaya göre, namespace’te tek iş ve tek kayıt varsa doğrudan bağlanır; bu iki durum tahmindir ve satırda “doğrulanmadı” diye gösterilir. Bir işe en çok 3 kayıt bağlanır. Liste, tablo adıyla da aranabilir. Bu bilgi yalnızca editörlere gönderilir.
+
+`values.yaml`’daki `imageId` ayrıca Nexus’ta kontrol edilir. Sonucu işin “Veri (values.yaml)” bölümünde, satırdaki tablo adının yanında ve Batch sayfasındaki ayrı bir sayaçta (“values.yaml image’ı yok”) gösterilir. Böylece dosyada yeni bir imaj kimliği yazılmış ama imaj Nexus’a gönderilmemişse dağıtımdan önce görülür. Bu kontrol işin kendi imajlarından ayrı tutulur: işin image rozetini, “Image Nexus’ta yok” sayacını, yönetici ekranlarındaki sayıları ve Nexus kaynağının durumunu etkilemez.
+
+`values.yaml` proje ekibinin yazdığı bir dosyadır ve yabancı bir girdi gibi okunur: en çok 256 KiB, tek belge; `&`/`*` (anchor ve alias), etiketli anahtar ya da birleştirme anahtarı (`<<`) içeren dosya okunmaz; anahtarlar büyük/küçük harfine kadar aynen eşleşir. Ekranda görünen, işin gerçekten aldığı değer olmalıdır: dosya hem yazıldığı gibi hem de chart’ın okuduğu gibi (Helm’in YAML okuyucusuyla) okunur ve gösterilen bir değerde ikisi ayrışıyorsa dosya reddedilir. Bu, tırnaksız yazılmış ve YAML’ın sayı ya da evet/hayır saydığı adlarda olur (`017`, `0x1F`, `1e3`, `yes`, `on`); çözüm adı tırnak içinde yazmaktır. Adlarda yalnızca görünen karakterler kabul edilir (ASCII ve Türkçe dahil Latin harfleri). Gösterilemeyen bir ad (başka karakter, satır sonu, baştaki ya da sondaki boşluk, 253 bayttan uzun, liste ya da nesne) içeren ya da 200’den fazla kayıt taşıyan dosya da reddedilir: hiçbir tablo sessizce eksik gösterilmez. Okunamayan bir dosyanın son okunan değerleri en çok 24 saat, “şu an okunamıyor” notuyla gösterilir.
 
 **Filtreleme.** Her grafikteki çubuk, segment ve KPI kartı tıklanınca o sayfanın listesini filtreler. Aktif filtreler listenin üstünde kaldırılabilir etiketler olarak görünür.
 
@@ -48,7 +56,7 @@ Yönetici verisi sistemi yormaz: sunucu sabit bir sorgu listesini kendi zamanlam
 
 ## Özel Ekranlar
 
-Kullanıcı, kart kataloğundan kendi ekranını kurar: hangi veriler görünecek, hangi sırada, hangi namespace’ler için. Ekranlar üç türdür: uygulamayla gelen **Hazır**, Azure Repos’taki bir JSON dosyasından herkese gelen **Ortak** ve tarayıcıda saklanan **Kişisel**. Katalogda olmayan bir veri, ortak dosyada PromQL ile **özel metrik** olarak tanımlanır. Katalog, dosya biçimi ve güvenlik sınırları: [docs/ekranlar.md](docs/ekranlar.md).
+Kullanıcı, kart kataloğundan kendi ekranını kurar: hangi veriler görünecek, hangi sırada, hangi namespace’ler için. Ekranlar üç türdür: uygulamayla gelen **Hazır**, Azure Repos’taki bir JSON dosyasından herkese gelen **Ortak** ve tarayıcıda saklanan **Kişisel**. Yönetici görünümünün hazır sayfalarını (Özet, Kapasite, Kullanım, Güvenilirlik) da editör değiştirir: sayfada **Bu sayfayı düzenle** bir taslak açar, taslağın JSON’u ortak dosyaya eklenince o sayfa viewer’lar dahil herkes için yeni hâliyle görünür ([adımlar](docs/ekranlar.md#yönetici-sayfalarını-düzenleme)). Katalogda olmayan bir veri, ortak dosyada PromQL ile **özel metrik** olarak tanımlanır. Katalog, dosya biçimi ve güvenlik sınırları: [docs/ekranlar.md](docs/ekranlar.md).
 
 ## LiteLLM
 
@@ -91,24 +99,21 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametr
 | `UI_REFRESH_INTERVAL` | Arayüzün yenileme aralığı (ör. `30s`). |
 | `UPSTREAM_TIMEOUT` | Azure, Nexus, LiteLLM ve yönetici metrikleri için HTTP zaman aşımı. Ölçek geçmişi sorguları kendi 30 saniyelik sınırını kullanır. |
 | `AZURE_REPO_URL`, `AZURE_REPO_BRANCH`, `AZURE_PROJECTS_PATH` | Proje JSON’unun Azure Repos konumu. |
-| `AZURE_SCREENS_PATH` | Ortak ekran dosyasının aynı depodaki yolu. Boşsa ortak ekranlar kapalıdır. |
+| `ACCESS_FILE` | Yetki dosyasının yolu (Template, yetki ConfigMap’ini `/etc/mlops-monitor/access/access.yaml` olarak bağlar). Zorunludur; dosya yoksa ya da bozuksa uygulama başlamaz (yanlışlıkla herkese açık kalmasın diye). Dosya 30 saniyede bir yeniden okunur. |
+| `AZURE_VALUES_REPO_URL_TEMPLATE`, `AZURE_VALUES_BRANCH`, `AZURE_VALUES_PATH` | Projelerin kendi depoları ve içlerindeki `values.yaml`: batch işlerinin girdi ve çıktı tabloları buradan okunur. Adres `AZURE_REPO_URL` ile aynı sunucuda olmalıdır (PAT yalnızca oraya gönderilir). `{namespace}` (projenin namespace’i) ya da `{project}` (proje listesindeki anahtar) yalnızca `/_git/` sonrasındaki depo adında kullanılır, ör. `https://dev.azure.com/ORG/PROJECT/_git/{namespace}` ya da `…/_git/app-{namespace}`; yanında yalnızca harf, rakam, `.`, `_`, `-` bulunabilir. Anahtarı depo adı olamayacak bir proje (içinde `/`, boşluk vb.) için istek yapılmaz. Adres boşsa kapalıdır. Azure PAT’in bu depoları okuyabilmesi gerekir. |
+| `AZURE_SCREENS_PATH` | Ortak ekran dosyasının aynı depodaki yolu. Boşsa ortak ekranlar kapalıdır; yönetici sayfalarının herkes için düzenlenebilmesi de bu dosyaya bağlıdır. |
 | `CUSTOM_METRICS` | `on` ise ekran dosyasındaki özel metrikler (PromQL) çalıştırılır; varsayılan kapalıdır. Açmadan önce bkz. [docs/ekranlar.md](docs/ekranlar.md#özel-metrikler). |
 | `PROJECT_REFRESH_INTERVAL` | Proje JSON’unun ve ekran dosyasının yenilenme aralığı. |
 | `NEXUS_MANIFEST_URL_TEMPLATE` | `{namespace}` ve `{imageId}` içeren manifest URL şablonu. |
 | `IMAGE_CACHE_TTL`, `REGISTRY_CHECK_CONCURRENCY` | Nexus sonuç cache süresi ve eşzamanlı kontrol sayısı. |
+| `REGISTRY_CHECK_METHOD` | `HEAD` (varsayılan) ya da `GET`: Nexus’a imajın nasıl sorulduğu. `HEAD` manifesti indirmez; kontrol Nexus’ta “son indirilme” olarak kaydedilmez ve temizlik kurallarını etkilemez. `GET` yalnızca Nexus `HEAD` isteğine yanıt vermiyorsa kullanılır. |
 | `THANOS_URL` | Ölçek geçmişi ve yönetici metrikleri için Thanos querier adresi. `https://` ile başlamalıdır (ServiceAccount token’ı gönderilir). Boşsa bu bölümler kapalıdır. |
 | `LITELLM_URL`, `LITELLM_MASTER_KEY` | LiteLLM adresi (ConfigMap) ve anahtarı (Secret). İkisi birlikte verilir; ikisi de boşsa LiteLLM sayfaları kapalıdır. `http://` adres açılışta uyarı loglar. |
 | `LLM_RUNTIME_IMAGE_KEYWORDS`, `ML_RUNTIME_IMAGE_KEYWORDS` | Virgülle ayrılmış image anahtar kelimeleri. |
 | `GPU_RESOURCE_NAME`, `MIG_RESOURCE_PREFIX` | GPU kaynak adı (`nvidia.com/gpu`) ve MIG dilimi öneki (`nvidia.com/mig-`). |
 | `CRONWORKFLOW_RESOURCE`, `WORKFLOW_RESOURCE`, `INFERENCE_SERVICE_RESOURCE`, `SERVING_RUNTIME_RESOURCE`, `LLM_INFERENCE_SERVICE_RESOURCE`, `SCALED_OBJECT_RESOURCE` | İzlenen API’ler, `group/version/resource` biçiminde. |
 
-Azure PAT ve LiteLLM anahtarı Secret’tan okunur ve loglanmaz. Template bu Secret’ları oluşturmaz, adına ve anahtarına göre başvurur; LiteLLM’in kendi Secret’ı da kullanılabilir. Ayrı bir Secret istenirse:
-
-```sh
-oc create secret generic mlops-dashboard-secrets --from-literal=AZURE_TOKEN=<AZURE_PAT> --from-literal=LITELLM_MASTER_KEY=<LITELLM_KEY> -n mlops-apps
-```
-
-LiteLLM için master key yerine yalnızca okuma yetkili bir anahtar (`proxy_admin_viewer` rolü) ve `https` adres önerilir.
+Azure PAT ve LiteLLM anahtarı Secret’tan okunur ve loglanmaz. Template bu Secret’ları oluşturmaz, adına ve anahtarına göre başvurur ([kurulum, 2. adım](#2-secret)). LiteLLM için master key yerine yalnızca okuma yetkili bir anahtar (`proxy_admin_viewer` rolü) ve `https` adres önerilir.
 
 ### Proje JSON’u
 
@@ -119,43 +124,426 @@ LiteLLM için master key yerine yalnızca okuma yetkili bir anahtar (`proxy_admi
 }
 ```
 
-Yalnızca proje key’leri kullanılır: key küçük harfe çevrilir ve `_` karakterleri `-` olur; sonuç namespace adıdır (`PAYMENTS_API` → `payments-api`). Azure geçici olarak erişilemezse son başarılı liste kullanılır ve kaynak “Sorunlu” görünür.
+Yalnızca proje key’leri kullanılır: key küçük harfe çevrilir ve `_` karakterleri `-` olur; sonuç namespace adıdır (`PAYMENTS_API` → `payments-api`). Geçerli bir namespace adı vermeyen key (boşluk, `/`, `.` içeren) atlanır ve proje listesi kaynağının durumunda sayılır. Azure geçici olarak erişilemezse son başarılı liste kullanılır ve kaynak “Sorunlu” görünür.
 
 ### Nexus Image Kontrolü
 
-CronWorkflow spec’indeki her `image:` alanı okunur. Adında CronWorkflow’un namespace’i geçen image kontrol edilir; image ID son `:` sonrasıdır (digest için `@` sonrası) ve yalnızca geçerli bir etiket ya da digest ise URL’ye konur. HTTP 200 `Mevcut`, 404 `Bulunamadı`, diğer durumlar `Hata` olarak gösterilir.
+CronWorkflow spec’indeki her `image:` alanı okunur. Adında CronWorkflow’un namespace’i geçen image ve, proje `values.yaml`’ı okunuyorsa, o işin `batchDeploys[].imageId` değeri kontrol edilir; image ID son `:` sonrasıdır (digest için `@` sonrası) ve yalnızca geçerli bir etiket ya da `sha256:` digest’i ise URL’ye konur. HTTP 200 `Mevcut`, 404 `Bulunamadı`, diğer durumlar `Hata` olarak gösterilir. İstek `HEAD` ile yapılır (`REGISTRY_CHECK_METHOD`): imaj indirilmez.
+
+## Salt Okunur Çalışma
+
+Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Bu üç katmanda sağlanır:
+
+| Katman | Nasıl |
+|---|---|
+| Cluster yetkisi | ServiceAccount’un ClusterRole’ünde yalnızca `list` ve `watch` vardır ([RBAC](#rbac)); `create`, `update`, `patch`, `delete` yoktur, kod istese de API sunucusu reddeder. İkinci bağlama OpenShift’in salt okunur `cluster-monitoring-view` rolüdür. |
+| Çalışan program | Bütün HTTP ve Kubernetes istemcileri tek bir taşıyıcı üzerine kuruludur (`internal/readonly`): `GET` ve `HEAD` dışındaki her istek gönderilmeden reddedilir. Yani ileride yanlışlıkla bir yazma çağrısı eklense bile istek çıkmaz. Uygulamanın kendi API’si de yalnızca `GET` kabul eder; program diske yazmaz. |
+| Kullanıcı token’ı | Giriş proxy’sinin uygulamaya ilettiği token’ın kapsamı `user:info`’dur: kullanıcının adını ve gruplarını okumaktan başka işe yaramaz. `OAUTH_SCOPE` daha geniş bir kapsamla (`user:full`) değiştirilmemelidir. |
+
+Nexus’a imaj `HEAD` ile sorulur; manifest indirilmediği için kontrol Nexus’ta “son indirilme” olarak kaydedilmez. `TestTheAppOnlyReads` ve `internal/readonly` testleri bu üç katmanı yerinde tutar: Template’e başka bir yetki ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse test kırılır.
+
+İki şey uygulamanın dışındadır: kurulum, kendi namespace’inde nesneler ve cluster kapsamında bir ClusterRole ile iki binding oluşturur (bunu `oc apply` çalıştıran kişi yapar); ve her girişte OpenShift’in OAuth sunucusu o oturum için bir token üretir (console’a girişteki gibi). Okuma isteklerinin karşı sistemde bıraktığı izler de (erişim ve denetim log’ları) doğal olarak oluşur.
+
+## Canlıya Alma Rehberi
+
+Bu bölüm kurulumun baştan sona sırasıdır. Bir kişi ya da bir yapay zekâ asistanı (ör. GitHub Copilot) yukarıdan aşağıya izleyerek kurulumu tamamlayabilir: her adımda çalıştırılacak komut, beklenen sonuç ve sonuç farklıysa bakılacak yer yazar. Ayrıntılar [OpenShift Kurulumu](#openshift-kurulumu) bölümündedir.
+
+### Asistan İçin Kurallar
+
+Kurulumu bir asistan yapıyorsa şu kurallara uyar:
+
+- Yalnızca `deploy/*.prod.*` adlı kopyaları düzenle. `deploy/install.example.yaml` üretilen bir dosyadır, `deploy/openshift.yaml` Template’tir; ortam değerleri bu ikisine yazılmaz.
+- `deploy/*.prod.*` dosyaları sır içerir: commit etme, içeriğini sohbete ya da log’a yazma. Token ve anahtarları kullanıcıdan iste; değer uydurma.
+- “DEĞİŞTİR” işaretli bir satırın değerini bilmiyorsan kullanıcıya sor. Örnek değerleri (`ORG`, `CLUSTER.DOMAIN`, `/path/to/...`, `example.com`, `company.com`) yerinde bırakma.
+- Komutları sırayla çalıştır. Her adımın “Beklenen” sonucunu gör; farklıysa [Sorun Giderme](#7-sorun-giderme) tablosuna bak, tahminle ilerleme.
+- Bir sorunu çözmek için güvenlik ayarlarını gevşetme: TLS doğrulamasını kapatma, yetki ConfigMap’ini kaldırma, kullanıcıya sormadan `viewers` ya da `editors` listesine `*` yazma, ClusterRole’e izin ekleme, `securityContext` alanlarını değiştirme, NetworkPolicy’yi kalıcı olarak silme.
+- Kurulum yalnızca hedef namespace’e (`mlops-apps`) ve üç cluster kapsamlı nesneye (bir ClusterRole, iki ClusterRoleBinding) dokunur. Başka bir namespace’te hiçbir şey değiştirme.
+- Uygulama salt okunurdur. Bu rehberdeki hiçbir adım modellere, CronWorkflow’lara, LiteLLM’e ya da Azure depolarına yazmaz (tek istisna: Adım 6’da ekran dosyasının depoya eklenmesi; onu kullanıcı yapar).
+
+### Adım 1: Ön Koşullar Ve Toplanacak Bilgiler
+
+```sh
+oc whoami                                        # doğru cluster ve kullanıcı
+oc auth can-i create clusterrolebinding          # "yes" beklenir (cluster-admin)
+```
+
+| Değer | Nasıl bulunur | Dosyadaki satır |
+|---|---|---|
+| Console adresi | `oc whoami --show-console` | `OPENSHIFT_CONSOLE_URL` |
+| Grup adları | `oc get groups` | `viewers`, `editors` |
+| Proje listesinin deposu, dalı ve dosya yolu | Azure Repos; dal `main` değilse `AZURE_REPO_BRANCH` de değişir | `AZURE_REPO_URL`, `AZURE_REPO_BRANCH`, `AZURE_PROJECTS_PATH` |
+| Azure PAT | “Code (Read)” kapsamı yeterlidir. Proje listesinin deposunu ve, batch tabloları isteniyorsa, proje depolarını okuyabilmelidir. | `AZURE_TOKEN` |
+| Proje depolarının ad kalıbı | Depo adı namespace ile aynıysa `…/_git/{namespace}`, proje anahtarıyla aynıysa `…/_git/{project}`; önek ya da sonek olabilir (`…/_git/app-{namespace}`). Sunucu `AZURE_REPO_URL` ile aynı olmalıdır. `values.yaml` başka bir dalda ya da yoldaysa `AZURE_VALUES_BRANCH` ve `AZURE_VALUES_PATH` de değişir. İstenmiyorsa üç satır da boş bırakılır. | `AZURE_VALUES_REPO_URL_TEMPLATE` |
+| Ekran dosyasının yolu | Proje listesiyle aynı depo ve dalda bir JSON dosyası. Dosya henüz yoksa Adım 6’da oluşturulur. İstenmiyorsa boş bırakılır. | `AZURE_SCREENS_PATH` |
+| Nexus manifest adresi | `{namespace}` ve `{imageId}` aynen kalır. Bilinen bir iş için adres elle kurulup `curl -sI <adres>` ile denenebilir; `200` beklenir. | `NEXUS_MANIFEST_URL_TEMPLATE` |
+| Thanos | `oc get svc thanos-querier -n openshift-monitoring`; varsayılan adres çoğu cluster’da doğrudur. | `THANOS_URL` |
+| LiteLLM adresi ve anahtarı | `oc get svc -A \| grep -i litellm`; adres `http://<servis>.<namespace>.svc:<port>` biçimindedir. Varsayılan `http://litellm:4000` yalnızca LiteLLM aynı namespace’teyse çözülür. Kullanılmayacaksa adres boş bırakılır ve anahtar satırı silinir. | `LITELLM_URL`, `LITELLM_MASTER_KEY` |
+| İzlenen API sürümleri | `oc api-resources \| grep -i -E "kserve\|argoproj\|keda"`; çıktıdaki sürümler dosyadaki `*_RESOURCE` satırlarıyla aynı olmalıdır. | `CRONWORKFLOW_RESOURCE` ve diğerleri |
+| Giriş proxy’si imajı | `oc get istag -n openshift oauth-proxy:v4.4`; yoksa mirror’daki `ose-oauth-proxy` imajı yazılır. | oauth-proxy container’ının `image` satırı |
+| Uygulama imajı | Adım 2 | dashboard container’ının `image` satırı |
+
+Cluster’dan dışarıya gereken erişim: Azure DevOps sunucusu ve Nexus (ikisi de `https`). Cluster içinde: API sunucusu, Thanos querier ve LiteLLM servisi. LiteLLM’in namespace’inde giriş trafiğini kısıtlayan bir NetworkPolicy varsa `mlops-apps` namespace’inden gelen trafiğe izin verilmelidir.
+
+### Adım 2: İmajı Kurum İçi Registry’ye Alma
+
+Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İnternete çıkabilen bir makinede:
+
+```sh
+# Hedef adresi kendi registry'nize göre yazın
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.39 docker://registry.company.com/mlops/monitor:0.0.39
+skopeo inspect --format '{{.Digest}}' docker://registry.company.com/mlops/monitor:0.0.39
+```
+
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.company.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.39 registry.company.com/mlops/monitor:0.0.39 --keep-manifest-list=true` aynı işi yapar.
+
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.company.com/mlops/monitor:0.0.39 --push .` çalıştırılır.
+
+Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
+
+### Adım 3: Kurulum Dosyasını Doldurma
+
+```sh
+cp deploy/install.example.yaml deploy/install.prod.yaml
+openssl rand -hex 16                             # session_secret için 32 karakter
+```
+
+`deploy/install.prod.yaml` içinde `# <-- DEĞİŞTİR` ile işaretli her satır Adım 1’deki değerlerle doldurulur ve doldurulan satırdan işaret silinir. Satırların açıklaması: [Tek Dosyayla Kurulum](#tek-dosyayla-kurulum). Yetki listelerinin yazımı: [Yetki Dosyası](#3-yetki-dosyası).
+
+```sh
+grep -n -E "<-- DEĞİŞTİR|DEGISTIR|CLUSTER\.DOMAIN|/path/to|ORG/PROJECT|example\.com|company\.com" deploy/install.prod.yaml
+```
+
+Beklenen: çıktı boştur. Çıktıda satır varsa o satır hâlâ örnek değer taşıyordur.
+
+Uygulama zaten kuruluysa ve Secret’ı (`mlops-dashboard-secrets`) değiştirmek istemiyorsanız, dosyadaki `kind: Secret` + `name: mlops-dashboard-secrets` belgesini silin; yoksa `oc apply` Secret’ı dosyadaki değerlerle değiştirir.
+
+### Adım 4: Yedek Ve Kuru Çalıştırma
+
+Uygulama `0.0.37` olarak zaten kuruluysa önce [Eski Sürümden (0.0.37) Geçiş](#eski-sürümden-0037-geçiş) bölümünü okuyun: bu kurulumla giriş zorunlu olur.
+
+```sh
+# Uygulama zaten kuruluysa: geri dönüş için mevcut hâli saklayın
+oc get deployment,service,route,configmap -n mlops-apps -o yaml > mlops-dashboard-yedek.yaml
+
+# Cluster'a dokunmadan ne oluşacağını görün
+oc apply --dry-run=server -f deploy/install.prod.yaml
+```
+
+Beklenen: her nesne için `created (server dry run)` ya da `configured (server dry run)` satırı; hata yok. `forbidden` hatası cluster-admin olmadığınızı gösterir. İlk kurulumda namespace henüz olmadığı için `namespaces "mlops-apps" not found` hatası görülür: önce `oc create namespace mlops-apps` çalıştırın ya da `--dry-run=client` kullanın.
+
+### Adım 5: Uygulama Ve Doğrulama
+
+```sh
+oc apply -f deploy/install.prod.yaml
+oc rollout status deployment/mlops-dashboard -n mlops-apps --timeout=5m
+oc get pods -n mlops-apps -l app.kubernetes.io/name=mlops-dashboard
+oc logs deploy/mlops-dashboard -c dashboard -n mlops-apps | grep -E "access:|listening|warning"
+oc get route mlops-dashboard -n mlops-apps -o jsonpath='https://{.spec.host}{"\n"}'
+```
+
+Beklenen:
+
+- `deployment "mlops-dashboard" successfully rolled out` ve pod `2/2 Running`.
+- Log’da okunan yetki listeleri ve dinleme satırı: `access: viewers ["yonetim"], editors ["mlops-team"]` ve `dashboard listening on 127.0.0.1:8080`. Listeler dosyaya yazdığınızla aynı olmalıdır; herkes için `everyone` yazar.
+- Route adresi tarayıcıda OpenShift giriş ekranını açar.
+
+Üç kullanıcıyla denenir:
+
+| Kullanıcı | Beklenen |
+|---|---|
+| `editors` listesindeki gruptan biri | Üst barda “MLOps \| Yönetici” anahtarı; MLOps görünümü ve LiteLLM sayfaları açılır. |
+| Yalnızca `viewers` listesindeki gruptan biri | Doğrudan Yönetici özeti; anahtar ve MLOps sayfaları yok. |
+| İki listede de olmayan biri | “Bu uygulamayı görme yetkiniz yok” sayfası. |
+
+### Adım 6: Kurulum Sonrası Kontroller
+
+Editör olarak girip sol menünün altındaki kaynak durumlarına bakın; hepsi “Hazır” olmalıdır.
+
+| Kaynak | Hazır değilse |
+|---|---|
+| Kubernetes kaynakları, Pod’lar | `oc logs deploy/mlops-dashboard -c dashboard -n mlops-apps`; CRD sürümü farklıysa ilgili `*_RESOURCE` satırı. |
+| Proje listesi | `AZURE_REPO_URL`, `AZURE_REPO_BRANCH`, `AZURE_PROJECTS_PATH` ve PAT. Log’da `HTTP 401`/`403` yetki, `HTTP 404` adres ya da yol, `HTTP 302`/`203` giriş sayfasına yönlendirme (PAT geçersiz) demektir. |
+| Nexus registry | `NEXUS_MANIFEST_URL_TEMPLATE`; Batch sayfasında bir işin image satırındaki adres tarayıcıda denenir. |
+| Thanos (ölçek geçmişi), Thanos (yönetici metrikleri) | `THANOS_URL`; `oc get clusterrolebinding mlops-dashboard-mlops-apps-monitoring-view`. İlk 7 günlük geçmişin okunması birkaç dakika sürer. |
+| Proje values.yaml | `oc logs deploy/mlops-dashboard -c dashboard -n mlops-apps \| grep "values source"`: proje başına neden ve sayılar (`read`, `without_file`, `failed`) yazar. |
+
+Sonra özellikler tek tek denenir:
+
+1. **Batch tabloları.** Batch sayfasında “Girdi → Çıktı” sütunu dolu olmalıdır. Bir satır açılınca “Veri (values.yaml)” bölümünde sunucu, veritabanı, tablo, dosyadaki image ID’nin Nexus durumu ve eşleşme türü görünür.
+2. **Ortak ekran dosyası.** `AZURE_SCREENS_PATH` verildiyse ve dosya henüz yoksa, depoya şu içerikle eklenir (bunu kullanıcı yapar):
+
+   ```json
+   { "version": 1, "screens": [] }
+   ```
+
+   Dosya yokken ekran sayfalarının üstünde “Ortak ekranlar” uyarısı görünür; dosya eklendikten sonra en geç `PROJECT_REFRESH_INTERVAL` (5 dakika) içinde kaybolur.
+3. **Yönetici sayfasını düzenleme.** Yönetici görünümünde bir sayfada **Bu sayfayı düzenle** → kartları değiştir → **Kaydet** → **Dışa aktar**; JSON ekran dosyasının `screens` listesine eklenir ve commit edilir. Beş dakika içinde sayfa herkes için yeni hâliyle görünür. Adımlar: [docs/ekranlar.md](docs/ekranlar.md#yönetici-sayfalarını-düzenleme).
+4. **LiteLLM.** MLOps görünümünde LiteLLM sayfaları anahtar, takım ve model listelerini gösterir. “LiteLLM verisi alınamadı” uyarısı adres, anahtar ya da NetworkPolicy sorunudur.
+
+### Eski Sürümden (0.0.37) Geçiş
+
+Nesne adları aynı olduğu için aynı `oc apply` mevcut kurulumu yerinde günceller; adres (Route host) değişmez. Değişenler:
+
+- **Giriş zorunlu olur.** `0.0.37` girişsiz açılıyordu; yeni sürümde herkes OpenShift hesabıyla girer ve yalnızca yetki dosyasındaki grupların üyeleri veri görür. Kullanıcılara önceden duyurun; `viewers` ve `editors` listelerini geçişten önce kararlaştırın.
+- Pod’a bir giriş proxy’si container’ı eklenir (`2/2`); Service portu `8443` olur; Route `reencrypt` TLS ile yayınlanır; bir NetworkPolicy ve bir proxy Secret’ı (`mlops-dashboard-proxy`) oluşur.
+- Eski parametre dosyanız (`params.*.env`) varsa değerleri aynen geçerlidir; yeni zorunlu parametre yoktur, ama yetki ConfigMap’i (`mlops-dashboard-access`) pod başlamadan önce var olmalıdır. Tek dosyayla kurulumda bu ConfigMap dosyanın içindedir.
+
+Geri dönüş (eski sürüme):
+
+```sh
+git show e88256a:deploy/openshift.yaml > /tmp/openshift-0.0.37.yaml
+oc process -f /tmp/openshift-0.0.37.yaml --param-file=deploy/params.prod.env --ignore-unknown-parameters=true \
+  -p IMAGE=<registry>/monitor:0.0.37 | oc apply -f -
+oc delete networkpolicy/mlops-dashboard secret/mlops-dashboard-proxy -n mlops-apps
+```
+
+Parametre dosyanız yoksa (tek dosyayla kurduysanız) Adım 4’te alınan `mlops-dashboard-yedek.yaml` uygulanır ve aynı `oc delete` çalıştırılır. Eski sürümde giriş olmadığını unutmayın.
+
+### Bu Ortamda Denenmemiş Olanlar
+
+Aşağıdakiler gerçek bir cluster’da denenmedi; ilk kurulumda sorun çıkarsa önce bunlara bakın. Her birinin belirtisi ve çözümü [Sorun Giderme](#7-sorun-giderme) tablosundadır.
+
+| Konu | Neden belirsiz |
+|---|---|
+| OpenShift girişi (oauth-proxy), `user:info` kapsamı, proxy’nin ilettiği `X-Forwarded-Email` başlığı | Kaynak kodundan doğrulandı; cluster’ın OAuth ayarına ve proxy sürümüne bağlıdır. |
+| NetworkPolicy’nin router’a izin vermesi | Ingress controller’ın yayınlanma biçimine (HostNetwork ya da değil) bağlıdır. |
+| Azure DevOps, Nexus ya da LiteLLM kurum içi bir sertifika otoritesi kullanıyorsa TLS güveni | İmajda yalnızca genel kök sertifikalar vardır. |
+| Thanos sorgularının (GPU, vLLM, erişilebilirlik) gerçek metrik adlarıyla sonuç vermesi | Sahte bir Thanos ile test edildi; olmayan metriğin kartı boş kalır, sayfa bozulmaz. |
+| Proje depolarının ad kalıbı ve chart’ın `inputDB`/`outputDB` anahtarlarını tam bu yazımla kullanması | Ortama özgüdür. |
+| İmajın kurum içi tarayıcıdan (Trivy vb.) geçmesi | Burada imaj taraması yapılmadı. |
 
 ## OpenShift Kurulumu
 
-Kurulum tek bir OpenShift Template ile yapılır. Ortam değerlerini `deploy/params.example.env` dosyasından kopyaladığınız bir dosyaya yazın ve uygulayın:
+İki yol vardır; ikisi de aynı nesneleri kurar.
+
+| Yol | Ne zaman | Dosya |
+|---|---|---|
+| **Tek dosyayla** | Tek ortam, hızlı kurulum: bir YAML doldurulur ve uygulanır. | `deploy/install.example.yaml` |
+| **Parametreli** | Birden çok ortam ya da farklı namespace/ad: OpenShift Template ve ortam başına parametre dosyası. | `deploy/openshift.yaml`, `deploy/params.example.env`, `deploy/access.example.yaml` |
+
+Komutlardaki `mlops-apps` ve `mlops-dashboard` adları varsayılan namespace ve uygulama adıdır.
+
+### Tek Dosyayla Kurulum
 
 ```sh
-oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc apply -f -
+cp deploy/install.example.yaml deploy/install.prod.yaml
 ```
 
-Zorunlu değerler: `OPENSHIFT_CONSOLE_URL`, `AZURE_REPO_URL`, `AZURE_PROJECTS_PATH`, `NEXUS_MANIFEST_URL_TEMPLATE`, `VIEWER_GROUP`. Template cluster kapsamlı nesneler (ClusterRole, ClusterRoleBinding) içerdiği için cluster-admin yetkisiyle uygulanır. Parametrelerin tamamı ve varsayılanları: `oc process --parameters -f deploy/openshift.yaml`.
+Dosyada `DEĞİŞTİR` yazan satırlar doldurulur:
+
+| Satır | Ne yazılır |
+|---|---|
+| `AZURE_TOKEN`, `LITELLM_MASTER_KEY` | Azure Repos PAT’i ve LiteLLM anahtarı. LiteLLM yoksa satır silinir ve `LITELLM_URL` boş bırakılır. |
+| `viewers`, `editors` | OpenShift grup adları (`oc get groups`). Herkes için `- "*"`. Ayrıntı: [yetki dosyası](#3-yetki-dosyası). |
+| `OPENSHIFT_CONSOLE_URL` | Console adresi, `https://` ile. |
+| `AZURE_REPO_URL`, `AZURE_PROJECTS_PATH` | Proje listesinin deposu ve dosya yolu. |
+| `NEXUS_MANIFEST_URL_TEMPLATE` | Nexus manifest adresi; `{namespace}` ve `{imageId}` aynen kalır. |
+| `LITELLM_URL`, `THANOS_URL` | Ortamdaki adresler; kullanılmayan boş bırakılır. |
+| `AZURE_VALUES_REPO_URL_TEMPLATE` | Proje depolarının adresi; depo adı namespace ile aynıysa `{namespace}`, proje anahtarıyla aynıysa `{project}`. Batch tabloları istenmiyorsa boş bırakılır. |
+| `AZURE_SCREENS_PATH` | Ortak ekran dosyasının depodaki yolu; yönetici sayfalarını herkes için düzenlemek de bununla olur. İstenmiyorsa boş bırakılır. |
+| `session_secret` | 32 karakterlik rastgele değer: `openssl rand -hex 16`. Değiştirilmezse giriş proxy’si başlamaz. |
+| `image` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile. |
+
+```sh
+oc apply -f deploy/install.prod.yaml          # cluster-admin ile
+oc rollout status deployment/mlops-dashboard -n mlops-apps
+oc get route mlops-dashboard -n mlops-apps -o jsonpath='{.spec.host}{"\n"}'
+```
+
+Doldurulmuş dosya sır içerir; `deploy/*.prod.*` adları `.gitignore` içindedir. Yetkiyi ya da bir ayarı sonradan değiştirmek için dosya düzenlenir ve aynı `oc apply` yeniden çalıştırılır: yetki listeleri pod yeniden başlamadan bir iki dakikada geçerli olur; diğer ayarlar için `oc rollout restart deployment/mlops-dashboard -n mlops-apps` gerekir. [Doğrulama](#6-doğrulama) ve [sorun giderme](#7-sorun-giderme) aşağıdadır.
+
+`deploy/install.example.yaml`, Template’ten üretilir (`UPDATE=1 go test ./deploy/`) ve bir test ikisinin aynı kaldığını denetler.
+
+### Parametreli Kurulum
+
+Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdadır.
+
+### Sürümler
+
+| İmaj | Template ile uyum |
+|---|---|
+| `0.0.39` ve sonrası | Bu Template. Yetki, yetki dosyasındaki OpenShift gruplarıyla. Digest: `IMAGE_DIGEST_0_0_39` |
+| `0.0.38` ve öncesi | Bu Template ile çalışmaz: pod hazır olmaz. Bu bilerek böyledir; eski imaj yetki dosyasını tanımaz ve herkese açık kalırdı. |
+
+### 1. Proje
+
+```sh
+oc new-project mlops-apps            # varsa: oc project mlops-apps
+```
+
+### 2. Secret
+
+Azure Repos PAT’i ve LiteLLM anahtarı bir Secret’tan okunur. Template bu Secret’ı oluşturmaz.
+
+```sh
+oc create secret generic mlops-dashboard-secrets -n mlops-apps \
+  --from-literal=AZURE_TOKEN=<AZURE_PAT> \
+  --from-literal=LITELLM_MASTER_KEY=<LITELLM_ANAHTARI>
+```
+
+LiteLLM kullanılmayacaksa `LITELLM_URL` boş bırakılır ve ikinci satır yazılmaz. LiteLLM’in kendi Secret’ı kullanılacaksa `LITELLM_SECRET_NAME` ve `LITELLM_SECRET_KEY` parametreleri ona göre verilir.
+
+### 3. Yetki Dosyası
+
+```sh
+cp deploy/access.example.yaml deploy/access.prod.yaml
+oc get groups                        # cluster'daki gruplar
+```
+
+Dosyadaki iki liste OpenShift grup adlarıyla doldurulur:
+
+```yaml
+data:
+  access.yaml: |
+    # Uygulamayı açabilir ve yalnızca Yönetici görünümünü görür.
+    viewers:
+      - yonetim
+      - risk-ekibi
+
+    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur ve düzenler.
+    editors:
+      - mlops-team
+```
+
+```sh
+oc apply -f deploy/access.prod.yaml
+```
+
+| Rol | Ne görür |
+|---|---|
+| viewer | Yalnızca Yönetici görünümü: Özet, Kapasite, Kullanım, Güvenilirlik ve yöneticiler için hazırlanmış ortak ekranlar. |
+| editör | Her şey: MLOps görünümü, LiteLLM sayfaları, Yönetici görünümü. Ekran oluşturur, kopyalar, düzenler, içe ve dışa aktarır. |
+
+Sık kullanılan düzenler:
+
+| İstenen | `viewers` | `editors` |
+|---|---|---|
+| Belirli ekipler görsün, MLOps ekibi düzenlesin | `- yonetim`<br>`- risk-ekibi` | `- mlops-team` |
+| Giriş yapabilen herkes yönetici ekranlarını görsün | `- "*"` | `- mlops-team` |
+| İki ekip editör olsun | `- yonetim` | `- mlops-team`<br>`- platform-team` |
+| Yalnızca editörler girsin | `[]` | `- mlops-team` |
+| Giriş yapan herkes her şeyi görsün | `- "*"` | `- "*"` |
+
+Kurallar:
+
+- Grup adı OpenShift’teki adla birebir aynı yazılır (büyük/küçük harf dahil). Boşluk ya da virgül içeren ad tırnak içinde yazılabilir. Dizinden (LDAP/AD) eşitlenen gruplar da kullanılır.
+- `*`, giriş yapabilen her OpenShift kullanıcısı demektir (tüm kimlik sağlayıcıların kullanıcıları ve `kube:admin` dahil) ve grup adlarıyla aynı listede yazılamaz. `system:authenticated` gibi sanal gruplar da aynı anlama gelir.
+- Editörün ayrıca `viewers` listesinde olması gerekmez. Boş liste (`[]`) kimseye izin vermez.
+- İki listede de olmayan kullanıcı giriş yapabilir ama “Bu uygulamayı görme yetkiniz yok” sayfasını görür ve hiçbir veri almaz.
+- Dosyada `viewers` ve `editors` (küçük harfle) dışında anahtar ve `---` ile ayrılmış ikinci bir bölüm olamaz; yanlış yazılan anahtar hata verir, sessizce boş liste olmaz. `yes`, `no`, `on` ya da yalnızca rakamdan oluşan bir grup adı tırnak içinde yazılır.
+- Bu ConfigMap’i değiştirebilen, yetkiyi de değiştirebilir: namespace’te `edit` yetkisini ve ConfigMap yazabilen otomasyon hesaplarını dar tutun. Her değişiklik pod loguna yazılır (`access: policy changed`).
+
+**Sonradan değiştirmek:** dosya düzenlenir ve `oc apply -f deploy/access.prod.yaml` yeniden çalıştırılır. Değişiklik bir iki dakika içinde, pod yeniden başlamadan geçerli olur (ConfigMap’in pod’a ulaşması bir dakika kadar sürer, uygulama dosyayı 30 saniyede bir okur). Dosya bozuksa son geçerli hâli kullanılmaya devam eder ve hata pod loguna yazılır. Bir gruba kullanıcı eklemek ya da çıkarmak için hiçbir şey uygulamak gerekmez; değişiklik en geç bir dakikada yansır.
+
+Grup yoksa oluşturmak için:
+
+```sh
+oc adm groups new mlops-team
+oc adm groups add-users mlops-team <kullanici1> <kullanici2>
+```
+
+### 4. Parametre Dosyası
+
+```sh
+cp deploy/params.example.env deploy/params.prod.env
+```
+
+Dosyanın “ZORUNLU” bölümündeki dört değer ortama göre değiştirilir; diğerleri varsayılanla çalışır ve dosyada açıklamalarıyla durur.
+
+| Parametre | Örnek | Açıklama |
+|---|---|---|
+| `OPENSHIFT_CONSOLE_URL` | `https://console-openshift-console.apps.CLUSTER.DOMAIN` | Kaynak bağlantılarının açıldığı console adresi. |
+| `AZURE_REPO_URL` | `https://dev.azure.com/ORG/PROJECT/_git/REPOSITORY` | Proje listesinin durduğu depo. |
+| `AZURE_PROJECTS_PATH` | `/path/to/project.json` | Depodaki proje JSON’unun yolu. |
+| `NEXUS_MANIFEST_URL_TEMPLATE` | `https://nexus.example.com/.../app-{namespace}/manifests/{imageId}` | Nexus manifest adresi şablonu. |
+
+Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `NAMESPACE`, `APP_NAME` | `mlops-apps`, `mlops-dashboard` | Kurulacağı proje ve nesnelerin adı. |
-| `IMAGE` | — | Kurum içi registry’den, `@sha256` digest ile verin. |
-| `VIEWER_GROUP` | **zorunlu** | Dashboard’u açabilecek OpenShift grubu. |
-| `OAUTH_PROXY_IMAGE` | cluster’ın `openshift/oauth-proxy` ImageStream’i | Giriş proxy’si. Mirror varsa digest ile sabitleyin. |
-| `COOKIE_SECRET` | her `oc process`’te üretilir | Oturum çerezi anahtarı. Oturumların yeniden kurulumda korunması için sabit verin. |
-| `SESSION_DURATION` | `8h0m0s` | Oturum süresi. Yetki girişte kontrol edilir; gruptan çıkarılan kullanıcı en çok bu süre kadar erişmeye devam eder. |
+| `IMAGE` | `mustafa12/monitor:0.0.39` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
-| `CPU_*`, `MEMORY_*` | `100m`/`1`, `128Mi`/`512Mi` | Kaynak istek ve limitleri. |
-| `AZURE_SECRET_*`, `LITELLM_SECRET_*` | `mlops-dashboard-secrets` | Secret adı ve içindeki anahtar. |
+| `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
+| `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |
+| `ACCESS_CONFIGMAP` | `mlops-dashboard-access` | Yetki dosyasını taşıyan ConfigMap’in adı (3. adımdaki dosyadaki adla aynı). |
+| `AZURE_VALUES_REPO_URL_TEMPLATE` | (boş) | Proje depoları (`…/_git/{namespace}`); batch işlerinin girdi ve çıktı tabloları. Boşsa kapalıdır. |
+| `AZURE_SCREENS_PATH` | (boş) | Ortak ekran dosyası; boşsa ortak ekranlar kapalıdır. |
+| `CUSTOM_METRICS` | `off` | `on` ise ekran dosyasındaki özel metrikler çalışır. |
+| `SESSION_DURATION` | `8h0m0s` | Oturum süresi. |
+| `COOKIE_SECRET` | her `oc process`’te üretilir | Sabit verilirse yeniden kurulumda oturumlar korunur. |
+| `OAUTH_PROXY_IMAGE` | cluster’ın `openshift/oauth-proxy:v4.4` ImageStream’i | Mirror varsa digest ile sabitleyin. |
 
-Uygulama ayarlarının parametreleri [Konfigürasyon](#konfigürasyon) tablosundaki anahtarlarla aynı adı taşır.
+Parametrelerin tamamı: `oc process --parameters -f deploy/openshift.yaml`.
+
+### 5. Uygulama
+
+Template cluster kapsamlı nesneler (ClusterRole, ClusterRoleBinding) içerdiği için **cluster-admin** ile uygulanır.
+
+```sh
+# Önce ne oluşacağına bakın (cluster'a dokunmaz)
+oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc apply --dry-run=client -f -
+
+# Uygulayın
+oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc apply -f -
+```
+
+Oluşan nesneler: ConfigMap, Secret (oturum çerezi anahtarı), ServiceAccount, ClusterRole ve iki ClusterRoleBinding, Deployment (uygulama + oauth-proxy), Service, Route, NetworkPolicy.
+
+### 6. Doğrulama
+
+```sh
+oc rollout status deployment/mlops-dashboard -n mlops-apps
+oc get pods -n mlops-apps -l app.kubernetes.io/name=mlops-dashboard     # 2/2 Running beklenir
+oc logs deploy/mlops-dashboard -c dashboard -n mlops-apps | grep "access:"   # okunan yetki listeleri
+oc get route mlops-dashboard -n mlops-apps -o jsonpath='{.spec.host}{"\n"}'
+```
+
+Adres tarayıcıda açılır; OpenShift giriş ekranı gelir. Editör üst barda “MLOps | Yönetici” anahtarını görür; viewer doğrudan Yönetici özetine düşer ve anahtarı görmez; iki listede de olmayan kullanıcı yetki uyarısını görür.
+
+### 7. Sorun Giderme
+
+| Belirti | Bakılacak yer |
+|---|---|
+| Pod `ContainerCreating`’de kalıyor | Yetki ConfigMap’i yok: `oc get cm mlops-dashboard-access -n mlops-apps` (3. adım). |
+| Pod `1/2` kalıyor ya da yeniden başlıyor | `oc logs deploy/mlops-dashboard -c dashboard -n mlops-apps`: eksik ayarlar ve bozuk yetki dosyası açılışta tek satırda yazılır. İmaj `0.0.38` ya da daha eskiyse pod hazır olmaz. |
+| “Bu uygulamayı görme yetkiniz yok” | Kullanıcı listelerdeki gruplardan hiçbirinde değil: `oc get groups`, `oc get cm mlops-dashboard-access -n mlops-apps -o yaml`. Grup adı birebir aynı yazılmalı. Üyelik en geç 1 dakikada yansır. |
+| Editör yalnızca Yönetici görünümünü görüyor | Grubu `editors` listesinde mi; `oc logs ... -c dashboard \| grep "access:"`. Loglarda “token does not belong to the signed-in user” varsa proxy’nin `X-Forwarded-Email` başlığı beklenenden farklıdır; proxy sürümünü bildirin. |
+| “Oturumunuz yenilenmeli” | OpenShift token’ının süresi dolmuş ya da oturum eski sürümde açılmış; “Yeniden giriş yap” yeterlidir. |
+| Giriş “invalid_scope” hatası veriyor | Cluster `user:info` kapsamını tek başına kabul etmiyor: `OAUTH_SCOPE=user:info user:check-access` parametresiyle yeniden uygulayın. Daha geniş bir kapsam (`user:full`) yazmayın. |
+| Bütün image kontrolleri “Hata” (`unexpected HTTP status 405` ya da `400`) | Nexus `HEAD` isteğine yanıt vermiyor: `REGISTRY_CHECK_METHOD=GET` ile yeniden uygulayın. `GET`, Nexus’ta imajın “son indirilme” zamanını güncelleyebilir. |
+| Giriş ekranı gelmiyor, proxy başlamıyor | `oc logs deploy/mlops-dashboard -c oauth-proxy -n mlops-apps`; `oc get istag -n openshift oauth-proxy:v4.4` ile imajın varlığı. |
+| “Thanos” kaynağı sorunlu | `oc get clusterrolebinding mlops-dashboard-mlops-apps-monitoring-view`. |
+| Batch sayfasında tablolar görünmüyor | Sol menüde “Proje values.yaml” kaynağının durumu; `oc logs ... -c dashboard \| grep "values source"`. Depo adı kalıbı (`{namespace}` / `{project}`) ve PAT’in o depoları okuma yetkisi. Dosyası olmayan proje hata sayılmaz; hiçbir projede dosya bulunamazsa kaynak “degraded” olur (adres ya da yetki yanlıştır). Log’da proje başına neden yazar (`not valid YAML`, `anchors and aliases ... are not read`, `HTTP 401`). `read differently by the chart` nedeni, tırnaksız yazılmış ve YAML’ın sayı ya da evet/hayır saydığı bir ad demektir: proje ekibi adı tırnak içine alır. `cannot be shown as it is` nedeni, adda görünmeyen ya da Latin olmayan bir karakter, baştaki/sondaki boşluk ya da satır sonu demektir. |
+| Pod `ImagePullBackOff` | `oc describe pod -n mlops-apps -l app.kubernetes.io/name=mlops-dashboard`: hangi container’ın imajı çekilemiyor. Uygulama imajı için registry adresi, digest ve pull secret (`oc secrets link mlops-dashboard <secret> --for=pull -n mlops-apps`); `oauth-proxy` için `OAUTH_PROXY_IMAGE`. |
+| Route `503` veriyor ya da zaman aşımına uğruyor, pod `2/2` | NetworkPolicy router’ı içeri almıyor olabilir. Ayırmak için: `oc delete networkpolicy mlops-dashboard -n mlops-apps` ve yeniden deneyin (aynı `oc apply` geri getirir). Böyle düzeliyorsa ingress controller HostNetwork ile yayınlanıyordur (`oc get ingresscontroller default -n openshift-ingress-operator -o jsonpath='{.status.endpointPublishingStrategy.type}'`); NetworkPolicy’deki `namespaceSelector` etiketine `policy-group.network.openshift.io/host-network: ""` taşıyan ikinci bir `from` kaydı eklenir. NetworkPolicy’yi silinmiş bırakmayın. |
+| Pod `1/2`, `oauth-proxy` yeniden başlıyor, log’unda `cookie_secret must be 16, 24, or 32 bytes` | `session_secret` 32 karakter değil: `openssl rand -hex 16` ile üretip yeniden uygulayın, sonra `oc rollout restart deployment/mlops-dashboard -n mlops-apps`. |
+| Log’da `x509: certificate signed by unknown authority` (Azure, Nexus ya da LiteLLM) | Sunucu kurum içi bir sertifika otoritesi kullanıyor. Cluster’ın güvenilen CA paketi pod’a bağlanır (burada denenmedi): `oc create configmap mlops-dashboard-trusted-ca -n mlops-apps`, `oc label configmap mlops-dashboard-trusted-ca -n mlops-apps config.openshift.io/inject-trusted-cabundle=true`, `oc set volume deployment/mlops-dashboard -n mlops-apps -c dashboard --add --name=trusted-ca --type=configmap --configmap-name=mlops-dashboard-trusted-ca --mount-path=/etc/trusted-ca --read-only`, `oc set env deployment/mlops-dashboard -n mlops-apps -c dashboard SSL_CERT_FILE=/etc/trusted-ca/ca-bundle.crt`. Kurum CA’sı cluster’ın paketinde yoksa ConfigMap, CA dosyasından oluşturulur: `oc create configmap mlops-dashboard-trusted-ca -n mlops-apps --from-file=ca-bundle.crt=<kurum-ca.pem>`. TLS doğrulaması kapatılamaz. |
+| “Ortak ekranlar” uyarısı | Ekran dosyası `AZURE_SCREENS_PATH` yolunda yok (`HTTP 404`) ya da geçersiz; uyarı nedeni yazar. Boş başlangıç dosyası: `{ "version": 1, "screens": [] }`. |
+| Yönetici sayfasında yapılan düzenleme başkalarında görünmüyor | Taslak yalnız tarayıcıda durur: JSON’u “Dışa aktar” ile alınıp ekran dosyasına eklenmeli ve kayıtta `"replaces"` alanı bulunmalıdır. Aynı sayfanın yerini alan iki kayıt varsa ikincisi atlanır ve “Ortak ekranlar” uyarısında yazar. |
+| Bir kaynak türü görünmüyor | CRD sürümü farklı olabilir: `oc api-resources \| grep -i -E "kserve\|argoproj\|keda"`, sonra ilgili `*_RESOURCE` parametresi. |
+
+### Güncelleme Ve Kaldırma
+
+`0.0.38` ve öncesinden geçerken: kullanıcıların o sürümde açtığı oturumlarda token yoktur; uygulama onlardan bir kez yeniden giriş ister.
+
+```sh
+# Yeni sürüm: params dosyasında IMAGE değiştirilir, aynı komut yeniden çalıştırılır
+oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc apply -f -
+
+# Kaldırma
+oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc delete -f -
+oc delete -f deploy/access.prod.yaml
+```
 
 ### Erişim Ve Yetki
 
-- Uygulama yalnızca pod içinde `127.0.0.1` üzerinde dinler; dışarıdan tek giriş oauth-proxy’dir. Kullanıcı OpenShift hesabıyla giriş yapar; proxy, kullanıcının uygulamanın Service’ini `get` edebildiğini OpenShift’e sorar.
-- Bu yetki Template’teki Role ile `VIEWER_GROUP` grubuna verilir. Namespace’te zaten görüntüleme yetkisi olanlar ve cluster yöneticileri de girebilir.
-- Oturum `SESSION_DURATION` kadar sürer (varsayılan 8 saat); süre dolunca açık sayfanın yenilenmesi gerekir. Route TLS (reencrypt) ve HSTS ile yayınlanır.
-- NetworkPolicy pod’a yalnızca OpenShift router’dan ve yalnızca proxy portundan erişim verir. Çıkış trafiği kısıtlanmaz; isteniyorsa EgressFirewall ile API sunucusu, OAuth adresi, Azure DevOps, Nexus ve DNS’e izin verin.
-- Görünümler arasında yetki ayrımı yoktur: giriş yapabilen herkes MLOps ve Yönetici görünümlerinin ikisini de görür.
+- **Giriş.** Uygulama yalnızca pod içinde `127.0.0.1` üzerinde dinler; dışarıdan tek giriş oauth-proxy’dir. Kullanıcı OpenShift hesabıyla giriş yapar.
+- **Yetki.** Proxy, kullanıcının OpenShift oturum token’ını uygulamaya iletir; uygulama bu token ile OpenShift’e kullanıcının kim olduğunu sorar (`users/~`) ve yanıttaki grupları yetki dosyasındaki listelerle karşılaştırır. Token’ın, proxy’nin giriş yaptırdığı kullanıcıya ait olması gerekir; başkasının token’ı kabul edilmez. Token yalnızca bu soru için kullanılır; loglanmaz ve saklanmaz. Kapsamı `user:info` olduğundan kullanıcının kimliğini okumaktan başka bir işe yaramaz. Yanıt bir dakika saklanır. OpenShift’e ulaşılamazsa kullanıcı yalnızca `*` ile herkese verilmiş olanı alır ve arayüz yeniden dener; token’ın süresi dolmuşsa arayüz yeniden giriş ister.
+- **Sunucunun viewer’a vermediği.** Listelerin hiçbirinde olmayan kullanıcıya hiçbir veri ucu yanıt vermez (`403`). Viewer’a `/api/litellm` (anahtarlar, takımlar, kullanıcılar) ve `/api/history` (dakikalık replika geçmişi) kapalıdır; `/api/dashboard` yanıtından imajlar, storage ve endpoint adresleri, veritabanı sunucuları ve tabloları, node adları, cluster’ın ham hata metinleri, console bağlantıları ve registry adresleri çıkarılır; `/api/screens` yalnızca yöneticiler için hazırlanmış ekranları, `/api/insight` özel metriklerden yalnızca o ekranlardakileri verir. Yani viewer, API’yi doğrudan çağırsa da Yönetici görünümünün gösterdiğinden fazlasını alamaz.
+- **Viewer’ın gördüğü.** Model ve iş adları, namespace’leri, durumları, replika ve GPU sayıları, ölçek planı, kullanım ve erişilebilirlik rakamları: Yönetici görünümünün içeriği. `viewers` listesine `*` yazmak bu bilgiyi giriş yapabilen herkese açar.
+- **Arayüz kuralı olan.** Kişisel ekranlar tarayıcıda durduğu için “ekranı yalnızca editör oluşturur” kuralı arayüz kuralıdır; sunucuda zaten yazma ucu yoktur.
+- **Oturum.** `SESSION_DURATION` kadar sürer (varsayılan 8 saat); süre dolunca açık sayfanın yenilenmesi gerekir. Gruptan çıkarılan kullanıcı yetkisini en geç bir dakikada kaybeder.
+- **Ağ.** Route TLS (reencrypt) ve HSTS ile yayınlanır. NetworkPolicy pod’a yalnızca OpenShift router’dan ve yalnızca proxy portundan erişim verir. Çıkış trafiği kısıtlanmaz; isteniyorsa EgressFirewall ile API sunucusu, OAuth adresi, Azure DevOps, Nexus ve DNS’e izin verin.
 
 ### RBAC
 
@@ -166,13 +554,13 @@ ServiceAccount’a ClusterRole ile yalnızca `list` ve `watch` izni verilir:
 - `serving.kserve.io`: `inferenceservices`, `servingruntimes`, `llminferenceservices`
 - `keda.sh`: `scaledobjects`
 
-Metrikler için ServiceAccount ayrıca OpenShift’in hazır `cluster-monitoring-view` ClusterRole’üne bağlanır (Thanos querier’dan yalnızca okuma). Açılışta her API discovery ile kontrol edilir: cluster’da sunulmayan bir kaynak atlanır, loglanır ve kaynak durumunda gösterilir.
+Metrikler için ServiceAccount ayrıca OpenShift’in hazır `cluster-monitoring-view` ClusterRole’üne bağlanır (Thanos querier’dan yalnızca okuma). Yetki kontrolü için ServiceAccount’a ek izin verilmez ve Role/RoleBinding oluşturulmaz: kullanıcının grupları kullanıcının kendi token’ıyla okunur. Açılışta her API discovery ile kontrol edilir: cluster’da sunulmayan bir kaynak atlanır, loglanır ve kaynak durumunda gösterilir.
 
 ## Güvenlik
 
 Kod, imaj ve kurulum bağımsız bir güvenlik incelemesinden geçirildi; bulgular, yapılan düzeltmeler, kabul edilen riskler ve her düzeltmenin testi [docs/guvenlik-incelemesi.md](docs/guvenlik-incelemesi.md) içindedir. Özet:
 
-- Giriş OpenShift OAuth ile zorunludur; uygulama salt okunurdur ve yalnızca `GET` kabul eder.
+- Giriş OpenShift OAuth ile zorunludur; erişim OpenShift gruplarıyla verilir ve LiteLLM verisi yalnızca editörlere açıktır; uygulama salt okunurdur: yalnızca `GET` kabul eder ve dışarıya yalnızca `GET`/`HEAD` gönderebilir ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
 - Tarayıcıdan gelen hiçbir değer bir PromQL sorgusuna, başka bir sistemin adresine ya da HTML’e ulaşmaz.
 - Her yanıtta Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY` ve `Referrer-Policy` başlıkları vardır.
 - İmaj distroless, root olmayan kullanıcıyla ve salt okunur dosya sistemiyle çalışır; base image’lar digest ile sabitlenmiştir.
@@ -186,6 +574,7 @@ Go 1.26 ve Node.js 22 gerekir.
 cd web && npm ci && npm run dev              # http://localhost:5173
 DEMO_THANOS=off npm run dev                  # Thanos kapalıyken görünüm
 DEMO_SCREENS=off npm run dev                 # ortak ekran dosyası yokken görünüm
+DEMO_ROLE=viewer npm run dev                 # viewer rolünün gördüğü (DEMO_ROLE=none: yetkisiz kullanıcı)
 
 # Testler ve build
 go vet ./... && go test -race -count=1 ./...
@@ -198,11 +587,14 @@ docker buildx build --platform linux/amd64,linux/arm64 -t <registry>/monitor:<s�
 
 | Paket | Görev |
 |---|---|
-| `cmd/dashboard` | Kaynakları başlatır, `/api` yollarını bağlar; `healthcheck` alt komutu container probe’udur. |
+| `cmd/dashboard` | Kaynakları başlatır, `/api` yollarını bağlar; `probe` alt komutu container probe’udur. |
 | `internal/config` | Ortam değişkenlerini okur ve doğrular. |
 | `internal/cluster` | Informer watcher’ı; cache’e yalnızca okunan alanları alır. |
+| `internal/access` | Yetki dosyasını okur, kullanıcının OpenShift gruplarını kullanıcının token’ıyla öğrenir ve rolünü belirler: `GET /api/me`, tüm API’nin ve editöre özel uçların koruması. |
 | `internal/azure` | Azure Repos’tan tek dosya okur (proje listesi, ekran dosyası). |
 | `internal/projects` | Proje JSON’unu namespace listesine çevirir. |
+| `internal/values` | Her projenin `values.yaml` dosyasından batch işlerinin girdi ve çıktı tablolarını okur ve CronWorkflow’lara bağlar. |
+| `internal/yamlsafe` | Başkasının yazdığı küçük YAML dosyalarını (yetki dosyası, `values.yaml`) açmadan okur: alias yok, tek belge, sınırlı boyut, anahtarlar harfi harfine. |
 | `internal/screens` | Ortak ekran dosyasını doğrular: `GET /api/screens`. |
 | `internal/batch` | CronWorkflow satırları, çalışma geçmişi ve image kontrolleri. |
 | `internal/serving` | Modelleri sınıflandırır, runtime’ı çözer, KEDA planını hesaplar. |
@@ -211,9 +603,10 @@ docker buildx build --platform linux/amd64,linux/arm64 -t <registry>/monitor:<s�
 | `internal/thanos` | Thanos için salt okunur istemci. |
 | `internal/history` | Ölçek geçmişi (plan ve gerçek replika): `GET /api/history`. |
 | `internal/insight` | Yönetici metrikleri ve özel metrikler: `GET /api/insight`. |
-| `internal/dashboard` | Küme anlık görüntüsü: `GET /api/dashboard`. |
+| `internal/dashboard` | Küme anlık görüntüsü: `GET /api/dashboard` (viewer’a yalnızca Yönetici görünümünün kullandığı kısım). |
 | `internal/litellm` | LiteLLM listeleri, izinli alanlarla: `GET /api/litellm`. |
 | `internal/webui` | Arayüz dosyaları, güvenlik başlıkları, ortak JSON yanıtı. |
+| `internal/readonly` | Bütün istemcilerin üzerine kurulduğu taşıyıcı: `GET` ve `HEAD` dışındaki istekleri göndermeden reddeder. |
 | `web/src` | React arayüzü: `pages/` (MLOps), `exec/` (yönetici görünümü, kart kataloğu, ekran düzenleyici), `litellm/`, `components/`, `lib/`. |
 
 ## Durum Kuralları

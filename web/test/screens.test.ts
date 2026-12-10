@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { BUILTIN_SCREENS, resolveScreen } from '../src/exec/screens.ts'
-import { freeScreenId, validateScreen, validScreenId } from '../src/exec/validate.ts'
+import { freeScreenId, MANAGER_PAGES, validateScreen, validScreenId } from '../src/exec/validate.ts'
 import { createDemoScreens } from '../src/mock/exec.ts'
 
 const base = { id: 'gpu-ozeti', title: 'GPU özeti', audience: 'manager', widgets: [{ widget: 'kpi-gpu-total' }] }
@@ -78,6 +78,47 @@ assert.equal(resolveScreen('screen', '~llm-operasyon', shared, mine)?.screen.tit
 assert.equal(resolveScreen('exec-capacity', '', shared, mine)?.kind, 'builtin')
 assert.equal(resolveScreen('screen', 'exec', shared, mine), undefined)
 assert.equal(resolveScreen('screen', '~nope', shared, mine), undefined)
+
+// editing a manager page: a shared screen that names the page takes its place; a personal one is only a draft
+{
+  assert.deepEqual(BUILTIN_SCREENS.map((screen) => screen.id), [...MANAGER_PAGES], 'every built-in manager page can be replaced, and nothing else')
+  const edited = { ...base, id: 'kapasite-yeni', title: 'Kapasite (düzenlendi)', audience: 'manager', replaces: 'exec-capacity' }
+  const checked = validateScreen(edited).screen!
+  assert.equal(checked.replaces, 'exec-capacity')
+  assert.deepEqual(resolveScreen('exec-capacity', '', [...shared, checked], []), { screen: checked, kind: 'shared' })
+  assert.equal(resolveScreen('exec', '', [...shared, checked], [])?.kind, 'builtin', 'the other pages keep their built-in screen')
+  assert.equal(resolveScreen('exec-capacity', '', shared, [checked])?.kind, 'builtin', 'a personal draft replaces nothing')
+  assert.equal(resolveScreen('screen', '~kapasite-yeni', shared, [checked])?.kind, 'personal')
+  // only a manager page can be named, and only by a manager screen: a viewer never gets an MLOps screen, so it could not replace anything for them
+  bad({ ...edited, replaces: 'overview' }, 'replaces')
+  bad({ ...edited, replaces: 'litellm' }, 'replaces')
+  bad({ ...edited, replaces: 'screen' }, 'replaces')
+  bad({ ...edited, replaces: '__proto__' }, 'replaces')
+  bad({ ...edited, replaces: ['exec'] }, 'replaces')
+  bad({ ...edited, audience: 'mlops' }, 'replaces')
+  const { screensFor } = await import('../src/lib/roles.ts')
+  assert.deepEqual(screensFor(false, [checked], []).shared, [checked], 'a viewer gets the screen that replaces a manager page')
+}
+
+// roles: a viewer has the manager pages and the shared manager screens; an editor has everything
+{
+  const { pageAllowed, screensFor } = await import('../src/lib/roles.ts')
+  const manager = { ...base, id: 'yonetim', audience: 'manager' } as Parameters<typeof screensFor>[1][number]
+  const ops = { ...base, id: 'ops', audience: 'mlops' } as typeof manager
+  assert.deepEqual(screensFor(false, [manager, ops], [ops]), { shared: [manager], personal: [] })
+  assert.deepEqual(screensFor(true, [manager, ops], [ops]), { shared: [manager, ops], personal: [ops] })
+  for (const page of ['exec', 'exec-capacity', 'exec-usage', 'exec-reliability'] as const) assert.ok(pageAllowed(false, page, '', false, true))
+  for (const page of ['overview', 'llm', 'ml', 'custom', 'batch', 'projects', 'litellm', 'litellm-keys', 'litellm-users'] as const) {
+    assert.equal(pageAllowed(false, page, '', false, true), false, `a viewer on ${page}`)
+    assert.ok(pageAllowed(true, page, '', false, true))
+  }
+  assert.equal(pageAllowed(false, 'screen', '', false, true), false, 'a viewer may not open "new screen"')
+  assert.equal(pageAllowed(false, 'screen', '~mine', false, true), false, 'a viewer has no personal screens')
+  assert.equal(pageAllowed(false, 'screen', 'ops', false, true), false, 'a viewer may not open an MLOps screen')
+  assert.ok(pageAllowed(false, 'screen', 'yonetim', true, true))
+  assert.ok(pageAllowed(false, 'screen', 'yonetim', false, false), 'a screen link waits while the shared screens load')
+  assert.ok(pageAllowed(true, 'screen', '', false, true))
+}
 
 console.log('screens.test: ok')
 

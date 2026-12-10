@@ -126,7 +126,7 @@ func TestDashboardEndpointCombinesBatchAndModels(t *testing.T) {
 	if response.RefreshIntervalSeconds != 30 {
 		t.Fatalf("refresh interval = %d, want 30", response.RefreshIntervalSeconds)
 	}
-	// Every CronWorkflow in the cluster is shown; images with a app- segment are checked.
+	// Every CronWorkflow in the cluster is shown; images with an app- segment are checked.
 	var rows []string
 	for _, row := range response.CronWorkflows {
 		rows = append(rows, fmt.Sprintf("%s:%d", row.Namespace, len(row.Images)))

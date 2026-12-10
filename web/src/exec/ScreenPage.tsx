@@ -7,18 +7,20 @@ import { Catalog } from './Catalog'
 import { BUILTIN_SCREENS, KIND_LABEL, PERSONAL_PREFIX, type ScreenKind } from './screens'
 import { ScreenView } from './ScreenView'
 import type { Screens } from './useScreens'
-import { AUDIENCES, freeScreenId, LIMITS, validateScreen, type Audience, type Screen } from './validate'
+import { AUDIENCES, freeScreenId, LIMITS, MANAGER_PAGES, validateScreen, type Audience, type ManagerPage, type Screen } from './validate'
 import type { WidgetContext } from './widget'
 
 export const AUDIENCE_LABEL: Record<Audience, string> = { manager: 'Yönetici', mlops: 'MLOps' }
 export const EDIT = 'edit'
+/** A built-in manager page by its name, as the manager view lists it. */
+const pageTitle = (page: ManagerPage) => BUILTIN_SCREENS.find((screen) => screen.id === page)?.title ?? page
 
 /** Whether any screen of any kind already uses the id. */
 export const idTaken = (screens: Screens) => (id: string) =>
   [...BUILTIN_SCREENS, ...screens.shared.screens, ...screens.personal].some((screen) => screen.id === id)
 
 /** The screen's JSON, to copy into the central file or another browser. */
-function ExportDialog({ screen, onClose }: { screen: Screen; onClose: () => void }) {
+function ExportDialog({ screen, sharedOn, onClose }: { screen: Screen; /** The server reads a central screen file. */ sharedOn: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [copied, setCopied] = useState(false)
   const json = JSON.stringify(screen, null, 2)
@@ -28,7 +30,12 @@ function ExportDialog({ screen, onClose }: { screen: Screen; onClose: () => void
   }
   return <dialog ref={dialog} className="dialog" aria-labelledby="export-title" onClose={onClose}>
     <header className="dialog-header">
-      <div><h2 id="export-title">Dışa aktar</h2><p className="muted">Bu JSON “Yeni ekran → İçe aktar” ile başka bir tarayıcıya alınır. MLOps ekibi merkezi dosyaya eklerse ekran herkes için Ortak olur.</p></div>
+      <div><h2 id="export-title">Dışa aktar</h2>
+        {screen.replaces
+          ? <p className="muted">Bu JSON ortak ekran dosyasının <code>screens</code> listesine eklenince “{pageTitle(screen.replaces)}” sayfası herkes için bu ekranla değişir. Dosyada aynı sayfanın yerini alan eski bir kayıt varsa onu silin; kaydı silmek hazır sayfayı geri getirir.</p>
+          : <p className="muted">Bu JSON “Yeni ekran → İçe aktar” ile başka bir tarayıcıya alınır. MLOps ekibi merkezi dosyaya eklerse ekran herkes için Ortak olur.</p>}
+        {sharedOn ? null : <p className="muted">Bu kurulumda ortak ekran dosyası tanımlı değil (<code>AZURE_SCREENS_PATH</code>); tanımlanana kadar ekran yalnız bu tarayıcıda kalır.</p>}
+      </div>
       <button type="button" className="text-button" onClick={onClose}>Kapat</button>
     </header>
     <textarea className="code-area" readOnly rows={16} value={json} aria-label="Ekran JSON’u" onFocus={(event) => event.currentTarget.select()} />
@@ -48,10 +55,16 @@ function ScreenForm({ draft, namespaces, onChange }: { draft: Screen; namespaces
   return <div className="panel screen-form">
     <label>Başlık<input className="select" maxLength={LIMITS.title} value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value })} /></label>
     <label>Kimin için
-      <select className="select" value={draft.audience} onChange={(event) => onChange({ ...draft, audience: event.target.value as Audience })}>
+      <select className="select" value={draft.audience} onChange={(event) => onChange({ ...draft, audience: event.target.value as Audience, replaces: event.target.value === 'manager' ? draft.replaces : undefined })}>
         {AUDIENCES.map((audience) => <option key={audience} value={audience}>{AUDIENCE_LABEL[audience]} görünümü</option>)}
       </select>
     </label>
+    {draft.audience === 'manager' ? <label className="wide">Yerini aldığı hazır sayfa <small className="muted">(ortak dosyaya eklenince yöneticiler o sayfada bu ekranı görür)</small>
+      <select className="select" value={draft.replaces ?? ''} onChange={(event) => onChange({ ...draft, replaces: (event.target.value || undefined) as ManagerPage | undefined })}>
+        <option value="">Yok: ayrı bir ekran</option>
+        {MANAGER_PAGES.map((page) => <option key={page} value={page}>{pageTitle(page)}</option>)}
+      </select>
+    </label> : null}
     <label className="wide">Açıklama<input className="select" maxLength={LIMITS.description} value={draft.description ?? ''} placeholder="Bu ekran neyi gösteriyor?"
       onChange={(event) => onChange({ ...draft, description: event.target.value || undefined })} /></label>
     <div className="wide">
@@ -73,17 +86,23 @@ export type ScreenData = {
   dashboard: DashboardResponse; namespace: string
   insight?: Insight; insightOff: boolean
   lite: { data: Litellm | null; error: string }; liteOff: boolean
+  /** The viewer's role may not read LiteLLM: its cards are left out without a note. */
+  liteDenied?: boolean
 }
 
 /**
  * One screen with its bar: what kind it is, and what can be done with it.
  * Hazır and Ortak screens are read-only and can be copied; a Kişisel screen
  * can be edited, exported and deleted. `filter === 'edit'` in the route is edit mode.
+ * A manager page is edited through a personal draft that names the page it
+ * replaces; it takes the page's place for everyone once it is in the central file.
  */
-export function ScreenPage({ screen, kind, data, filter, screens, navigate }: {
+export function ScreenPage({ screen, kind, data, filter, screens, navigate, canEdit }: {
   screen: Screen; kind: ScreenKind; data: ScreenData; filter: string; screens: Screens; navigate: Navigate
+  /** Only an editor copies, edits, exports and deletes screens. */
+  canEdit: boolean
 }) {
-  const editing = kind === 'personal' && filter === EDIT
+  const editing = canEdit && kind === 'personal' && filter === EDIT
   const [draft, setDraft] = useState(screen)
   const fixed = (editing ? draft : screen).namespaces
   const ctx = useMemo<WidgetContext>(() => {
@@ -104,8 +123,15 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate }: {
   const open = (target: Screen, edit: boolean) => navigate({ page: 'screen', screen: PERSONAL_PREFIX + target.id, filter: edit ? EDIT : NO_FILTER })
   const copy = () => {
     const title = `${screen.title} (kopya)`.slice(0, LIMITS.title)
-    const mine: Screen = { ...screen, id: freeScreenId(title, idTaken(screens)), title }
+    const mine: Screen = { ...screen, id: freeScreenId(title, idTaken(screens)), title, replaces: undefined } // a copy is a screen of its own
     if (screens.save(mine)) open(mine, true)
+  }
+  // the manager page this screen is, or stands in for
+  const managerPage = kind === 'builtin' ? screen.id as ManagerPage : kind === 'shared' ? screen.replaces : undefined
+  const editPage = () => {
+    const draft = screens.personal.find((item) => item.replaces === managerPage) // go on with the draft already begun
+    const mine: Screen = draft ?? { ...screen, id: freeScreenId(`${screen.title} taslak`, idTaken(screens)), replaces: managerPage }
+    if (draft || screens.save(mine)) open(mine, true)
   }
   const save = () => {
     const checked = validateScreen(draft)
@@ -123,7 +149,8 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate }: {
     <div className="screen-bar">
       <span className={`badge tone-${kind === 'personal' ? 'info' : 'neutral'}`}>{KIND_LABEL[kind]}</span>
       <span className="muted screen-note">
-        {kind === 'builtin' ? 'Uygulamayla gelen ekran' : kind === 'shared' ? 'MLOps ekibinin herkesle paylaştığı ekran' : 'Yalnız bu tarayıcıda saklanır'}
+        {kind === 'builtin' ? 'Uygulamayla gelen ekran' : kind === 'shared' ? (screen.replaces ? 'MLOps ekibinin düzenlediği sayfa' : 'MLOps ekibinin herkesle paylaştığı ekran')
+          : shown.replaces ? `Taslak, yalnız bu tarayıcıda: ortak dosyaya eklenince herkes için “${pageTitle(shown.replaces)}” sayfasının yerini alır` : 'Yalnız bu tarayıcıda saklanır'}
         {shown.namespaces?.length ? ` · sabit namespace: ${shown.namespaces.join(', ')}` : ''}
       </span>
       <span className="screen-actions">
@@ -131,10 +158,13 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate }: {
           <button type="button" className="button" onClick={() => setDialog('catalog')} disabled={draft.widgets.length >= LIMITS.widgets}>+ Kart ekle</button>
           <button type="button" className="button primary" onClick={save}>Kaydet</button>
           <button type="button" className="text-button" onClick={() => open(screen, false)}>Vazgeç</button>
-        </> : <>
+        </> : !canEdit ? null : <>
           {kind === 'personal'
             ? <button type="button" className="button" onClick={() => open(screen, true)}>Düzenle</button>
-            : <button type="button" className="button" onClick={copy}>Kopyala ve düzenle</button>}
+            : <>
+              {managerPage ? <button type="button" className="button" onClick={editPage} title="Bu sayfanın taslağını açar; taslak ortak ekran dosyasına eklenince herkes için geçerli olur">Bu sayfayı düzenle</button> : null}
+              <button type="button" className={managerPage ? 'text-button' : 'button'} onClick={copy}>Kopyala ve düzenle</button>
+            </>}
           <button type="button" className="text-button" onClick={() => setDialog('export')}>Dışa aktar</button>
           {kind === 'personal' ? <button type="button" className="text-button danger" onClick={remove}>Sil</button> : null}
         </>}
@@ -145,7 +175,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate }: {
     <ScreenView widgets={shown.widgets} ctx={ctx} onChange={editing ? (widgets) => setDraft({ ...draft, widgets }) : undefined} />
     {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
       onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}
-    {dialog === 'export' ? <ExportDialog screen={screen} onClose={() => setDialog(null)} /> : null}
+    {dialog === 'export' ? <ExportDialog screen={screen} sharedOn={screens.shared.enabled} onClose={() => setDialog(null)} /> : null}
   </div>
 }
 

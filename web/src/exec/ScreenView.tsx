@@ -47,7 +47,9 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
     const options = item.options ?? {}
     return { item, index, widget, options, width: item.width ?? widget?.widthFor?.(ctx, options) ?? widget?.width ?? 'half' }
   }).filter(({ widget }) => onChange || !widget || !sourceOff(ctx, widget))
-  const hidden = widgets.length - items.length
+  // cards the viewer's role may not see are simply absent; a note is for a source that is not connected
+  const denied = ctx.liteDenied ? widgets.filter((item) => findWidget(item.widget)?.source === 'litellm').length : 0
+  const hidden = widgets.length - items.length - (onChange ? 0 : denied)
 
   const patch = (index: number, change: Partial<ScreenWidget>) => onChange?.(widgets.map((item, i) => (i === index ? { ...item, ...change } : item)))
   const move = (index: number, by: number) => {
@@ -97,7 +99,7 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
     {rows.map((row, index) => row.width === 'full' ? card(row.cells[0])
       : <div key={index} className={row.width === 'kpi' ? 'kpi-row' : 'grid-2 screen-grid'}>{row.cells.map(card)}</div>)}
     {!items.length ? <p className="chart-empty">{widgets.length ? 'Bu ekrandaki kartların veri kaynağı bağlı değil.' : onChange ? 'Ekran boş. “Kart ekle” ile başlayın.' : 'Bu ekranda henüz kart yok.'}</p> : null}
-    {hidden && items.length ? <p className="chart-note">{hidden} kart gösterilmiyor: veri kaynağı ({[ctx.insightOff && 'Thanos', ctx.liteOff && 'LiteLLM'].filter(Boolean).join(', ')}) bağlı değil.</p> : null}
+    {hidden && items.length ? <p className="chart-note">{hidden} kart gösterilmiyor: veri kaynağı ({[ctx.insightOff && 'Thanos', ctx.liteOff && !ctx.liteDenied && 'LiteLLM'].filter(Boolean).join(', ')}) bağlı değil.</p> : null}
     {onChange && widgets.length >= LIMITS.widgets ? <p className="chart-note">Bir ekranda en çok {LIMITS.widgets} kart olabilir.</p> : null}
   </div>
 }

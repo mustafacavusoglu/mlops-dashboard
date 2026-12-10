@@ -96,7 +96,7 @@ func TestSourceServesScreensWithoutQueries(t *testing.T) {
 	source.refresh(context.Background())
 
 	rec := httptest.NewRecorder()
-	source.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	source.Handler(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `"enabled":true`) || !strings.Contains(body, `"id":"kredi"`) || !strings.Contains(body, `"view":"table"`) {
 		t.Fatalf("status %d: %s", rec.Code, body)
@@ -105,9 +105,14 @@ func TestSourceServesScreensWithoutQueries(t *testing.T) {
 		t.Fatalf("the PromQL query reached the browser: %s", body)
 	}
 	post := httptest.NewRecorder()
-	source.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/api/screens", strings.NewReader(validFile)))
+	source.Handler(nil).ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/api/screens", strings.NewReader(validFile)))
 	if post.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status %d", post.Code)
+	}
+
+	// the custom metric a manager screen shows is the one a viewer may be sent
+	if ids := source.ManagerMetrics(); len(ids) != 1 || !ids["queue"] {
+		t.Fatalf("manager metrics = %v", ids)
 	}
 
 	fail = true
@@ -147,5 +152,56 @@ func TestCustomMetricsAreOffByDefaultAndReasonsAreBounded(t *testing.T) {
 		`{"id":"a","title":"x","audience":"mlops","widgets":[{"widget":"a","options":{"limit":1e308}}]}]}`))
 	if err != nil || len(skipped) != 2 || len(skipped[0]) > 200 || strings.Contains(skipped[0], "\n") || !strings.Contains(skipped[1], "out of range") {
 		t.Fatalf("skipped = %d entries, first %d bytes, err %v", len(skipped), len(skipped[0]), err)
+	}
+}
+
+// A viewer is sent only the screens made for managers.
+func TestViewerGetsManagerScreensOnly(t *testing.T) {
+	file := `{"version":1,"screens":[
+		{"id":"yonetim","title":"Yönetim","audience":"manager","widgets":[{"widget":"a"}]},
+		{"id":"ops","title":"Operasyon","audience":"mlops","widgets":[{"widget":"a"}]},
+		{"id":"Bozuk Kimlik","title":"x","audience":"mlops","widgets":[{"widget":"a"}]}]}`
+	source := NewSource(func(context.Context, string) ([]byte, error) { return []byte(file), nil }, "screens.json", time.Minute, false)
+	source.refresh(context.Background())
+	for editor, want := range map[bool][2]bool{true: {true, true}, false: {false, false}} { // {the mlops screen, the skip reasons}
+		rec := httptest.NewRecorder()
+		source.Handler(func(*http.Request) bool { return editor }).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+		body := rec.Body.String()
+		if !strings.Contains(body, `"id":"yonetim"`) || strings.Contains(body, `"id":"ops"`) != want[0] || strings.Contains(body, "skipped") != want[1] {
+			t.Errorf("editor %v: %s", editor, body)
+		}
+	}
+}
+
+// The manager pages are edited by a shared screen that names the page it
+// replaces. Only a manager page can be named, only by a manager screen, and
+// by one screen: what managers see must not depend on which entry wins.
+func TestScreenMayReplaceAManagerPage(t *testing.T) {
+	file := func(body string) []byte { return []byte(`{"version":1,"screens":[` + body + `]}`) }
+	edited := `{"id":"kapasite-yeni","title":"Kapasite","audience":"manager","replaces":"exec-capacity","widgets":[{"widget":"kpi-gpu-total"}]}`
+	screens, _, skipped, err := Parse(file(edited))
+	if err != nil || len(skipped) != 0 || len(screens) != 1 || screens[0].Replaces != "exec-capacity" {
+		t.Fatalf("screens %+v, skipped %v, err %v", screens, skipped, err)
+	}
+	for name, bad := range map[string]string{
+		"an MLOps page":       `{"id":"a","title":"x","audience":"manager","replaces":"overview","widgets":[{"widget":"a"}]}`,
+		"the LiteLLM page":    `{"id":"a","title":"x","audience":"manager","replaces":"litellm","widgets":[{"widget":"a"}]}`,
+		"another screen":      `{"id":"a","title":"x","audience":"manager","replaces":"kapasite-yeni","widgets":[{"widget":"a"}]}`,
+		"by an MLOps screen":  `{"id":"a","title":"x","audience":"mlops","replaces":"exec","widgets":[{"widget":"a"}]}`,
+		"the same page twice": `{"id":"a","title":"x","audience":"manager","replaces":"exec-capacity","widgets":[{"widget":"a"}]}`,
+		"not text":            `{"id":"a","title":"x","audience":"manager","replaces":["exec"],"widgets":[{"widget":"a"}]}`,
+	} {
+		screens, _, skipped, err := Parse(file(edited + "," + bad))
+		if err != nil || len(screens) != 1 || screens[0].ID != "kapasite-yeni" || len(skipped) != 1 {
+			t.Errorf("%s: screens %+v, skipped %v, err %v", name, screens, skipped, err)
+		}
+	}
+	// a viewer is sent the screen that replaces a manager page, with the page it replaces
+	source := NewSource(func(context.Context, string) ([]byte, error) { return file(edited), nil }, "screens.json", time.Minute, false)
+	source.refresh(context.Background())
+	rec := httptest.NewRecorder()
+	source.Handler(func(*http.Request) bool { return false }).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	if body := rec.Body.String(); !strings.Contains(body, `"replaces":"exec-capacity"`) {
+		t.Errorf("viewer: %s", body)
 	}
 }

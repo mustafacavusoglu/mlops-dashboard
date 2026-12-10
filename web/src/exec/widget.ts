@@ -29,8 +29,10 @@ export type WidgetContext = {
   insight?: Insight
   insightOff: boolean
   lite: { data: Litellm | null; error: string }
-  /** LiteLLM is not configured on the server. */
+  /** LiteLLM is not configured on the server, or the viewer's role may not read it. */
   liteOff: boolean
+  /** The viewer's role may not read LiteLLM: its cards are left out without a note. */
+  liteDenied?: boolean
   metrics: MetricDef[]
   now: number
   navigate: Navigate
