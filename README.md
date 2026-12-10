@@ -410,7 +410,7 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.40` | Bu Template. Batch tabloları CronWorkflow spec’inden; ekip ve ortamlar `values.yaml` dallarından; batch metrikleri, GPU profilleri, gruplu ekranlar. Yeni anahtarlar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) isteğe bağlıdır; zorunlu `REGISTRY_CHECK_METHOD` 0.0.39’dan beri vardır. Çok mimarili (amd64, arm64) imajın digest’i: `IMAGE_DIGEST_0_0_40` |
+| `0.0.40` | Bu Template. Batch tabloları CronWorkflow spec’inden; ekip ve ortamlar `values.yaml` dallarından; batch metrikleri, GPU profilleri, gruplu ekranlar. Yeni anahtarlar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) isteğe bağlıdır; zorunlu `REGISTRY_CHECK_METHOD` 0.0.39’dan beri vardır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:f4c948352e95f5dc2bb4d21c7cfec31d4e4cb1ee21a09b28e9b61b0ddf973caa` |
 | `0.0.39` | Bu Template ile çalışır (yeni anahtarları okumaz). Yetki, yetki dosyasındaki OpenShift gruplarıyla. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:dc7a85a5800ff525a604a2b7719af86ef371685afb96095cdce1d31522e2d816` |
 | `0.0.38` ve öncesi | Bu Template ile çalışmaz: pod hazır olmaz. Bu bilerek böyledir; eski imaj yetki dosyasını tanımaz ve herkese açık kalırdı. |
 
