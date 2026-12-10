@@ -24,8 +24,8 @@ function load(t: number) {
   return 0.15 + (weekday ? 0.85 : 0.2) * day
 }
 
-export function createDemoInsight(date: Date): Insight {
-  const models = createDemoDashboard(date).models
+export function createDemoInsight(date: Date, scale = 1): Insight {
+  const { models, cronWorkflows } = createDemoDashboard(date, scale)
   const end = Math.floor(date.getTime() / 1000 / HOUR) * HOUR
   const hours = Array.from({ length: 169 }, (_, i) => end - (168 - i) * HOUR)
   const trend = (value: (t: number, i: number) => number): TrendPoint[] => hours.map((t, i) => [t, Math.round(value(t, i) * 10) / 10])
@@ -38,6 +38,27 @@ export function createDemoInsight(date: Date): Insight {
   const capacity = Math.ceil((requested * 1.35) / 8) * 8
   const utilization = (t: number) => 18 + 62 * load(t)
 
+  // MIG slices held per profile and namespace (models only: the demo has no other MIG users)
+  const slices = new Map<string, Map<string, number>>()
+  for (const m of models) for (const [profile, count] of Object.entries(m.mig ?? {})) {
+    const byNs = slices.get(profile) ?? new Map<string, number>()
+    byNs.set(m.namespace, (byNs.get(m.namespace) ?? 0) + count * (m.pods?.length || m.minReplicas || 1))
+    slices.set(profile, byNs)
+  }
+  const MIG_CAPACITY: Record<string, number> = { '1g.20gb': 14, '2g.20gb': 6, '4g.40gb': 4 }
+  const sorted = (byNs: Map<string, number>) => [...byNs].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value)
+  // a few namespaces publish batch metrics: one finished, one half way, one failed, one without the max id
+  const batchNamespaces = [...new Set(cronWorkflows.map((w) => w.namespace))]
+  const batch = batchNamespaces.slice(0, 7).map((namespace, i) => {
+    const maxId = 1_200_000 + Math.round(hash(namespace) * 4_000_000)
+    const offset = i === 1 ? Math.round(maxId * 0.46) : i === 3 ? Math.round(maxId * 0.12) : maxId
+    const processed = i === 1 ? Math.round(maxId * 0.46) - 600_000 : Math.round(maxId * 0.3)
+    return {
+      namespace, inputMaxId: i === 5 ? undefined : maxId, currentOffset: offset, currentProcessed: Math.max(0, processed),
+      totalPredictedRows: Math.round(processed * 0.97), cumulativePredictedRows: Math.round(maxId * (3 + i)), status: i === 3 ? 0 : 1,
+    }
+  })
+
   return {
     generatedAt: date.toISOString(),
     health: { state: 'ready', lastSuccess: date.toISOString() },
@@ -45,11 +66,18 @@ export function createDemoInsight(date: Date): Insight {
     gpu: {
       capacity, requested, utilization: Math.round(utilization(end) * 10) / 10, devices: capacity, idle: Math.round(capacity * 0.19), namespaces,
       mig: [
-        { profile: 'nvidia_com_mig_1g_5gb', capacity: 14, requested: 9 },
-        { profile: 'nvidia_com_mig_2g_10gb', capacity: 6, requested: 4 },
-        { profile: 'nvidia_com_mig_3g_20gb', capacity: 4, requested: 2 },
+        { profile: 'nvidia_com_mig_1g_20gb', capacity: 14, requested: 9 },
+        { profile: 'nvidia_com_mig_2g_20gb', capacity: 6, requested: 4 },
+        { profile: 'nvidia_com_mig_4g_40gb', capacity: 4, requested: 2 },
+      ],
+      profiles: [
+        { profile: 'GH200', whole: true, capacity, requested, namespaces },
+        ...[...slices].sort(([a], [b]) => a.localeCompare(b)).map(([profile, byNs]) => ({
+          profile, whole: false, capacity: MIG_CAPACITY[profile], requested: [...byNs.values()].reduce((sum, n) => sum + n, 0), namespaces: sorted(byNs),
+        })),
       ],
     },
+    batch,
     usage: models.filter((m) => m.type === 'llm').map((m, i) => {
       const weight = 0.2 + hash(m.name)
       const down = m.state !== 'Ready'
@@ -90,6 +118,7 @@ export function createDemoInsight(date: Date): Insight {
     custom: {
       'vllm-cache-hit': { series: [{ label: '', value: 37.5 }], trend: trend((t) => 25 + 20 * load(t)) },
       'pending-pods': { series: [{ label: 'rag-platform', value: 2 }, { label: 'chatbot-asistan', value: 1 }] },
+      'gpu-by-team': { series: [{ label: 'Dil Teknolojileri', value: 9 }, { label: 'Platform', value: 7 }, { label: 'Risk', value: 2 }, { label: 'Müşteri', value: 1 }] },
       'broken-example': { error: 'thanos query: HTTP 400: parse error' },
     },
   }
@@ -112,6 +141,11 @@ export function createDemoScreens(date: Date) {
       id: 'rag-ekibi', title: 'RAG ekibi', description: 'RAG platformunun modelleri ve GPU kullanımı', audience: 'manager', namespaces: ['rag-platform'],
       widgets: [{ widget: 'status-banner' }, { widget: 'kpi-models-serving' }, { widget: 'kpi-model-gpu' }, { widget: 'kpi-open-problems' }, { widget: 'problems', width: 'full' }, { widget: 'future-card' }],
     },
+    {
+      id: 'risk-yonetimi', title: 'Risk takımı', description: 'Risk takımının modelleri ve zamanlanmış işleri', audience: 'manager',
+      namespaces: ['fraud-detection', 'kredi-skor', 'dolandiricilik-kural'], groups: ['risk-yoneticileri'],
+      widgets: [{ widget: 'inventory-summary' }, { widget: 'batch-calendar' }, { widget: 'metric', options: { metric: 'gpu-by-team' } }, { widget: 'inventory', options: { limit: 20 } }],
+    },
   ]
   return {
     enabled: true,
@@ -121,6 +155,7 @@ export function createDemoScreens(date: Date) {
       { id: 'vllm-cache-hit', title: 'Önbellek isabet oranı', unit: '%', view: 'kpi' },
       { id: 'pending-pods', title: 'Bekleyen pod’lar', view: 'table' },
       { id: 'broken-example', title: 'Hatalı sorgu örneği', view: 'kpi' },
+      { id: 'gpu-by-team', title: 'Takımlara göre GPU', unit: 'GPU', view: 'bar' },
     ],
   }
 }

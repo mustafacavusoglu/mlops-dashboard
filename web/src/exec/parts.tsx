@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { formatNumber, formatRelative } from '../lib/format'
+import { itemRef, type DetailPage } from '../lib/pages'
 import type { Tone } from '../lib/status'
+import { useTip } from '../lib/useTip'
 import type { Navigate } from '../lib/useRoute'
 import type { Problem } from './figures'
 import { TrendChart, type TrendSeries } from './TrendChart'
@@ -36,12 +38,15 @@ export function KpiTile({ label, value, sub, tone }: { label: string; value: Rea
 /** A filled track: part of a whole (0-1), with its figures beside it. */
 export function Meter({ label, ratio, text }: { label: string; ratio: number; text: string }) {
   const share = Math.max(0, Math.min(1, ratio))
+  const tip = useTip()
   return <div className="meter-row">
     <span className="meter-label">{label}</span>
-    <span className="meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-valuetext={text}>
+    <span className="meter" role="meter" tabIndex={0} aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)} aria-valuetext={text}
+      {...tip.on(<><strong>{label}</strong><span>{text}</span></>)}>
       <i style={{ width: `${share * 100}%` }} />
     </span>
     <span className="meter-text">{text}</span>
+    {tip.node}
   </div>
 }
 
@@ -66,22 +71,63 @@ export function TrendTile({ label, sub, series, format, max }: { label: string; 
 const GLYPH = { critical: '✕', warning: '!' } as const
 const LABEL = { critical: 'Kritik', warning: 'Uyarı' } as const
 
+const TONE_GLYPH: Record<Tone, string> = { good: '✓', warning: '!', critical: '✕', info: '●', neutral: '–' }
+/** How an item is doing, in the manager view's words. */
+export const TONE_LABEL: Record<Tone, string> = { good: 'Çalışıyor', warning: 'Uyarı', critical: 'Sorunlu', info: 'Şu an çalışıyor', neutral: 'Bilinmiyor' }
+
+/** A tone as glyph + words, never colour alone. */
+export function ToneBadge({ tone, label }: { tone: Tone; label?: string }) {
+  return <span className={`badge tone-${tone}`}><span aria-hidden="true">{TONE_GLYPH[tone]}</span>{label ?? TONE_LABEL[tone]}</span>
+}
+
+/** A model's or batch job's name that opens its manager detail page. */
+export function DetailButton({ page, namespace, name, kind, navigate, sub }: {
+  page: DetailPage; namespace: string; name: string
+  /** A model's resource kind, so two kinds of the same name do not meet. */
+  kind?: string
+  navigate: Navigate; sub?: ReactNode
+}) {
+  return <button type="button" className="link-button name-cell" title={`${name} · ${typeof sub === 'string' ? sub : namespace} · ayrıntısını aç`} onClick={() => navigate({ page, item: itemRef(namespace, name, kind) })}>
+    <strong>{name}</strong><small>{sub ?? namespace}</small>
+  </button>
+}
+
+/** The detail page of a model type or of a batch job. */
+export const detailPage = (kind: string): DetailPage => (kind === 'batch' ? 'exec-batch' : 'exec-model')
+
 /** Open problems in plain words; a row opens the resource in the MLOps view. */
-export function ProblemList({ problems, limit, navigate }: { problems: Problem[]; limit?: number; navigate: Navigate }) {
+export function ProblemList({ problems, limit, navigate, onMore }: {
+  problems: Problem[]; limit?: number; navigate: Navigate
+  /** Opens the whole list (the problems dialog); the "ve N sorun daha" line becomes its button. */
+  onMore?: () => void
+}) {
   if (!problems.length) return <p className="chart-empty">Açık sorun yok — her şey yolunda.</p>
   const shown = limit ? problems.slice(0, limit) : problems
+  const more = problems.length - shown.length
   return <>
     <ul className="item-list problem-list">
       {shown.map((p) => <li key={p.key}>
-        <button type="button" className="link-button stack" title="Ayrıntıyı MLOps görünümünde aç"
-          onClick={() => navigate({ page: p.page, namespace: p.namespace, filter: 'critical' })}>
-          <strong>{p.name}</strong>
-          <small className="muted">{p.what} · {p.namespace}</small>
-        </button>
+        <DetailButton page={detailPage(p.page)} namespace={p.namespace} name={p.name} kind={p.kind} navigate={navigate} sub={`${p.what} · ${p.namespace}`} />
         <span className="problem-text">{p.text}{p.since ? <small className="muted"> · {formatRelative(p.since)}</small> : null}</span>
         <span className={`badge tone-${p.tone}`}><span aria-hidden="true">{GLYPH[p.tone]}</span>{LABEL[p.tone]}</span>
       </li>)}
     </ul>
-    {problems.length > shown.length ? <p className="chart-note">ve {problems.length - shown.length} sorun daha</p> : null}
+    {more > 0 ? (onMore
+      ? <button type="button" className="text-button more-button" aria-haspopup="dialog" onClick={onMore}>ve {more} sorun daha · tümünü gör</button>
+      : <p className="chart-note">ve {more} sorun daha</p>) : null}
   </>
+}
+
+/**
+ * A list card's team filter: a dropdown of the teams the rows name, shown only
+ * when there are teams; `children` gets the rows of the picked team.
+ */
+export function TeamFiltered<T>({ rows, team, children }: { rows: T[]; team: (row: T) => string | undefined; children: (rows: T[], select: ReactNode) => ReactNode }) {
+  const [picked, setPicked] = useState('')
+  const teams = [...new Set(rows.map(team).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b, 'tr-TR'))
+  const select = teams.length ? <select className={`select ${picked ? 'active' : ''}`} aria-label="Takım" value={picked} onChange={(event) => setPicked(event.target.value)}>
+    <option value="">Takım: tümü</option>
+    {teams.map((t) => <option key={t} value={t}>Takım: {t}</option>)}
+  </select> : null
+  return <>{children(picked ? rows.filter((row) => team(row) === picked) : rows, select)}</>
 }

@@ -41,6 +41,28 @@ export type ModelUsage = {
 /** Share (0-1) of the last week a model's Deployment had at least one replica available. */
 export type Availability = { namespace: string; deployment: string; ratio: number }
 
+/** A batch job's figures from Prometheus, per namespace (the metric's label model_name). */
+export type BatchMetrics = {
+  namespace: string
+  inputMaxId?: number
+  currentOffset?: number
+  currentProcessed?: number
+  totalPredictedRows?: number
+  cumulativePredictedRows?: number
+  /** 0 failed, 1 success. */
+  status?: number
+}
+
+/** One GPU kind: the whole GPUs (named by GPU_FULL_NAME, e.g. "GH200") or one MIG slice profile ("1g.20gb"). */
+export type GpuProfile = {
+  profile: string
+  whole: boolean
+  capacity?: number
+  requested?: number
+  /** Requested by namespace, largest first. */
+  namespaces: Amount[]
+}
+
 /**
  * GET /api/insight: the manager view's figures from Thanos. Every figure is
  * optional; one Thanos has no data for is absent and named under `missing`.
@@ -60,7 +82,11 @@ export type Insight = {
     idle?: number
     namespaces: Amount[]
     mig: { profile: string; capacity?: number; requested?: number }[]
+    /** Absent from a server older than 0.0.40. */
+    profiles?: GpuProfile[]
   }
+  /** [] when Thanos has none; absent from a server older than 0.0.40. */
+  batch?: BatchMetrics[]
   usage: ModelUsage[]
   availability: Availability[]
   trends: Partial<Record<'gpuCapacity' | 'gpuRequested' | 'gpuUtilization' | 'requests' | 'tokens', TrendPoint[]>>

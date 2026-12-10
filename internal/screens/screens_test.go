@@ -2,7 +2,9 @@ package screens
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -96,7 +98,7 @@ func TestSourceServesScreensWithoutQueries(t *testing.T) {
 	source.refresh(context.Background())
 
 	rec := httptest.NewRecorder()
-	source.Handler(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	source.Handler(nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `"enabled":true`) || !strings.Contains(body, `"id":"kredi"`) || !strings.Contains(body, `"view":"table"`) {
 		t.Fatalf("status %d: %s", rec.Code, body)
@@ -105,13 +107,13 @@ func TestSourceServesScreensWithoutQueries(t *testing.T) {
 		t.Fatalf("the PromQL query reached the browser: %s", body)
 	}
 	post := httptest.NewRecorder()
-	source.Handler(nil).ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/api/screens", strings.NewReader(validFile)))
+	source.Handler(nil, nil).ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/api/screens", strings.NewReader(validFile)))
 	if post.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status %d", post.Code)
 	}
 
 	// the custom metric a manager screen shows is the one a viewer may be sent
-	if ids := source.ManagerMetrics(); len(ids) != 1 || !ids["queue"] {
+	if ids := source.ManagerMetrics(nil); len(ids) != 1 || !ids["queue"] {
 		t.Fatalf("manager metrics = %v", ids)
 	}
 
@@ -165,7 +167,7 @@ func TestViewerGetsManagerScreensOnly(t *testing.T) {
 	source.refresh(context.Background())
 	for editor, want := range map[bool][2]bool{true: {true, true}, false: {false, false}} { // {the mlops screen, the skip reasons}
 		rec := httptest.NewRecorder()
-		source.Handler(func(*http.Request) bool { return editor }).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+		source.Handler(func(*http.Request) bool { return editor }, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 		body := rec.Body.String()
 		if !strings.Contains(body, `"id":"yonetim"`) || strings.Contains(body, `"id":"ops"`) != want[0] || strings.Contains(body, "skipped") != want[1] {
 			t.Errorf("editor %v: %s", editor, body)
@@ -200,8 +202,144 @@ func TestScreenMayReplaceAManagerPage(t *testing.T) {
 	source := NewSource(func(context.Context, string) ([]byte, error) { return file(edited), nil }, "screens.json", time.Minute, false)
 	source.refresh(context.Background())
 	rec := httptest.NewRecorder()
-	source.Handler(func(*http.Request) bool { return false }).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	source.Handler(func(*http.Request) bool { return false }, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 	if body := rec.Body.String(); !strings.Contains(body, `"replaces":"exec-capacity"`) {
 		t.Errorf("viewer: %s", body)
+	}
+}
+
+// groupFile has one screen for everyone and one for the members of risk-ekibi
+// and analitik-ekibi; each shows its own custom metric.
+const groupFile = `{"version":1,
+ "metrics":[
+  {"id":"genel","title":"Genel","view":"bar","label":"namespace","query":"up"},
+  {"id":"gizli","title":"Gizli","view":"bar","label":"namespace","query":"up"}],
+ "screens":[
+  {"id":"herkes","title":"Herkes","audience":"manager","widgets":[{"widget":"metric","options":{"metric":"genel"}}]},
+  {"id":"risk","title":"Risk","audience":"manager","groups":["risk-ekibi","analitik-ekibi"],"widgets":[{"widget":"metric","options":{"metric":"gizli"}}]},
+  {"id":"ops","title":"Operasyon","audience":"mlops","groups":["yonetim"],"widgets":[{"widget":"a"}]}]}`
+
+func groupSource(t *testing.T) *Source {
+	t.Helper()
+	source := NewSource(func(context.Context, string) ([]byte, error) { return []byte(groupFile), nil }, "screens.json", time.Minute, true)
+	source.refresh(context.Background())
+	if got := source.Snapshot(); len(got.Screens) != 3 || len(got.Metrics) != 2 {
+		t.Fatalf("snapshot = %+v", got)
+	}
+	return source
+}
+
+// An editor sees every screen with its groups; a viewer sees the screens for
+// everyone and those of a group they are in, never the group names.
+func TestScreensWithGroupsGoOnlyToMembersAndEditors(t *testing.T) {
+	source := groupSource(t)
+	get := func(editor bool, groups ...string) string {
+		rec := httptest.NewRecorder()
+		source.Handler(func(*http.Request) bool { return editor }, func(*http.Request) []string { return groups }).
+			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+		return rec.Body.String()
+	}
+	if body := get(true); !strings.Contains(body, `"groups":["risk-ekibi","analitik-ekibi"]`) || !strings.Contains(body, `"id":"risk"`) || !strings.Contains(body, `"id":"ops"`) {
+		t.Errorf("editor: %s", body)
+	}
+	member := get(false, "system:authenticated", "analitik-ekibi")
+	if !strings.Contains(member, `"id":"risk"`) || !strings.Contains(member, `"id":"herkes"`) || strings.Contains(member, `"id":"ops"`) || strings.Contains(member, "groups") {
+		t.Errorf("member viewer: %s", member)
+	}
+	other := get(false, "system:authenticated", "yonetim")
+	if !strings.Contains(other, `"id":"herkes"`) || strings.Contains(other, `"id":"risk"`) {
+		t.Errorf("non-member viewer: %s", other)
+	}
+	for _, body := range []string{member, other, get(false)} {
+		if strings.Contains(body, "risk-ekibi") || strings.Contains(body, "analitik-ekibi") || strings.Contains(body, "yonetim") {
+			t.Errorf("a viewer was sent a group name: %s", body)
+		}
+	}
+	// stripping the groups for a viewer must not touch the shared snapshot
+	if got := source.Snapshot().Screens[1].Groups; len(got) != 2 {
+		t.Errorf("the snapshot lost its groups: %v", got)
+	}
+	// a handler without a groups function sends a viewer only what is for everyone
+	rec := httptest.NewRecorder()
+	source.Handler(func(*http.Request) bool { return false }, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	if body := rec.Body.String(); strings.Contains(body, `"id":"risk"`) || !strings.Contains(body, `"id":"herkes"`) {
+		t.Errorf("no groups function: %s", body)
+	}
+}
+
+// The metrics a viewer may be sent follow the screens the viewer may see.
+func TestManagerMetricsFollowTheViewersGroups(t *testing.T) {
+	source := groupSource(t)
+	if ids := source.ManagerMetrics([]string{"yonetim"}); len(ids) != 1 || !ids["genel"] {
+		t.Errorf("non-member: %v", ids)
+	}
+	if ids := source.ManagerMetrics(nil); len(ids) != 1 || !ids["genel"] {
+		t.Errorf("no groups: %v", ids)
+	}
+	if ids := source.ManagerMetrics([]string{"risk-ekibi"}); len(ids) != 2 || !ids["genel"] || !ids["gizli"] {
+		t.Errorf("member: %v", ids)
+	}
+}
+
+func TestScreenWithBadGroupsIsSkipped(t *testing.T) {
+	quoted := func(names ...string) string {
+		out, _ := json.Marshal(names)
+		return string(out)
+	}
+	var many []string
+	for i := 0; i <= maxGroups; i++ {
+		many = append(many, fmt.Sprintf("grup-%d", i))
+	}
+	for name, groups := range map[string]string{
+		"too many":   quoted(many...),
+		"star":       quoted("*"),
+		"star among": quoted("yonetim", "*"),
+		"control":    quoted("risk\nekibi"),
+		"invisible":  quoted("risk\u200bekibi"),
+		"too long":   quoted(strings.Repeat("x", 254)),
+		"empty":      quoted(""),
+		"spaces":     quoted(" yonetim"),
+		"duplicate":  quoted("yonetim", "yonetim"),
+	} {
+		file := `{"version":1,"screens":[{"id":"a","title":"x","audience":"manager","groups":` + groups + `,"widgets":[{"widget":"a"}]}]}`
+		if screens, _, skipped, err := Parse([]byte(file)); err != nil || len(screens) != 0 || len(skipped) != 1 {
+			t.Errorf("%s: screens %v, skipped %v, err %v", name, screens, skipped, err)
+		}
+	}
+	file := `{"version":1,"screens":[{"id":"a","title":"x","audience":"manager","groups":` + quoted(many[:maxGroups]...) + `,"widgets":[{"widget":"a"}]}]}`
+	if screens, _, skipped, err := Parse([]byte(file)); err != nil || len(screens) != 1 || len(skipped) != 0 {
+		t.Errorf("%d groups: screens %v, skipped %v, err %v", maxGroups, screens, skipped, err)
+	}
+}
+
+// The bar view reads the same series as the table; the two new manager pages
+// can be replaced like the others.
+func TestBarViewAndTheNewManagerPagesAreAccepted(t *testing.T) {
+	file := `{"version":1,"metrics":[{"id":"m","title":"x","view":"bar","query":"up"}],"screens":[
+		{"id":"a","title":"x","audience":"manager","replaces":"exec-inventory","widgets":[{"widget":"a"}]},
+		{"id":"b","title":"x","audience":"manager","replaces":"exec-teams","widgets":[{"widget":"a"}]}]}`
+	screens, metrics, skipped, err := Parse([]byte(file))
+	if err != nil || len(skipped) != 0 || len(screens) != 2 || len(metrics) != 1 || metrics[0].View != "bar" {
+		t.Fatalf("screens %v, metrics %v, skipped %v, err %v", screens, metrics, skipped, err)
+	}
+}
+
+// A viewer is sent the definitions of only the metrics the screens sent to
+// them show: not one used only by another group's screen.
+func TestViewerGetsOnlyTheMetricDefinitionsOfItsScreens(t *testing.T) {
+	source := groupSource(t)
+	get := func(editor bool, groups []string) string {
+		rec := httptest.NewRecorder()
+		source.Handler(func(*http.Request) bool { return editor }, func(*http.Request) []string { return groups }).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+		return rec.Body.String()
+	}
+	if body := get(false, []string{"yonetim"}); !strings.Contains(body, `"id":"genel"`) || strings.Contains(body, `"id":"gizli"`) {
+		t.Errorf("non-member: %s", body)
+	}
+	if body := get(false, []string{"risk-ekibi"}); !strings.Contains(body, `"id":"gizli"`) {
+		t.Errorf("member: %s", body)
+	}
+	if body := get(true, nil); !strings.Contains(body, `"id":"gizli"`) || !strings.Contains(body, `"id":"genel"`) {
+		t.Errorf("editor: %s", body)
 	}
 }

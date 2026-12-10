@@ -1,6 +1,7 @@
 package serving
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"monitor/internal/cluster"
+	"monitor/internal/display"
 	"monitor/internal/model"
 	"monitor/internal/schedule"
 
@@ -159,6 +161,11 @@ type cachedWeek struct {
 
 const maxCachedWeeks = 5000
 
+const (
+	maxWindowText   = 100 // bytes of a cron trigger's start, end or replica count that are shown
+	maxTimezoneText = 64
+)
+
 // readHealth copies what KEDA reports about the ScaledObject: its Ready,
 // Active, Fallback and Paused conditions and the pause annotations.
 func readHealth(s *model.Scaling, so *unstructured.Unstructured) {
@@ -212,6 +219,10 @@ type window struct {
 }
 
 func parseWindow(meta map[string]string) (window, error) {
+	// the trigger is the namespace owner's text, shown to every viewer and in the error below
+	if !display.Showable(meta["start"], maxWindowText) || !display.Showable(meta["end"], maxWindowText) || !display.Showable(meta["timezone"], maxTimezoneText) || !display.Showable(meta["desiredReplicas"], maxWindowText) {
+		return window{}, errors.New("a cron trigger cannot be shown: its start, end, timezone or desiredReplicas is too long or has a character that is not shown")
+	}
 	prefix := ""
 	if tz := meta["timezone"]; tz != "" {
 		if _, err := time.LoadLocation(tz); err != nil {

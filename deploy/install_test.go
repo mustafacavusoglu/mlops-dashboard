@@ -30,6 +30,10 @@ var examples = map[string]string{
 	"AZURE_VALUES_REPO_URL_TEMPLATE": "https://dev.azure.com/ORG/PROJECT/_git/{namespace}",
 	// optional as well: the file through which shared screens and edited manager pages reach everyone
 	"AZURE_SCREENS_PATH": "/path/to/screens.json",
+	// optional, and named after the environment: shown filled in with examples, to be changed or emptied
+	"AZURE_VALUES_OTHER_BRANCHES": "PROD,PROD2",
+	"GPU_FULL_NAME":               "GH200",
+	"GPU_SHOWN_PROFILES":          "1g.20gb,2g.20gb,4g.40gb",
 	// not a valid length on purpose: the proxy refuses to start until it is replaced
 	"COOKIE_SECRET": "DEGISTIR",
 }
@@ -78,6 +82,9 @@ stringData:
 
 var param = regexp.MustCompile(`\$\{\{?([A-Z_]+)\}?\}`)
 
+// groupLine is a group of the access lists: every one of them is an example.
+var groupLine = regexp.MustCompile(`(?m)^(      - .+)$`)
+
 func render(t *testing.T) string {
 	t.Helper()
 	template, err := os.ReadFile("openshift.yaml")
@@ -121,7 +128,7 @@ func render(t *testing.T) string {
 	}
 	out := header + "# Yetki: kim görebilir (viewers), kim düzenleyebilir (editors). OpenShift grup adları, birebir aynı yazımla.\n" +
 		"# Herkes için tek satır:  - \"*\"   Boş liste kimseye izin vermez:  viewers: []\n" +
-		"apiVersion:" + strings.Replace(accessManifest, "      - yonetim\n", "      - yonetim # <-- DEĞİŞTİR (ve altındaki grup satırları)\n", 1)
+		"apiVersion:" + groupLine.ReplaceAllString(accessManifest, "$1 # <-- DEĞİŞTİR")
 
 	_, objects, found := strings.Cut(string(template), "\nobjects:\n")
 	if !found {
@@ -172,6 +179,21 @@ func TestInstallExampleMatchesTheTemplate(t *testing.T) {
 		}
 		if strings.Contains(doc, "${") {
 			t.Fatalf("document %d still has a parameter in it", i)
+		}
+		// oc reads on, off and 4 as a boolean and a number, and an empty value as
+		// null; ConfigMap data must be text (write it in quotes in the Template)
+		if object.Kind == "ConfigMap" {
+			var data struct {
+				Data map[string]any `json:"data"`
+			}
+			if err := yaml.Unmarshal([]byte(doc), &data); err != nil {
+				t.Fatal(err)
+			}
+			for key, value := range data.Data {
+				if _, isText := value.(string); !isText {
+					t.Fatalf("ConfigMap %s: %s is %v, not text", object.Metadata.Name, key, value)
+				}
+			}
 		}
 	}
 	if os.Getenv("UPDATE") != "" {
@@ -243,7 +265,7 @@ func TestTheAppOnlyReads(t *testing.T) {
 	for _, p := range parsed.Parameters {
 		defaults[p.Name] = p.Value
 	}
-	// user:info reads the user's name and groups and nothing else; the registry is asked without a download
+	// user:info reads the user's name and groups and nothing else; the registry is asked without transferring the manifest
 	if defaults["OAUTH_SCOPE"] != "user:info" || defaults["REGISTRY_CHECK_METHOD"] != "HEAD" {
 		t.Errorf("OAUTH_SCOPE = %q, REGISTRY_CHECK_METHOD = %q", defaults["OAUTH_SCOPE"], defaults["REGISTRY_CHECK_METHOD"])
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 	if data, err := client.File(context.Background(), "/a.json"); err == nil || !strings.Contains(err.Error(), "HTTP 302") {
 		t.Fatalf("File = %q, %v", data, err)
 	}
-	data, found, err := client.FileOf("main")(context.Background(), server.URL+"/org/_git/other", "/values.yaml")
+	data, found, err := client.FileOf(context.Background(), "main", server.URL+"/org/_git/other", "/values.yaml")
 	if err == nil || found || data != nil {
 		t.Fatalf("FileOf = %q, %v, %v", data, found, err)
 	}
@@ -70,5 +71,23 @@ func TestItemURLKeepsTheRepositoryInOneSegment(t *testing.T) {
 	// a further path segment after the repository never becomes part of the repository
 	if got, _ := itemURL("https://dev.azure.com/ORG/PROJECT/_git/other/evil", "/a", "main"); strings.Contains(got, "evil") {
 		t.Errorf("a second segment was kept: %s", got)
+	}
+}
+
+// The client azure.New builds sends nothing but GET and HEAD.
+func TestTheAzureClientRefusesAPost(t *testing.T) {
+	var seen atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { seen.Add(1) }))
+	defer server.Close()
+	client := New(config.Config{AzureRepoURL: server.URL + "/org/_git/repo", AzureRepoBranch: "main", UpstreamTimeout: time.Second}, nil).http
+	req, _ := http.NewRequest(http.MethodPost, server.URL, strings.NewReader("{}"))
+	if resp, err := client.Do(req); err == nil || !strings.Contains(err.Error(), "the app only reads") {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		t.Fatalf("POST: %v", err)
+	}
+	if seen.Load() != 0 {
+		t.Fatalf("the server saw %d requests", seen.Load())
 	}
 }

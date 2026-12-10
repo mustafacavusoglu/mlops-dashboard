@@ -8,6 +8,7 @@ import type { Model, Scaling, ScalingHistory, ScalingHistoryDetail } from '../ty
 import { PlanActual } from './charts/PlanActual'
 import { ReplicaSchedule, windowLabel } from './charts/ReplicaSchedule'
 import { DetailList } from './DetailList'
+import { OpenButton, openRow } from './DataTable'
 
 const EVENTS_SHOWN = 8
 
@@ -117,7 +118,7 @@ export function ScalingSection({ model, scaling: s }: { model: Model; scaling: S
 }
 
 /** Every scaled model's week, worst first: what a manager checks. */
-export function ScalingFleet({ models }: { models: Model[] }) {
+export function ScalingFleet({ models, onOpen }: { models: Model[]; /** Opens a model's detail (dialog or detail page): row click, Enter, or the arrow. */ onOpen?: (model: Model) => void }) {
   const rows = models.filter((m) => m.history).sort((a, b) => (a.history!.onTargetRatio ?? 1) - (b.history!.onTargetRatio ?? 1))
   if (!rows.length) return null
   const sum = (f: (m: Model) => number) => rows.reduce((total, m) => total + f(m), 0)
@@ -134,11 +135,11 @@ export function ScalingFleet({ models }: { models: Model[] }) {
       <div className="kpi-mini warn"><small>Fazla GPU-saat</small><b>{formatNumber(Math.round(gpuHours((h) => h.extraReplicaHours) * 10) / 10)}</b><span>geç inen ölçekler</span></div>
     </div>
     <table className="mini-table">
-      <thead><tr><th>Model</th><th>Hedefte süre</th><th>Gecikme (ort. / en kötü)</th><th>Ulaşılamayan</th><th>Eksik</th><th>Fazla</th><th>Şu an</th></tr></thead>
+      <thead><tr><th>Model</th><th>Hedefte süre</th><th>Gecikme (ort. / en kötü)</th><th>Ulaşılamayan</th><th>Eksik</th><th>Fazla</th><th>Şu an</th>{onOpen ? <th><span className="visually-hidden">Detay</span></th> : null}</tr></thead>
       <tbody>{rows.map((m) => {
         const h = m.history!
         const ratio = h.onTargetRatio ?? 1
-        return <tr key={`${m.namespace}/${m.name}`}>
+        return <tr key={`${m.namespace}/${m.name}`} {...(onOpen ? openRow(() => onOpen(m)) : {})}>
           <td><strong>{m.name}</strong><br /><small className="muted">{m.namespace}</small></td>
           <td><span className="ratio-bar"><i className={ratio >= ON_PLAN ? 'good' : 'warn'} style={{ width: `${ratio * 100}%` }} /></span>{percent(h.onTargetRatio)}</td>
           <td>{h.scaleUps ? `${formatSeconds(h.avgDelaySeconds)} / ${formatSeconds(h.worstDelaySeconds)}` : <span className="muted">artış yok</span>}</td>
@@ -146,6 +147,7 @@ export function ScalingFleet({ models }: { models: Model[] }) {
           <td>{capacityHours(m, h.missingReplicaHours)}</td>
           <td>{capacityHours(m, h.extraReplicaHours)}</td>
           <td>{h.ongoing ? <span className="issue">{eventOutcome(h.ongoing, now).text}{shortageCause(m) ? ` · ${shortageCause(m)}` : ''}</span> : <span className="muted">hedefte</span>}</td>
+          {onOpen ? <td className="row-toggle"><OpenButton onClick={() => onOpen(m)} /></td> : null}
         </tr>
       })}</tbody>
     </table>

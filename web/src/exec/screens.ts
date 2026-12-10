@@ -15,41 +15,61 @@ export const KIND_LABEL: Record<ScreenKind, string> = { builtin: 'Hazır', share
 /** The manager pages. Their ids are their page names in the route. */
 export const BUILTIN_SCREENS: Screen[] = [
   {
+    // five seconds: is everything fine, how many of each kind and do they work, how full are the GPUs,
+    // how much the language models are used, what runs next, what is broken and who owns what
     id: 'exec', title: 'Yönetici özeti', description: 'Yapay zekâ platformunun güncel durumu, tek bakışta', audience: 'manager',
     widgets: [
       { widget: 'status-banner' },
-      { widget: 'kpi-models-serving' }, { widget: 'kpi-gpu-occupancy' }, { widget: 'kpi-plan-compliance' }, { widget: 'kpi-batch-success' }, { widget: 'kpi-open-problems' },
-      { widget: 'problems', options: { limit: 5 } }, { widget: 'trend-tiles' },
+      { widget: 'inventory-summary' },
+      { widget: 'team-bars', width: 'full', options: { limit: 6 } },
+      { widget: 'kpi-requests' }, { widget: 'kpi-tokens' }, { widget: 'kpi-gpu-occupancy' }, { widget: 'kpi-batch-success' }, { widget: 'kpi-open-problems' },
+      { widget: 'gpu-profiles' }, { widget: 'llm-usage', options: { limit: 5 } },
+      { widget: 'batch-calendar', options: { limit: 8 } },
+      { widget: 'problems', width: 'full', options: { limit: 5 } },
     ],
   },
   {
-    id: 'exec-capacity', title: 'Kapasite', description: 'GPU kapasitesi, ne kadarı ayrılmış ve ne kadar kullanılıyor', audience: 'manager',
+    id: 'exec-capacity', title: 'Kapasite', description: 'GPU kapasitesi türüne göre: ne kadarı ayrılmış, kimde ve ne kadar kullanılıyor', audience: 'manager',
     widgets: [
-      { widget: 'kpi-model-gpu' }, { widget: 'kpi-gpu-total' }, { widget: 'kpi-gpu-requested' }, { widget: 'kpi-gpu-free' }, { widget: 'kpi-gpu-utilization' }, { widget: 'kpi-gpu-idle' },
-      { widget: 'gpu-meters' },
-      { widget: 'gpu-trend' }, { widget: 'gpu-utilization-trend' },
-      { widget: 'gpu-namespaces' },
-      { widget: 'mig' },
-      { widget: 'plan-deviation', width: 'full' },
+      { widget: 'kpi-model-gpu' }, { widget: 'kpi-gpu-total' }, { widget: 'kpi-gpu-requested' }, { widget: 'kpi-gpu-free' }, { widget: 'kpi-gpu-utilization' },
+      { widget: 'gpu-profiles' }, { widget: 'gpu-utilization-trend', options: { range: 'day' } },
+      { widget: 'gpu-profile-namespaces' },
+      { widget: 'gpu-trend' }, { widget: 'plan-deviation' },
     ],
   },
   {
-    id: 'exec-usage', title: 'Kullanım', description: 'Modeller ne kadar kullanılıyor, ne kadar hızlı yanıt veriyor', audience: 'manager',
+    id: 'exec-usage', title: 'Kullanım', description: 'Dil modelleri ne kadar kullanılıyor, ne kadar hızlı yanıt veriyor', audience: 'manager',
     widgets: [
-      { widget: 'kpi-requests' }, { widget: 'kpi-tokens' }, { widget: 'kpi-request-rate' }, { widget: 'kpi-waiting' },
+      { widget: 'kpi-requests' }, { widget: 'kpi-tokens' }, { widget: 'kpi-request-rate' }, { widget: 'kpi-waiting' }, { widget: 'kpi-error-rate' },
       { widget: 'requests-trend' }, { widget: 'tokens-trend' },
-      { widget: 'usage-models' },
-      { widget: 'kpi-litellm-teams' }, { widget: 'kpi-litellm-keys' }, { widget: 'kpi-litellm-models' }, { widget: 'kpi-litellm-users' },
-      { widget: 'litellm-teams' },
+      { widget: 'llm-usage', width: 'full' },
     ],
   },
   {
-    id: 'exec-reliability', title: 'Güvenilirlik', description: 'Erişilebilirlik, plana uyum ve açık olaylar', audience: 'manager',
+    id: 'exec-reliability', title: 'Güvenilirlik', description: 'Erişilebilirlik, plana uyum, zamanlanmış işler ve açık olaylar', audience: 'manager',
     widgets: [
       { widget: 'kpi-availability' }, { widget: 'kpi-downtime' }, { widget: 'kpi-plan-compliance' }, { widget: 'kpi-batch-success' }, { widget: 'kpi-open-problems' },
       { widget: 'problems', width: 'full', options: { limit: 8 } },
       { widget: 'availability', options: { limit: 10 } },
       { widget: 'plan-compliance' }, { widget: 'batch-failures' },
+      { widget: 'batch-progress' },
+    ],
+  },
+  {
+    id: 'exec-inventory', title: 'Envanter', description: 'Tüm modeller ve zamanlanmış işler: türü, takımı, durumu ve ortamı', audience: 'manager',
+    widgets: [
+      { widget: 'inventory-summary' },
+      { widget: 'kpi-batch-upcoming' }, { widget: 'kpi-teams' }, { widget: 'kpi-open-problems' },
+      { widget: 'inventory' },
+      { widget: 'environments' }, { widget: 'batch-calendar', width: 'half', options: { limit: 6 } },
+    ],
+  },
+  {
+    id: 'exec-teams', title: 'Takımlar', description: 'Hangi takımın kaç projesi ve modeli var, türlerine göre', audience: 'manager',
+    widgets: [
+      { widget: 'kpi-teams' }, { widget: 'kpi-inventory' }, { widget: 'kpi-open-problems' },
+      { widget: 'team-bars' }, { widget: 'environments' },
+      { widget: 'team-table' },
     ],
   },
 ]

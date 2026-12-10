@@ -47,11 +47,13 @@ func p95(histogram string) string {
 func instantQueries(rules config.ServingRules) []query {
 	gpu := fmt.Sprintf("{resource=%q}", ksmResource(rules.GPUResourceName))
 	mig := fmt.Sprintf("{resource=~%q}", regexp.QuoteMeta(ksmResource(rules.MIGResourcePrefix))+".+")
-	return []query{
+	queries := []query{
 		{"gpuCapacity", "sum(kube_node_status_allocatable" + gpu + ")"},
 		{"gpuRequested", "sum by (namespace) (kube_pod_container_resource_requests" + gpu + runningPods + ")"},
 		{"migCapacity", "sum by (resource) (kube_node_status_allocatable" + mig + ")"},
 		{"migRequested", "sum by (resource) (kube_pod_container_resource_requests" + mig + runningPods + ")"},
+		// the same by namespace too, for the per-profile list
+		{"migRequestedNS", "sum by (namespace, resource) (kube_pod_container_resource_requests" + mig + runningPods + ")"},
 		{"gpuUtilization", "avg(DCGM_FI_DEV_GPU_UTIL)"},
 		{"gpuDevices", "count(DCGM_FI_DEV_GPU_UTIL)"},
 		// "< bool" keeps a 0 when no GPU is idle, so "none idle" is not "no data"
@@ -75,6 +77,30 @@ func instantQueries(rules config.ServingRules) []query {
 		// requests that ended in "abort" or "error" among all that ended
 		{"failed24h", byModel("sum", `increase(vllm:request_success_total{finished_reason=~"abort|error"}[24h])`)},
 	}
+	// batch jobs: the metric's model_name label holds the job's namespace
+	selector := ""
+	if rules.BatchMetricsNamespace != "" {
+		// only the series the platform's exporter publishes; anyone else could name another job
+		selector = fmt.Sprintf("{namespace=%q}", rules.BatchMetricsNamespace)
+	}
+	for _, f := range batchFields {
+		queries = append(queries, query{f.name, f.aggregate + " by (model_name) (" + f.metric + selector + ")"})
+	}
+	return queries
+}
+
+// batchFields maps each batch metric to its field in BatchMetrics.
+var batchFields = []struct {
+	name, aggregate, metric string
+	field                   func(*BatchMetrics) **float64
+}{
+	{"batchInputMaxId", "max", "mlops_batch_input_max_id", func(b *BatchMetrics) **float64 { return &b.InputMaxID }},
+	{"batchCurrentOffset", "max", "mlops_batch_current_offset", func(b *BatchMetrics) **float64 { return &b.CurrentOffset }},
+	{"batchCurrentProcessed", "max", "mlops_batch_current_processed", func(b *BatchMetrics) **float64 { return &b.CurrentProcessed }},
+	{"batchTotalPredictedRows", "max", "mlops_batch_total_predicted_rows", func(b *BatchMetrics) **float64 { return &b.TotalPredictedRows }},
+	{"batchCumulativePredictedRows", "max", "mlops_batch_cumulative_predicted_rows_total", func(b *BatchMetrics) **float64 { return &b.CumulativePredictedRows }},
+	// 0 failed, 1 success. min: a second series saying "success" cannot hide a failure.
+	{"batchStatus", "min", "mlops_batch_job_status", func(b *BatchMetrics) **float64 { return &b.Status }},
 }
 
 // trendQueries are read every five minutes over the last week at a one-hour

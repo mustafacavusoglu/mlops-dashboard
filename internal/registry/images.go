@@ -42,18 +42,24 @@ type Checker struct {
 }
 
 // NewChecker asks the registry with method, HEAD or GET. HEAD asks whether
-// the manifest is there without fetching it. That is the point: a registry
-// (Nexus) may record a GET as a download of the image and then keep the
-// image out of a clean-up that goes by "last downloaded".
+// the manifest is there without transferring it. Whether Nexus records a HEAD
+// as a download ("last downloaded", which clean-up policies go by) depends on
+// Nexus and is not known here: it must be checked on the Nexus in use. On a
+// proxy or group repository a HEAD may also make Nexus fetch the manifest
+// from upstream, so the URL template should name a hosted repository.
+//
+// A redirect is not followed: it is an answer of its own, and a 3xx to a
+// login page that answers 200 would show every image as present.
 func NewChecker(urlTemplate, method string, ttl time.Duration, maxConcurrent int, timeout time.Duration) *Checker {
 	return &Checker{
 		urlTemplate: urlTemplate,
 		method:      method,
 		ttl:         ttl,
-		client:      &http.Client{Timeout: timeout, Transport: readonly.Transport(nil)},
-		slots:       make(chan struct{}, maxConcurrent),
-		cache:       make(map[string]cacheEntry),
-		inflight:    make(map[string]struct{}),
+		client: &http.Client{Timeout: timeout, Transport: readonly.Transport(nil),
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		slots:    make(chan struct{}, maxConcurrent),
+		cache:    make(map[string]cacheEntry),
+		inflight: make(map[string]struct{}),
 	}
 }
 

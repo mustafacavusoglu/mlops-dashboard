@@ -46,12 +46,12 @@ data:
   access.yaml: |
     # Uygulamayı açabilir ve yalnızca Yönetici görünümünü görür.
     viewers:
-      - yonetim # <-- DEĞİŞTİR (ve altındaki grup satırları)
-      - risk-ekibi
+      - yonetim # <-- DEĞİŞTİR
+      - risk-ekibi # <-- DEĞİŞTİR
 
     # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur ve düzenler.
     editors:
-      - mlops-team
+      - mlops-team # <-- DEĞİŞTİR
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -62,35 +62,40 @@ data:
   # Loopback only: the oauth-proxy container in the same pod is the only client.
   HTTP_ADDR: "127.0.0.1:8080"
   WEB_DIR: /app/web
-  OPENSHIFT_CONSOLE_URL: https://console-openshift-console.apps.CLUSTER.DOMAIN # <-- DEĞİŞTİR
-  UI_REFRESH_INTERVAL: 30s
-  UPSTREAM_TIMEOUT: 10s
-  AZURE_REPO_URL: https://dev.azure.com/ORG/PROJECT/_git/REPOSITORY # <-- DEĞİŞTİR
-  AZURE_REPO_BRANCH: main
-  AZURE_PROJECTS_PATH: /path/to/project.json # <-- DEĞİŞTİR
-  AZURE_SCREENS_PATH: /path/to/screens.json # <-- DEĞİŞTİR
-  AZURE_VALUES_REPO_URL_TEMPLATE: https://dev.azure.com/ORG/PROJECT/_git/{namespace} # <-- DEĞİŞTİR
-  AZURE_VALUES_BRANCH: main
-  AZURE_VALUES_PATH: /Projects/MainProject/values.yaml
+  OPENSHIFT_CONSOLE_URL: "https://console-openshift-console.apps.CLUSTER.DOMAIN" # <-- DEĞİŞTİR
+  UI_REFRESH_INTERVAL: "30s"
+  UPSTREAM_TIMEOUT: "10s"
+  AZURE_REPO_URL: "https://dev.azure.com/ORG/PROJECT/_git/REPOSITORY" # <-- DEĞİŞTİR
+  AZURE_REPO_BRANCH: "main"
+  AZURE_PROJECTS_PATH: "/path/to/project.json" # <-- DEĞİŞTİR
+  AZURE_SCREENS_PATH: "/path/to/screens.json" # <-- DEĞİŞTİR
+  AZURE_VALUES_REPO_URL_TEMPLATE: "https://dev.azure.com/ORG/PROJECT/_git/{namespace}" # <-- DEĞİŞTİR
+  AZURE_VALUES_BRANCH: "main"
+  AZURE_VALUES_OTHER_BRANCHES: "PROD,PROD2" # <-- DEĞİŞTİR
+  AZURE_VALUES_PATH: "/Projects/MainProject/values.yaml"
   ACCESS_FILE: /etc/mlops-monitor/access/access.yaml
-  CUSTOM_METRICS: off
-  PROJECT_REFRESH_INTERVAL: 5m
-  NEXUS_MANIFEST_URL_TEMPLATE: https://nexus.example.com/repository/docker-internal/v2/mlops/app-{namespace}/manifests/{imageId} # <-- DEĞİŞTİR
-  IMAGE_CACHE_TTL: 24h
-  REGISTRY_CHECK_CONCURRENCY: 4
-  REGISTRY_CHECK_METHOD: HEAD
-  LLM_RUNTIME_IMAGE_KEYWORDS: vllm
-  ML_RUNTIME_IMAGE_KEYWORDS: triton
-  GPU_RESOURCE_NAME: nvidia.com/gpu
-  MIG_RESOURCE_PREFIX: nvidia.com/mig-
-  CRONWORKFLOW_RESOURCE: argoproj.io/v1alpha1/cronworkflows
-  WORKFLOW_RESOURCE: argoproj.io/v1alpha1/workflows
-  INFERENCE_SERVICE_RESOURCE: serving.kserve.io/v1beta1/inferenceservices
-  SERVING_RUNTIME_RESOURCE: serving.kserve.io/v1alpha1/servingruntimes
-  LLM_INFERENCE_SERVICE_RESOURCE: serving.kserve.io/v1alpha1/llminferenceservices
-  SCALED_OBJECT_RESOURCE: keda.sh/v1alpha1/scaledobjects
-  LITELLM_URL: http://litellm:4000 # <-- DEĞİŞTİR
-  THANOS_URL: https://thanos-querier.openshift-monitoring.svc:9091 # <-- DEĞİŞTİR
+  CUSTOM_METRICS: "off"
+  PROJECT_REFRESH_INTERVAL: "5m"
+  NEXUS_MANIFEST_URL_TEMPLATE: "https://nexus.example.com/repository/docker-internal/v2/mlops/app-{namespace}/manifests/{imageId}" # <-- DEĞİŞTİR
+  IMAGE_CACHE_TTL: "24h"
+  REGISTRY_CHECK_CONCURRENCY: "4"
+  REGISTRY_CHECK_METHOD: "HEAD"
+  LLM_RUNTIME_IMAGE_KEYWORDS: "vllm"
+  ML_RUNTIME_IMAGE_KEYWORDS: "triton"
+  GPU_RESOURCE_NAME: "nvidia.com/gpu"
+  MIG_RESOURCE_PREFIX: "nvidia.com/mig-"
+  GPU_FULL_NAME: "GH200" # <-- DEĞİŞTİR
+  GPU_SHOWN_PROFILES: "1g.20gb,2g.20gb,4g.40gb" # <-- DEĞİŞTİR
+  BATCH_METRICS_NAMESPACE: ""
+  MANAGER_SHOW_PROBLEMS: "on"
+  CRONWORKFLOW_RESOURCE: "argoproj.io/v1alpha1/cronworkflows"
+  WORKFLOW_RESOURCE: "argoproj.io/v1alpha1/workflows"
+  INFERENCE_SERVICE_RESOURCE: "serving.kserve.io/v1beta1/inferenceservices"
+  SERVING_RUNTIME_RESOURCE: "serving.kserve.io/v1alpha1/servingruntimes"
+  LLM_INFERENCE_SERVICE_RESOURCE: "serving.kserve.io/v1alpha1/llminferenceservices"
+  SCALED_OBJECT_RESOURCE: "keda.sh/v1alpha1/scaledobjects"
+  LITELLM_URL: "http://litellm:4000" # <-- DEĞİŞTİR
+  THANOS_URL: "https://thanos-querier.openshift-monitoring.svc:9091" # <-- DEĞİŞTİR
 
 ---
 apiVersion: v1
@@ -191,7 +196,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dashboard
-          image: mustafa12/monitor:0.0.39 # <-- DEĞİŞTİR
+          image: mustafa12/monitor:0.0.40 # <-- DEĞİŞTİR
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:

@@ -9,12 +9,14 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"monitor/internal/config"
+	"monitor/internal/display"
 	"monitor/internal/model"
 	"monitor/internal/thanos"
 	"monitor/internal/webui"
@@ -36,7 +38,12 @@ const (
 	maxErrorText    = 200 // of a failed custom query, shown to whoever defined it
 	maxLabelText    = 120 // of a custom metric row name
 	maxBatch        = 200 // workloads named in one availability query
+	maxBatchJobs    = 300 // batch jobs (namespaces) in the payload
 )
+
+// dnsLabel is what a Kubernetes namespace name looks like. Label values come
+// from Thanos and go to every viewer, so one that is not a name is dropped.
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // Workload is a model's Deployment.
 type Workload struct{ Namespace, Deployment string }
@@ -75,6 +82,29 @@ type GPU struct {
 	Idle        *float64 `json:"idle,omitempty"`        // devices under 5 % over the last hour
 	Namespaces  []Amount `json:"namespaces"`            // requested, largest first
 	MIG         []MIG    `json:"mig"`
+	// Profiles lists the whole GPU first, then each MIG profile by name.
+	Profiles []GpuProfile `json:"profiles"`
+}
+
+// GpuProfile is one kind of GPU resource: the whole GPU or one MIG profile.
+type GpuProfile struct {
+	Profile    string   `json:"profile"` // GPU_FULL_NAME, or "1g.20gb"
+	Whole      bool     `json:"whole"`
+	Capacity   *float64 `json:"capacity,omitempty"`
+	Requested  *float64 `json:"requested,omitempty"`
+	Namespaces []Amount `json:"namespaces"` // requested, largest first
+}
+
+// BatchMetrics is what one batch prediction job reports; Namespace is the
+// metric's model_name label.
+type BatchMetrics struct {
+	Namespace               string   `json:"namespace"`
+	InputMaxID              *float64 `json:"inputMaxId,omitempty"`
+	CurrentOffset           *float64 `json:"currentOffset,omitempty"`
+	CurrentProcessed        *float64 `json:"currentProcessed,omitempty"`
+	TotalPredictedRows      *float64 `json:"totalPredictedRows,omitempty"`
+	CumulativePredictedRows *float64 `json:"cumulativePredictedRows,omitempty"`
+	Status                  *float64 `json:"status,omitempty"` // 0 failed, 1 success
 }
 
 type Amount struct {
@@ -130,6 +160,7 @@ type Snapshot struct {
 	GPU          GPU            `json:"gpu"`
 	Usage        []ModelUsage   `json:"usage"`
 	Availability []Availability `json:"availability"`
+	Batch        []BatchMetrics `json:"batch"`
 	// Trends are [unix seconds, value] points of the last week, hourly.
 	Trends map[string][][2]float64 `json:"trends"`
 	// Custom holds the centrally defined metrics by id.
@@ -382,7 +413,8 @@ func (s *Source) Snapshot(now time.Time) Snapshot {
 		GeneratedAt:  now,
 		Health:       s.health,
 		Missing:      append(append([]string{}, s.instantMissing...), s.trendMissing...),
-		GPU:          GPU{Namespaces: []Amount{}, MIG: []MIG{}},
+		GPU:          GPU{Namespaces: []Amount{}, MIG: []MIG{}, Profiles: []GpuProfile{}},
+		Batch:        s.batch(),
 		Usage:        []ModelUsage{},
 		Availability: s.availability,
 		Trends:       s.trends,
@@ -416,7 +448,9 @@ func (s *Source) Snapshot(now time.Time) Snapshot {
 		var total float64
 		for _, r := range series {
 			total += r.Points[0].V
-			snap.GPU.Namespaces = append(snap.GPU.Namespaces, Amount{Name: r.Labels["namespace"], Value: r.Points[0].V})
+			if ns := r.Labels["namespace"]; dnsLabel.MatchString(ns) {
+				snap.GPU.Namespaces = append(snap.GPU.Namespaces, Amount{Name: ns, Value: r.Points[0].V})
+			}
 		}
 		snap.GPU.Requested = &total
 		sort.Slice(snap.GPU.Namespaces, func(i, j int) bool {
@@ -429,6 +463,9 @@ func (s *Source) Snapshot(now time.Time) Snapshot {
 	mig := map[string]*MIG{}
 	migOf := func(r thanos.Series) *MIG {
 		profile := r.Labels["resource"]
+		if _, ok := migName(s.rules, profile); !ok {
+			return &MIG{} // a profile that is not shown; the value goes nowhere
+		}
 		if mig[profile] == nil {
 			mig[profile] = &MIG{Profile: profile}
 		}
@@ -447,6 +484,7 @@ func (s *Source) Snapshot(now time.Time) Snapshot {
 	}
 	sort.Slice(snap.GPU.MIG, func(i, j int) bool { return snap.GPU.MIG[i].Profile < snap.GPU.MIG[j].Profile })
 	snap.GPU.MIG = snap.GPU.MIG[:min(len(snap.GPU.MIG), maxMIG)]
+	snap.GPU.Profiles = s.gpuProfiles(snap.GPU)
 
 	usage := map[[3]string]*ModelUsage{}
 	failed := map[[3]string]float64{}
@@ -468,14 +506,24 @@ func (s *Source) Snapshot(now time.Time) Snapshot {
 		"failed24h":      nil, // becomes ErrorRate below
 	} {
 		for _, r := range s.instant[name] {
+			// Label values are written by whoever publishes the series and reach every
+			// viewer: a series without a plain namespace and model name is dropped, a
+			// workload that cannot be shown as it is is left empty. Nothing is clipped,
+			// so two series never end up under one cut-down name.
 			key := [3]string{r.Labels["namespace"], r.Labels["workload"], r.Labels["model_name"]}
+			if !dnsLabel.MatchString(key[0]) || key[2] == "" || !display.Showable(key[2], maxLabelText) {
+				continue
+			}
+			if !display.Showable(key[1], maxLabelText) {
+				key[1] = ""
+			}
 			v := r.Points[0].V
 			if field == nil {
 				failed[key] = v
 				continue
 			}
 			if usage[key] == nil {
-				usage[key] = &ModelUsage{Namespace: key[0], Workload: clip(key[1], maxLabelText), Model: clip(key[2], maxLabelText)}
+				usage[key] = &ModelUsage{Namespace: key[0], Workload: key[1], Model: key[2]}
 			}
 			if percent[name] {
 				v *= 100
@@ -509,11 +557,126 @@ func (s *Source) Snapshot(now time.Time) Snapshot {
 	return snap
 }
 
+// batch joins the batch metrics by namespace, sorted, bounded.
+func (s *Source) batch() []BatchMetrics {
+	byNamespace := map[string]*BatchMetrics{}
+	for _, f := range batchFields {
+		for _, r := range s.instant[f.name] {
+			ns := r.Labels["model_name"]
+			if !dnsLabel.MatchString(ns) {
+				continue
+			}
+			if byNamespace[ns] == nil {
+				byNamespace[ns] = &BatchMetrics{Namespace: ns}
+			}
+			v := r.Points[0].V
+			*f.field(byNamespace[ns]) = &v
+		}
+	}
+	out := make([]BatchMetrics, 0, len(byNamespace))
+	for _, b := range byNamespace {
+		out = append(out, *b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Namespace < out[j].Namespace })
+	return out[:min(len(out), maxBatchJobs)]
+}
+
+// migName gives the name a MIG resource is shown under, and whether it is shown.
+// kube-state-metrics writes the resource label sanitised ("1g.20gb" becomes
+// "1g_20gb"). With GPU_SHOWN_PROFILES set, only those profiles are shown, under
+// their configured names. Without it every profile is shown, and the name is
+// guessed by turning "_" back into "." (an approximation: "1g_10gb_me" becomes
+// "1g.10gb.me"). The label comes from Thanos, where any workload that may
+// publish metrics can write one, and it reaches every viewer: a name that is
+// not a plain profile name is not shown at all.
+func migName(rules config.ServingRules, label string) (string, bool) {
+	if len(rules.GPUShownProfiles) == 0 {
+		prefix := ksmResource(rules.MIGResourcePrefix)
+		name := strings.ReplaceAll(strings.TrimPrefix(label, prefix), "_", ".")
+		return name, strings.HasPrefix(label, prefix) && config.ValidMIGProfile(name)
+	}
+	for _, p := range rules.GPUShownProfiles {
+		if label == ksmResource(rules.MIGResourcePrefix+p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// amounts turns requests by namespace into a list, largest first, bounded.
+func amounts(byNamespace map[string]float64) []Amount {
+	out := make([]Amount, 0, len(byNamespace))
+	for name, v := range byNamespace {
+		out = append(out, Amount{Name: name, Value: v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Value > out[j].Value || (out[i].Value == out[j].Value && out[i].Name < out[j].Name)
+	})
+	return out[:min(len(out), maxNamespaces)]
+}
+
+// gpuProfiles builds the per-profile list: the whole GPU first (when the
+// cluster has any), then the MIG profiles by name. The totals count every
+// namespace; only the namespace list drops names that are not valid.
+func (s *Source) gpuProfiles(gpu GPU) []GpuProfile {
+	out := []GpuProfile{}
+	if whole := s.instant["gpuRequested"]; gpu.Capacity != nil || len(whole) > 0 {
+		byNamespace := map[string]float64{}
+		for _, r := range whole {
+			if ns := r.Labels["namespace"]; dnsLabel.MatchString(ns) {
+				byNamespace[ns] += r.Points[0].V
+			}
+		}
+		out = append(out, GpuProfile{Profile: s.rules.GPUFullName, Whole: true, Capacity: gpu.Capacity, Requested: gpu.Requested, Namespaces: amounts(byNamespace)})
+	}
+
+	profiles := map[string]*GpuProfile{}
+	byProfile := map[string]map[string]float64{}
+	profileOf := func(r thanos.Series) *GpuProfile {
+		name, ok := migName(s.rules, r.Labels["resource"])
+		if !ok {
+			return nil
+		}
+		if profiles[name] == nil {
+			profiles[name] = &GpuProfile{Profile: name}
+			byProfile[name] = map[string]float64{}
+		}
+		return profiles[name]
+	}
+	for _, r := range s.instant["migCapacity"] {
+		if p := profileOf(r); p != nil {
+			v := r.Points[0].V
+			p.Capacity = &v
+		}
+	}
+	for _, r := range s.instant["migRequestedNS"] {
+		p := profileOf(r)
+		if p == nil {
+			continue
+		}
+		v := r.Points[0].V
+		if p.Requested == nil {
+			p.Requested = new(float64)
+		}
+		*p.Requested += v
+		if ns := r.Labels["namespace"]; dnsLabel.MatchString(ns) {
+			byProfile[p.Profile][ns] += v
+		}
+	}
+	migs := make([]GpuProfile, 0, len(profiles))
+	for name, p := range profiles {
+		p.Namespaces = amounts(byProfile[name])
+		migs = append(migs, *p)
+	}
+	sort.Slice(migs, func(i, j int) bool { return migs[i].Profile < migs[j].Profile })
+	return append(out, migs[:min(len(migs), maxMIG)]...)
+}
+
 // Handler answers GET /api/insight from memory. It takes no parameters. An
 // editor (editor reports true, or is nil) gets everything. A viewer gets the
 // figures of the manager view: of the custom metrics only those a manager
 // screen shows (managerMetrics), and no error text from Thanos.
-func (s *Source) Handler(editor func(*http.Request) bool, managerMetrics func() map[string]bool) http.Handler {
+func (s *Source) Handler(editor func(*http.Request) bool, managerMetrics func(*http.Request) map[string]bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/insight" {
 			http.NotFound(w, r)
@@ -525,7 +688,7 @@ func (s *Source) Handler(editor func(*http.Request) bool, managerMetrics func() 
 		snap := s.Snapshot(time.Now().UTC())
 		if editor != nil && !editor(r) {
 			snap.Health.Error = ""
-			shown := managerMetrics()
+			shown := managerMetrics(r)
 			custom := make(map[string]CustomResult, len(shown))
 			for id, result := range snap.Custom {
 				if !shown[id] {

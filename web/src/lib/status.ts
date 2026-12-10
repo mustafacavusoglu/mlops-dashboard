@@ -1,4 +1,5 @@
 import type { CronWorkflow, Model, ModelType, Pod, Project } from '../types'
+import { dict } from './dict.ts'
 
 export type Tone = 'good' | 'warning' | 'critical' | 'info' | 'neutral'
 
@@ -32,7 +33,11 @@ export function statusInfo(value?: string): StatusInfo {
   return Object.hasOwn(STATUS, key) ? STATUS[key] : { label: value || 'Bilinmiyor', tone: 'neutral' }
 }
 
-export const TYPE_LABELS: Record<ModelType | 'batch', string> = { llm: 'LLM', ml: 'ML', batch: 'Batch', custom: 'Custom Serve' }
+export const TYPE_LABELS: Record<ModelType | 'batch', string> = dict({ llm: 'LLM', ml: 'ML', batch: 'Batch', custom: 'Custom Serve' })
+
+/** Runs drawn or counted at most, newest first; the server caps the history too. */
+export const MAX_HISTORY = 50
+export const recentRuns = (workflow: Pick<CronWorkflow, 'history'>) => (workflow.history ?? []).slice(0, MAX_HISTORY)
 
 /** The CronWorkflow's current state: running, the last run's phase, or none. */
 export function batchPhase(workflow: CronWorkflow): string {
@@ -40,13 +45,20 @@ export function batchPhase(workflow: CronWorkflow): string {
   return (workflow.lastRun?.phase || 'none').toLowerCase()
 }
 
+/** Texts the server sends in English for known cases, in Turkish; any other message stays as sent. */
+const SERVER_TEXT: Record<string, string> = {
+  'timezone unset; next run assumes UTC': 'Saat dilimi tanımlı değil; sonraki çalışma UTC varsayılarak hesaplandı',
+  'UTC (assumed)': 'UTC (varsayılan)',
+}
+export const serverText = (text?: string) => (text && Object.hasOwn(SERVER_TEXT, text) ? SERVER_TEXT[text] : text)
+
 export function batchIssues(workflow: CronWorkflow): string[] {
   const issues: string[] = []
   const phase = batchPhase(workflow)
   if (phase === 'failed' || phase === 'error') issues.push(`Son çalışma: ${statusInfo(phase).label}`)
   const missing = workflow.images.filter((image) => image.status === 'missing').length
   if (missing) issues.push(`${missing} image Nexus'ta yok`)
-  if (!workflow.suspended && !workflow.nextScheduledAt && workflow.scheduleError) issues.push(`Zamanlama: ${workflow.scheduleError}`)
+  if (!workflow.suspended && !workflow.nextScheduledAt && workflow.scheduleError) issues.push(`Zamanlama: ${serverText(workflow.scheduleError)}`)
   return issues
 }
 
@@ -142,7 +154,34 @@ export const allocatedMig = (model: Model) =>
 
 export const usesAccelerator = (model: Model) => model.gpu > 0 || Object.keys(model.mig ?? {}).length > 0
 
-/** "2 GPU" / "1g.5gb ×2" / "1 GPU · 3g.20gb ×1" for one replica. */
+/**
+ * Which GPU a model uses: whole GPUs under the name the server gives them
+ * (GPU_FULL_NAME, e.g. "GH200"; "GPU" when unknown) and MIG slices by profile,
+ * per replica and in total over the replicas that hold them now. Undefined without any.
+ */
+export function gpuUse(model: Model, wholeName?: string): { perReplica: string; total: string; replicas: number } | undefined {
+  // "2 × GH200 GPU", "1 × 2g.20gb GPU"; the bare word only when the server names no whole GPU
+  const whole = wholeName ? `${wholeName} GPU` : 'GPU'
+  const parts = (n: number) => [model.gpu && `${n * model.gpu} × ${whole}`, ...Object.entries(model.mig ?? {}).filter(([, c]) => c).map(([profile, c]) => `${n * c} × ${profile} GPU`)].filter(Boolean).join(' · ')
+  if (!parts(1)) return undefined
+  const replicas = currentReplicas(model)
+  return { perReplica: parts(1), total: parts(replicas), replicas }
+}
+
+/** The whole-GPU word: the server's name ("GH200 GPU"), else "GPU". */
+export const gpuWord = (wholeName?: string) => (wholeName ? `${wholeName} GPU` : 'GPU')
+
+/**
+ * GPUs a set of models holds now, by kind and never added across kinds:
+ * "3 GH200 GPU + 2 MIG dilimi", "3 GH200 GPU", "2 MIG dilimi", "yok".
+ */
+export function gpuTotals(models: Model[], wholeName?: string) {
+  const whole = models.reduce((sum, m) => sum + allocatedGpu(m), 0)
+  const slices = models.reduce((sum, m) => sum + allocatedMig(m).reduce((s, x) => s + x.count, 0), 0)
+  return [whole && `${whole} ${gpuWord(wholeName)}`, slices && `${slices} MIG dilimi`].filter(Boolean).join(' + ') || 'yok'
+}
+
+/** "2 GPU" / "1g.20gb ×2" / "1 GPU · 4g.40gb ×1" for one replica. */
 export function acceleratorLabel(model: Model) {
   const parts = Object.entries(model.mig ?? {}).map(([profile, count]) => `${profile} ×${count}`)
   if (model.gpu) parts.unshift(`${model.gpu} GPU`)

@@ -28,7 +28,7 @@ function OptionInputs({ names, options, ctx, onChange }: { names: OptionName[]; 
   </label>
   return <>{names.map((name) => name === 'type' ? select(name, 'Model türü', [['', 'Tümü'], ['llm', TYPE_LABELS.llm], ['ml', TYPE_LABELS.ml], ['custom', TYPE_LABELS.custom]])
     : name === 'range' ? select(name, 'Aralık', [['', 'Son 7 gün'], ['day', 'Son 24 saat']])
-    : name === 'view' ? select(name, 'Gösterim', [['', 'Metriğin varsayılanı'], ['kpi', 'Tek değer'], ['table', 'Tablo'], ['trend', '7 günlük eğri']])
+    : name === 'view' ? select(name, 'Gösterim', [['', 'Metriğin varsayılanı'], ['kpi', 'Tek değer'], ['table', 'Tablo'], ['bar', 'Yatay çubuklar'], ['trend', '7 günlük eğri']])
     : name === 'metric' ? select(name, 'Metrik', [['', ctx.metrics.length ? 'Seçin…' : 'Tanımlı metrik yok'], ...ctx.metrics.map((metric): [string, string] => [metric.id, metric.title])])
     : <label key={name}>Satır sayısı
         <input className="select" type="number" min={1} max={100} placeholder="varsayılan" value={typeof options.limit === 'number' ? options.limit : ''}
@@ -47,9 +47,12 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
     const options = item.options ?? {}
     return { item, index, widget, options, width: item.width ?? widget?.widthFor?.(ctx, options) ?? widget?.width ?? 'half' }
   }).filter(({ widget }) => onChange || !widget || !sourceOff(ctx, widget))
+    // a problem card of a screen that may not name problems is simply absent, without a note
+    .filter(({ widget }) => onChange || ctx.problems || !widget?.problemCard)
+  const problemCards = onChange || ctx.problems ? 0 : widgets.filter((item) => findWidget(item.widget)?.problemCard && !sourceOff(ctx, findWidget(item.widget)!)).length
   // cards the viewer's role may not see are simply absent; a note is for a source that is not connected
   const denied = ctx.liteDenied ? widgets.filter((item) => findWidget(item.widget)?.source === 'litellm').length : 0
-  const hidden = widgets.length - items.length - (onChange ? 0 : denied)
+  const hidden = widgets.length - items.length - (onChange ? 0 : denied) - problemCards
 
   const patch = (index: number, change: Partial<ScreenWidget>) => onChange?.(widgets.map((item, i) => (i === index ? { ...item, ...change } : item)))
   const move = (index: number, by: number) => {

@@ -1,4 +1,4 @@
-import type { Screen } from '../exec/validate.ts'
+import { MANAGER_PAGES, type Screen } from '../exec/validate.ts'
 import type { Page } from './pages.ts'
 
 /**
@@ -10,13 +10,17 @@ import type { Page } from './pages.ts'
  */
 export const isManagerPage = (page: Page) => page.startsWith('exec')
 
+/** A built-in manager page that is a screen of cards (and may be replaced by a shared screen); the detail pages are not. */
+export const isManagerScreen = (page: Page) => (MANAGER_PAGES as readonly string[]).includes(page)
+
 /** The shared and personal screens a role sees. */
 export function screensFor(editor: boolean, shared: Screen[], personal: Screen[]) {
   return editor ? { shared, personal } : { shared: shared.filter((screen) => screen.audience === 'manager'), personal: [] }
 }
 
 /**
- * Whether the role may stay on a page. `found` says the route's screen exists
+ * Whether the role may stay on a page. A viewer may open the manager pages,
+ * their detail pages (a batch job, a model) and the shared manager screens. `found` says the route's screen exists
  * among the screens of the role; while the shared screens are still loading,
  * a screen link waits instead of being turned away.
  */

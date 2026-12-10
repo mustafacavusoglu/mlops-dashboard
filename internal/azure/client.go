@@ -58,17 +58,15 @@ func (c *Client) File(ctx context.Context, filePath string) ([]byte, error) {
 	return data, err
 }
 
-// FileOf returns one file of another repository of the same Azure DevOps
-// server, read with the same token. found is false, with no error, when the
-// repository or the file does not exist.
-func (c *Client) FileOf(branch string) func(ctx context.Context, repoURL, filePath string) (data []byte, found bool, err error) {
-	return func(ctx context.Context, repoURL, filePath string) ([]byte, bool, error) {
-		data, status, err := c.fetch(ctx, repoURL, branch, filePath)
-		if status == http.StatusNotFound {
-			return nil, false, nil
-		}
-		return data, err == nil, err
+// FileOf returns one file of one branch of another repository of the same
+// Azure DevOps server, read with the same token. found is false, with no
+// error, when the repository, the branch or the file does not exist.
+func (c *Client) FileOf(ctx context.Context, branch, repoURL, filePath string) (data []byte, found bool, err error) {
+	data, status, err := c.fetch(ctx, repoURL, branch, filePath)
+	if status == http.StatusNotFound {
+		return nil, false, nil
 	}
+	return data, err == nil, err
 }
 
 // fetch reads one file and also returns the HTTP status (0 when there was none).

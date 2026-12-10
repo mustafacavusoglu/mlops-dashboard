@@ -451,3 +451,88 @@ func TestAnswerUnderAnOldPolicyIsNotKept(t *testing.T) {
 		t.Fatalf("after the policy changed ayse is still %q", got)
 	}
 }
+
+// The groups a screen is filtered by come from the one cached lookup that
+// also decides the role; asking for them never costs another request.
+func TestGroupsComeFromTheOneCachedLookup(t *testing.T) {
+	var calls, status atomic.Int64
+	srv := fakeOpenShift(t, &calls, &status)
+	c := checker(t, srv.URL, "yonetim", "mlops-team")
+	if c.Role(request("mehmet")) != RoleViewer {
+		t.Fatal("mehmet should be a viewer")
+	}
+	got := c.Groups(request("mehmet"))
+	if strings.Join(got, ",") != "system:authenticated,yonetim" || calls.Load() != 1 {
+		t.Fatalf("groups %v after %d requests, want both groups from one", got, calls.Load())
+	}
+	// a first question through Groups is cached for Role as well
+	if c.Groups(request("ayse")); c.Role(request("ayse")) != RoleEditor || calls.Load() != 2 {
+		t.Fatalf("%d requests for two users", calls.Load())
+	}
+	// the caller may change what it got without changing the cache
+	got[1] = "changed"
+	if again := c.Groups(request("mehmet")); again[1] != "yonetim" {
+		t.Fatalf("the cached groups were changed: %v", again)
+	}
+	var none *Checker
+	if none.Groups(request("mehmet")) != nil {
+		t.Fatal("a nil Checker has no groups")
+	}
+}
+
+// Nothing is known about the groups when OpenShift could not say, when there
+// is no token, or when everyone is an editor and nobody is asked.
+func TestFailedLookupGivesNoGroups(t *testing.T) {
+	var calls, status atomic.Int64
+	srv := fakeOpenShift(t, &calls, &status)
+	log.SetOutput(&bytes.Buffer{})
+	defer log.SetOutput(os.Stderr)
+	status.Store(http.StatusInternalServerError)
+	c := checker(t, srv.URL, "yonetim", "mlops-team")
+	if got := c.Groups(request("mehmet")); got != nil {
+		t.Fatalf("groups after a failed lookup: %v", got)
+	}
+	status.Store(0)
+	if got := checker(t, srv.URL, "yonetim", "mlops-team").Groups(request("")); got != nil {
+		t.Fatalf("groups without a token: %v", got)
+	}
+	if got := checker(t, srv.URL, "*", "*").Groups(request("mehmet")); got != nil {
+		t.Fatalf("groups where everyone is an editor: %v", got)
+	}
+}
+
+// A cached answer holds a bounded number of names, whatever OpenShift sends.
+func TestKeptGroupsAreBounded(t *testing.T) {
+	var many []string
+	for i := 0; i < maxKept+50; i++ {
+		many = append(many, fmt.Sprintf("grup-%d", i))
+	}
+	many = append(many, strings.Repeat("x", maxGroup+1))
+	if got := keep(many); len(got) != maxKept || got[0] != "grup-0" {
+		t.Fatalf("kept %d names", len(got))
+	}
+	if got := keep([]string{strings.Repeat("x", maxGroup+1), "yonetim"}); len(got) != 1 || got[0] != "yonetim" {
+		t.Fatalf("kept %v", got)
+	}
+}
+
+// The client that carries the user's token can only read: a write fails
+// before it leaves the app, whatever the code around it does.
+func TestCheckerClientOnlyReads(t *testing.T) {
+	var seen atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { seen.Add(1) }))
+	defer srv.Close()
+	c := checker(t, srv.URL, "yonetim", "mlops-team")
+	req, err := http.NewRequest(http.MethodPost, srv.URL+whoAmIPath, strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.http.Do(req)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("a POST was sent")
+	}
+	if !strings.Contains(err.Error(), "only reads") || seen.Load() != 0 {
+		t.Fatalf("error %q, the server saw %d requests", err, seen.Load())
+	}
+}

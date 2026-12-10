@@ -49,7 +49,7 @@ export const GATEWAY: Widget[] = [
       // spend and budget are shown only when LiteLLM's own team list carries them
       const spend = !!lite?.teams.some((team) => team.spend !== undefined)
       return <Panel title={spend ? 'Takımlara göre harcama' : 'Geçitteki takımlar'} subtitle="Yapay zekâ geçidindeki (LiteLLM) takımlar · başlığa tıklayarak sıralayın">
-        {lite ? <DataTable rows={[...lite.teams].sort((a, b) => (b.spend ?? 0) - (a.spend ?? 0) || keys(b) - keys(a)).slice(0, optLimit(options, 100))} columns={spend ? columns : columns.slice(0, 2)} rowKey={(team) => team.team_id} empty="Takım yok." />
+        {lite ? <DataTable rows={[...lite.teams].sort((a, b) => (b.spend ?? 0) - (a.spend ?? 0) || keys(b) - keys(a))} pageSize={optLimit(options, 25)} columns={spend ? columns : columns.slice(0, 2)} rowKey={(team) => team.team_id} empty="Takım yok." />
           : <p className="chart-empty">{ctx.lite.error ? `Geçit verisi alınamadı: ${ctx.lite.error}` : 'Geçit verisi yükleniyor…'}</p>}
       </Panel>
     },

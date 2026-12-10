@@ -9,6 +9,7 @@ import { formatRelative } from '../lib/format'
 import { TYPE_LABELS, batchIssues, batchTone, modelIssues, modelTone } from '../lib/status'
 import type { Navigate, Page } from '../lib/useRoute'
 import type { CronWorkflow, Model } from '../types'
+import { problems as problemsOf, problemsTone } from '../exec/figures'
 
 type Kind = 'llm' | 'ml' | 'custom' | 'batch'
 /** resourceKind is the Kubernetes kind, used for the console link. */
@@ -17,13 +18,14 @@ type Item = { kind: Kind; resourceKind: string; namespace: string; name: string;
 const NAMESPACE_ROWS = 10
 
 /** Opens the item's page filtered to its namespace and problems. */
-const openItem = (navigate: Navigate, item: Item) => navigate({ page: item.kind, namespace: item.namespace, filter: 'critical' })
+/** Opens the item's detail dialog on its own MLOps page (the route keeps it). */
+const openItem = (navigate: Navigate, item: Item) => navigate({ page: item.kind, item: item.kind === 'batch' ? `${item.namespace}/${item.name}` : `${item.resourceKind}/${item.namespace}/${item.name}` })
 
 const columns = (navigate: Navigate): Column<Item>[] => [
   {
     key: 'name', header: 'Kaynak', sortValue: (item) => item.name,
     render: (item) => <div className="name-with-link">
-      <button type="button" className="link-button" title="Kaynağın sayfasında aç" onClick={() => openItem(navigate, item)}>
+      <button type="button" className="link-button" title="Ayrıntısını aç" onClick={() => openItem(navigate, item)}>
         <NameCell name={item.name} namespace={item.namespace} />
       </button>
       <ConsoleLink kind={item.resourceKind} namespace={item.namespace} name={item.name} />
@@ -47,12 +49,15 @@ export function Overview({ models, cronWorkflows, namespace, navigate }: {
 
   const attention = items.filter((item) => item.issues.length)
   const byKind = (kind: Kind) => items.filter((item) => item.kind === kind)
+  // red when any of a kind's problems stops a service, orange when all are warnings, green when there are none
+  const severity = useMemo(() => problemsOf(models, cronWorkflows), [models, cronWorkflows])
   const kpis: KpiItem[] = (['llm', 'ml', 'custom', 'batch'] as const).map((kind) => {
     const all = byKind(kind)
     const problems = all.filter((item) => item.issues.length).length
-    return { key: kind, label: kind === 'batch' ? 'Batch işleri' : kind === 'custom' ? 'Custom Serve' : `${TYPE_LABELS[kind]} modelleri`, value: all.length, sub: problems ? `${problems} sorunlu` : 'Sorun yok' }
+    return { key: kind, label: kind === 'batch' ? 'Batch işleri' : kind === 'custom' ? 'Custom Serve' : `${TYPE_LABELS[kind]} modelleri`, value: all.length,
+      sub: problems ? `${problems} sorunlu` : 'sorun yok', subTone: problemsTone(severity.filter((p) => p.page === kind)) }
   })
-  kpis.push({ key: 'attention', label: 'Dikkat gerektiren', value: attention.length, sub: 'Tüm türlerde', tone: 'critical' })
+  kpis.push({ key: 'attention', label: 'Dikkat gerektiren', value: attention.length, sub: 'Tüm türlerde', tone: problemsTone(severity), subTone: undefined })
 
   const namespaceRows = useMemo(() => groupRows(items, (item) => item.namespace, (item) => item.kind, NAMESPACE_ROWS), [items])
   const healthRows = TYPE_SERIES.map((series) => ({
@@ -64,17 +69,17 @@ export function Overview({ models, cronWorkflows, namespace, navigate }: {
     <KpiRow items={kpis} onSelect={(key) => key !== 'attention' && navigate({ page: key as Page })} />
     <div className="grid-2">
       <Panel title="Namespace dağılımı" subtitle="Namespace başına kaynak sayısı, türe göre · segment türün sayfasını, namespace adı bu namespace’i açar">
-        <StackedBars rows={namespaceRows} series={TYPE_SERIES} empty="Kaynak bulunamadı."
+        <StackedBars noun="kaynak" rows={namespaceRows} series={TYPE_SERIES} empty="Kaynak bulunamadı."
           selected={namespaceSelection(namespace, 'all', [])}
           onSelect={(pick) => navigate({ ...namespacePick(pick), ...(pick.series ? { page: pick.series as Page } : {}) })} />
       </Panel>
       <Panel title="Sağlık durumu" subtitle="Türe göre güncel durum · segmente tıklayınca o türün listesi bu durumla filtrelenir">
-        <StackedBars rows={healthRows} series={HEALTH_SERIES} empty="Kaynak bulunamadı."
+        <StackedBars noun="kaynak" rows={healthRows} series={HEALTH_SERIES} empty="Kaynak bulunamadı."
           onSelect={(pick) => navigate({ page: pick.row as Page, filter: pick.series ?? 'all' })} />
       </Panel>
     </div>
     <Panel title="Dikkat gerektirenler" subtitle={`${attention.length} kaynak · kaynağın adına tıklayınca kendi sayfasında açılır`}>
-      <DataTable rows={attention} columns={columns(navigate)} rowKey={(item) => `${item.kind}/${item.namespace}/${item.name}`}
+      <DataTable rows={attention} columns={columns(navigate)} rowKey={(item) => `${item.kind}/${item.namespace}/${item.name}`} onRowClick={(item) => openItem(navigate, item)}
         empty="Her şey yolunda — sorunlu kaynak yok." initialSort={{ key: 'since', direction: -1 }} />
     </Panel>
   </div>

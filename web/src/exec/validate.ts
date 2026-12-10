@@ -8,7 +8,7 @@ import { PAGES } from '../lib/pages.ts'
 
 export type Audience = 'manager' | 'mlops'
 /** The built-in pages of the manager view (the server's parser has the same list). */
-export const MANAGER_PAGES = ['exec', 'exec-capacity', 'exec-usage', 'exec-reliability'] as const
+export const MANAGER_PAGES = ['exec', 'exec-capacity', 'exec-usage', 'exec-reliability', 'exec-inventory', 'exec-teams'] as const
 export type ManagerPage = (typeof MANAGER_PAGES)[number]
 export type Width = 'kpi' | 'half' | 'full'
 export type WidgetOptions = Record<string, string | number | boolean>
@@ -27,12 +27,17 @@ export type Screen = {
   replaces?: ManagerPage
   /** Fixed namespaces; without them the screen follows the namespace picker. */
   namespaces?: string[]
+  /**
+   * OpenShift groups the shared screen is for: the server sends it only to their
+   * members (and to editors). Absent: everyone the audience allows.
+   */
+  groups?: string[]
   widgets: ScreenWidget[]
 }
 
 export const AUDIENCES: Audience[] = ['manager', 'mlops']
 export const WIDTHS: Width[] = ['kpi', 'half', 'full']
-export const LIMITS = { title: 60, description: 200, namespaces: 50, widgets: 40, optionKeys: 10, optionText: 100 } as const
+export const LIMITS = { title: 60, description: 200, namespaces: 50, groups: 20, group: 253, widgets: 40, optionKeys: 10, optionText: 100 } as const
 
 const SCREEN_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 const WIDGET_ID = /^[a-z0-9-]{1,40}$/
@@ -41,6 +46,10 @@ const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
 const OPTION_NAMES = ['type', 'limit', 'range', 'metric', 'view']
 /** Control and format characters (the latter include the bidi overrides that make one title read as another). */
 const UNPRINTABLE = /[\p{Cc}\p{Cf}]/u
+/** As the access file: a group name has no control, format or line/paragraph separator character, and at most 253 bytes. */
+const GROUP_UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+const validGroup = (name: unknown): name is string =>
+  typeof name === 'string' && name.length > 0 && new TextEncoder().encode(name).length <= LIMITS.group && !GROUP_UNPRINTABLE.test(name)
 /** At most `max` own keys, without listing a huge object first. */
 function fewKeys(object: Record<string, unknown>, max: number) {
   let n = 0
@@ -83,6 +92,15 @@ export function validateScreen(input: unknown): { screen?: Screen; errors: strin
     }
   }
 
+  let groups: string[] | undefined
+  if (input.groups !== undefined) {
+    if (!Array.isArray(input.groups) || input.groups.length > LIMITS.groups || !input.groups.every(validGroup)) {
+      errors.push(`groups: en çok ${LIMITS.groups} OpenShift grup adı olmalı; her biri 1–${LIMITS.group} karakter, kontrol karakteri içeremez.`)
+    } else if (input.groups.length) {
+      groups = [...new Set(input.groups as string[])]
+    }
+  }
+
   const widgets: ScreenWidget[] = []
   if (!Array.isArray(input.widgets) || input.widgets.length > LIMITS.widgets) {
     errors.push(`widgets: en çok ${LIMITS.widgets} kartlık bir liste olmalı.`)
@@ -110,7 +128,7 @@ export function validateScreen(input: unknown): { screen?: Screen; errors: strin
   const description = (input.description as string | undefined)?.trim()
   return {
     errors,
-    screen: { id: input.id as string, title, ...(description ? { description } : {}), audience: input.audience as Audience, ...(input.replaces ? { replaces: input.replaces as ManagerPage } : {}), ...(namespaces ? { namespaces } : {}), widgets },
+    screen: { id: input.id as string, title, ...(description ? { description } : {}), audience: input.audience as Audience, ...(input.replaces ? { replaces: input.replaces as ManagerPage } : {}), ...(namespaces ? { namespaces } : {}), ...(groups ? { groups } : {}), widgets },
   }
 }
 

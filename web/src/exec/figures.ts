@@ -2,7 +2,8 @@
  * The manager view's figures, derived from the dashboard snapshot (always) and
  * the Thanos insight (when there is one). Pure functions: no React, no DOM.
  */
-import { allocatedGpu, allocatedMig, batchIssues, batchPhase, modelIssues, unhealthyPods } from '../lib/status.ts'
+import { allocatedGpu, allocatedMig, batchIssues, batchPhase, modelIssues, recentRuns, unhealthyPods } from '../lib/status.ts'
+import { dict } from '../lib/dict.ts'
 import type { CronWorkflow, Model, Project } from '../types.ts'
 import type { Insight, ModelUsage, TrendPoint } from './types.ts'
 
@@ -17,6 +18,10 @@ export type Problem = {
   page: 'llm' | 'ml' | 'custom' | 'batch'
   namespace: string
   name: string
+  /** The owning team, when known. */
+  team?: string
+  /** A model's resource kind; absent for a batch job. */
+  kind?: string
   /** What kind of thing it is, in plain words. */
   what: string
   text: string
@@ -24,14 +29,14 @@ export type Problem = {
   since?: string
 }
 
-const WHAT = { llm: 'Dil modeli', ml: 'Tahmin modeli', custom: 'Özel servis', batch: 'Zamanlanmış iş' } as const
+const WHAT = dict({ llm: 'Dil modeli', ml: 'Tahmin modeli', custom: 'Özel servis', batch: 'Zamanlanmış iş' } as const)
 
 /** Open problems in plain language: those that stop a service first, then the longest-running. */
 export function problems(models: Model[], cronWorkflows: CronWorkflow[]): Problem[] {
   const out: Problem[] = []
   for (const m of models) {
     const short = unhealthyPods(m)
-    const base = { key: `${m.kind}/${m.namespace}/${m.name}`, page: m.type, namespace: m.namespace, name: m.name, what: WHAT[m.type] }
+    const base = { key: `${m.kind}/${m.namespace}/${m.name}`, page: m.type, kind: m.kind, team: m.team, namespace: m.namespace, name: m.name, what: WHAT[m.type] }
     if (m.state === 'NotReady') out.push({ ...base, text: 'Hizmet vermiyor', tone: 'critical', since: m.stateSince })
     else if (short) out.push({ ...base, text: `Eksik kapasiteyle çalışıyor (${short} kopya hazır değil)`, tone: 'warning', since: m.history?.ongoing?.at })
     else if (m.history?.ongoing) out.push({ ...base, text: 'Planlanan kapasitenin altında çalışıyor', tone: 'warning', since: m.history.ongoing.at })
@@ -42,7 +47,7 @@ export function problems(models: Model[], cronWorkflows: CronWorkflow[]): Proble
     const phase = batchPhase(w)
     const failed = phase === 'failed' || phase === 'error'
     out.push({
-      key: `batch/${w.namespace}/${w.name}`, page: 'batch', namespace: w.namespace, name: w.name, what: WHAT.batch,
+      key: `batch/${w.namespace}/${w.name}`, page: 'batch', team: w.team, namespace: w.namespace, name: w.name, what: WHAT.batch,
       text: failed ? 'Son çalışması başarısız oldu' : w.images.some((image) => image.status === 'missing') ? 'Çalıştıracağı paket depoda yok' : 'Zamanlaması hatalı',
       tone: failed ? 'critical' : 'warning', since: w.lastRun?.finishedAt ?? w.lastRun?.startedAt,
     })
@@ -50,6 +55,27 @@ export function problems(models: Model[], cronWorkflows: CronWorkflow[]): Proble
   const time = (p: Problem) => (p.since ? Date.parse(p.since) : Infinity)
   return out.sort((a, b) => (a.tone === b.tone ? time(a) - time(b) : a.tone === 'critical' ? -1 : 1))
 }
+
+/** Whether the manager view names problems (server setting MANAGER_SHOW_PROBLEMS); an older server sends nothing: on. */
+export const managerProblemsOn = (dashboard?: { managerProblems?: boolean }) => dashboard?.managerProblems !== false
+
+/** What runs, without naming problems: the status line of a manager view that does not show them. */
+export function runningSummary(models: Model[], cronWorkflows: CronWorkflow[]): string {
+  if (!models.length && !cronWorkflows.length) return 'İzlenen model veya iş yok.'
+  const { ready } = serving(models)
+  return `${models.length} model ve ${cronWorkflows.length} zamanlanmış iş izleniyor; ${ready} model şu an hizmet veriyor.`
+}
+
+/** The problems of one kind and team that match a search, in the order given (service-stopping first, then longest). */
+export function filterProblems(list: Problem[], f: { kind?: string; team?: string; query?: string }): Problem[] {
+  const needle = f.query?.trim().toLocaleLowerCase('tr-TR')
+  return list.filter((p) => (!f.kind || p.page === f.kind) && (!f.team || p.team === f.team)
+    && (!needle || [p.name, p.namespace, p.team, p.text, p.what].some((text) => text?.toLocaleLowerCase('tr-TR').includes(needle))))
+}
+
+/** The tone of a set of problems: critical when any is, warning when all are warnings, good when there are none. */
+export const problemsTone = (list: Pick<Problem, 'tone'>[]): 'critical' | 'warning' | 'good' =>
+  list.some((p) => p.tone === 'critical') ? 'critical' : list.length ? 'warning' : 'good'
 
 export const serving = (models: Model[]) => ({ ready: models.filter((m) => m.state === 'Ready').length, total: models.length })
 
@@ -86,7 +112,7 @@ const FINISHED = ['succeeded', 'failed', 'error']
 /** Batch success over the recent finished runs the cluster still keeps, per job and in total. */
 export function batchStats(cronWorkflows: CronWorkflow[]) {
   const jobs = cronWorkflows.map((w) => {
-    const runs = w.history.filter((run) => FINISHED.includes(run.phase.toLowerCase()))
+    const runs = recentRuns(w).filter((run) => FINISHED.includes(run.phase.toLowerCase()))
     return { workflow: w, runs: runs.length, failed: runs.filter((run) => run.phase.toLowerCase() !== 'succeeded').length }
   })
   const runs = jobs.reduce((sum, job) => sum + job.runs, 0)
@@ -122,8 +148,8 @@ export function gpuByNamespace(models: Model[], projects: Project[], insight: In
 export type MigRow = { profile: string; modelSlices: number; capacity?: number; requested?: number }
 
 /**
- * MIG slices per profile: what the models hold (cluster snapshot, "1g.5gb") and,
- * with Thanos, capacity and requests ("nvidia_com_mig_1g_5gb"). The two names
+ * MIG slices per profile: what the models hold (cluster snapshot, "1g.20gb") and,
+ * with Thanos, capacity and requests ("nvidia_com_mig_1g_20gb"). The two names
  * are joined on the profile part.
  */
 export function migRows(models: Model[], insight: Insight | undefined): MigRow[] {

@@ -50,6 +50,12 @@ export function formatSeconds(total: number) {
   return parts.join(' ')
 }
 
+/** A server text shown in one line: at most `max` characters, then an ellipsis (the full text goes in a title). */
+export const clip = (text: string, max = 100) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+/** A job's schedules as one line, each one cut at 100 characters. */
+export const scheduleText = (schedules?: string[]) => (schedules ?? []).slice(0, 20).map((s) => clip(s)).join(' · ')
+
 export const formatNumber = (value: number) => value.toLocaleString(LOCALE)
 
 export function matchesQuery(query: string, ...fields: (string | undefined)[]) {

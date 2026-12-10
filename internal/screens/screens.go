@@ -16,12 +16,14 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"monitor/internal/access"
 	"monitor/internal/model"
 	"monitor/internal/webui"
 )
@@ -39,6 +41,7 @@ const (
 	maxOptionNumber = 1e6
 	maxQuery        = 1000
 	maxUnit         = 12
+	maxGroups       = 20
 )
 
 var (
@@ -47,11 +50,11 @@ var (
 	labelPattern     = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,59}$`)
 	audiences        = map[string]bool{"manager": true, "mlops": true}
 	widths           = map[string]bool{"": true, "kpi": true, "half": true, "full": true}
-	views            = map[string]bool{"kpi": true, "table": true, "trend": true}
+	views            = map[string]bool{"kpi": true, "table": true, "trend": true, "bar": true}
 	// optionNames are the options a card of the catalog reads (web/src/exec/widget.ts).
 	optionNames = map[string]bool{"type": true, "limit": true, "range": true, "metric": true, "view": true}
 	// managerPages are the built-in pages of the manager view (web/src/exec/validate.ts).
-	managerPages = map[string]bool{"exec": true, "exec-capacity": true, "exec-usage": true, "exec-reliability": true}
+	managerPages = map[string]bool{"exec": true, "exec-capacity": true, "exec-usage": true, "exec-reliability": true, "exec-inventory": true, "exec-teams": true}
 )
 
 type Screen struct {
@@ -64,6 +67,9 @@ type Screen struct {
 	Replaces   string   `json:"replaces,omitempty"`
 	Namespaces []string `json:"namespaces,omitempty"`
 	Widgets    []Widget `json:"widgets"`
+	// Groups are OpenShift group names: with them, a manager screen goes only
+	// to members of one of them (and to editors). A viewer is never sent the list.
+	Groups []string `json:"groups,omitempty"`
 }
 
 type Widget struct {
@@ -78,7 +84,7 @@ type Metric struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Unit  string `json:"unit,omitempty"`
-	View  string `json:"view"` // "kpi" (one value), "table" (one row per series) or "trend" (7 days)
+	View  string `json:"view"` // "kpi" (one value), "table" (one row per series), "trend" (7 days) or "bar" (the table's series as bars)
 	Query string `json:"-"`
 	Label string `json:"-"` // the series label that names a table row
 }
@@ -177,7 +183,7 @@ func checkMetric(m Metric) error {
 	case !text(m.Unit, 0, maxUnit):
 		return fmt.Errorf("unit must be at most %d characters", maxUnit)
 	case !views[m.View]:
-		return fmt.Errorf("view must be kpi, table or trend")
+		return fmt.Errorf("view must be kpi, table, trend or bar")
 	case !text(m.Query, 1, maxQuery):
 		return fmt.Errorf("query must be 1 to %d characters", maxQuery)
 	case m.Label != "" && !labelPattern.MatchString(m.Label):
@@ -197,9 +203,11 @@ func checkScreen(s Screen) error {
 	case !audiences[s.Audience]:
 		return fmt.Errorf("audience must be manager or mlops")
 	case s.Replaces != "" && (!managerPages[s.Replaces] || s.Audience != "manager"):
-		return fmt.Errorf("replaces must be exec, exec-capacity, exec-usage or exec-reliability, on a screen with audience manager")
+		return fmt.Errorf("replaces must be exec, exec-capacity, exec-usage, exec-reliability, exec-inventory or exec-teams, on a screen with audience manager")
 	case len(s.Namespaces) > maxNamespaces:
 		return fmt.Errorf("at most %d namespaces", maxNamespaces)
+	case len(s.Groups) > maxGroups:
+		return fmt.Errorf("at most %d groups", maxGroups)
 	case len(s.Widgets) == 0 || len(s.Widgets) > maxWidgets:
 		return fmt.Errorf("1 to %d widgets", maxWidgets)
 	}
@@ -207,6 +215,18 @@ func checkScreen(s Screen) error {
 		if !namespacePattern.MatchString(namespace) {
 			return fmt.Errorf("namespace %.70q is not a valid name", namespace)
 		}
+	}
+	seen := map[string]bool{}
+	for _, group := range s.Groups {
+		switch {
+		case group == access.Everyone:
+			return fmt.Errorf(`groups cannot hold "*": a screen for everyone has no groups`)
+		case !access.ValidGroupName(group):
+			return fmt.Errorf("group name %.40q is not valid", group)
+		case seen[group]:
+			return fmt.Errorf("group %.40q is listed twice", group)
+		}
+		seen[group] = true
 	}
 	for i, w := range s.Widgets {
 		switch {
@@ -327,12 +347,30 @@ func (s *Source) Snapshot() Snapshot {
 	return s.snapshot
 }
 
-// ManagerMetrics are the ids of the custom metrics that a screen made for
-// managers shows; a viewer is sent the results of these and of no other.
-func (s *Source) ManagerMetrics() map[string]bool {
+// shownTo reports whether a user in these groups is sent the screen as a
+// viewer: a manager screen with no groups, or one that names a group they are in.
+func (s Screen) shownTo(groups []string) bool {
+	if s.Audience != "manager" {
+		return false
+	}
+	if len(s.Groups) == 0 {
+		return true
+	}
+	for _, g := range groups {
+		if slices.Contains(s.Groups, g) {
+			return true
+		}
+	}
+	return false
+}
+
+// ManagerMetrics are the ids of the custom metrics that the manager screens
+// shown to a viewer in these groups use; the viewer is sent the results of
+// these and of no other, so a metric of a screen they cannot see stays hidden.
+func (s *Source) ManagerMetrics(groups []string) map[string]bool {
 	ids := map[string]bool{}
 	for _, screen := range s.Snapshot().Screens {
-		if screen.Audience != "manager" {
+		if !screen.shownTo(groups) {
 			continue
 		}
 		for _, w := range screen.Widgets {
@@ -344,20 +382,38 @@ func (s *Source) ManagerMetrics() map[string]bool {
 	return ids
 }
 
-// Handler answers GET /api/screens from memory. A viewer gets the screens
-// made for managers; an editor (editor reports true, or is nil) gets all.
-func (s *Source) Handler(editor func(*http.Request) bool) http.Handler {
+// Handler answers GET /api/screens from memory. An editor (editor reports
+// true, or is nil) gets all screens with their groups. A viewer gets the
+// manager screens that are for everyone or for a group they are in, without
+// the groups field: a viewer never learns the group list. A viewer is sent the
+// definitions (id, title, unit, view) of only the metrics those screens show.
+func (s *Source) Handler(editor func(*http.Request) bool, groups func(*http.Request) []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !webui.GetOnly(w, r) {
 			return
 		}
 		snapshot := s.Snapshot()
 		if editor != nil && !editor(r) {
+			var mine []string
+			if groups != nil {
+				mine = groups(r)
+			}
+			// new slice, and screens are copied by value: the shared snapshot stays as it is
 			all := snapshot.Screens
 			snapshot.Screens = make([]Screen, 0, len(all))
 			for _, screen := range all {
-				if screen.Audience == "manager" {
+				if screen.shownTo(mine) {
+					screen.Groups = nil
 					snapshot.Screens = append(snapshot.Screens, screen)
+				}
+			}
+			// of the metric definitions only those a screen sent here shows
+			shown := s.ManagerMetrics(mine)
+			metrics := snapshot.Metrics
+			snapshot.Metrics = make([]Metric, 0, len(shown))
+			for _, m := range metrics {
+				if shown[m.ID] {
+					snapshot.Metrics = append(snapshot.Metrics, m)
 				}
 			}
 			snapshot.Health.Error = "" // which entries were skipped is for whoever edits the file

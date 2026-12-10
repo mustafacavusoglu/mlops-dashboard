@@ -4,7 +4,7 @@
  * deterministic (seeded) and timestamps are relative to `now`.
  */
 import { demoHistory } from './history.ts'
-import type { CronWorkflow, DashboardResponse, Model, Pod, Project, RunSummary, Scaling } from '../types.ts'
+import type { BatchDeploy, CronWorkflow, DashboardResponse, Model, Pod, Project, ProjectEnvironment, RunSummary, Scaling } from '../types.ts'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -23,12 +23,21 @@ type ModelSeed = [namespace: string, name: string, runtime: string, format: stri
 
 /** Models running on MIG slices instead of full GPUs (per replica). */
 const MIG_BY_MODEL: Record<string, Record<string, number>> = {
-  'phi-3-mini-dev': { '3g.20gb': 1 },
-  'bge-m3-embedding': { '2g.10gb': 1 },
-  'fraud-xgboost': { '1g.5gb': 1 },
-  'ocr-detector': { '1g.5gb': 1 },
-  'ocr-recognizer': { '1g.5gb': 2 },
-  'wav2vec2-tr': { '2g.10gb': 1 },
+  'phi-3-mini-dev': { '4g.40gb': 1 },
+  'bge-m3-embedding': { '2g.20gb': 1 },
+  'fraud-xgboost': { '1g.20gb': 1 },
+  'ocr-detector': { '1g.20gb': 1 },
+  'ocr-recognizer': { '1g.20gb': 2 },
+  'wav2vec2-tr': { '2g.20gb': 1 },
+}
+
+/** Invented teams per namespace (project.team of the values.yaml); a namespace missing here has none. */
+const TEAMS: Record<string, string> = {
+  'chatbot-asistan': 'Dil Teknolojileri', 'belge-ozet': 'Dil Teknolojileri', 'metin-analiz': 'Dil Teknolojileri', 'ses-tanima': 'Dil Teknolojileri',
+  'rag-platform': 'Platform', 'ml-sandbox': 'Platform', 'ocr-servis': 'Platform',
+  'fraud-detection': 'Risk', 'kredi-skor': 'Risk', 'dolandiricilik-kural': 'Risk',
+  'churn-tahmin': 'Müşteri', 'musteri-segment': 'Müşteri', 'kampanya-oneri': 'Müşteri',
+  'fiyat-optimizasyon': 'Analitik', 'adres-eslestirme': 'Analitik', 'yeni-skor-model': 'Analitik',
 }
 
 const LLM_IMAGE = 'quay.io/modh/vllm:rhoai-2.19-cuda'
@@ -111,7 +120,7 @@ function buildModel([namespace, name, runtime, format, gpu, [min, max], state = 
   const isLLMISVC = runtime === 'LLMInferenceService'
   const created = now - (index * 3 + 2) * DAY - index * HOUR
   return {
-    namespace, name, type,
+    namespace, name, type, team: TEAMS[namespace],
     kind: isLLMISVC ? 'LLMInferenceService' : 'InferenceService',
     runtime: isLLMISVC ? undefined : runtime,
     images: [isLLMISVC ? 'ghcr.io/llm-d/llm-d:0.2.0' : type === 'llm' ? LLM_IMAGE : TRITON_IMAGE],
@@ -187,23 +196,20 @@ function buildCronWorkflow([namespace, name, schedule]: (typeof BATCH_SEEDS)[num
       status: missingImage ? 'missing' : 'exist',
       checkedAt: iso(now - (index + 1) * 13 * MINUTE),
     }],
-    // most projects keep their tables in values.yaml; some have no file yet
-    ...(index % 5 === 4 ? {} : { data: [{
-      // one project's values.yaml already names the next image, which is not deployed yet
-      imageId: index === 2 ? 'f91c0de7' : imageId,
-      match: index === 2 ? 'schedule' as const : 'image' as const,
-      image: {
-        reference: index === 2 ? 'f91c0de7' : imageId,
-        imageId: index === 2 ? 'f91c0de7' : imageId,
-        url: `https://nexus.example.com/repository/docker-internal/v2/mlops/app-${namespace}/manifests/${index === 2 ? 'f91c0de7' : imageId}`,
-        status: index === 2 ? 'exist' : missingImage ? 'missing' : 'exist',
-        checkedAt: iso(now - 9 * MINUTE),
-      },
-      input: { server: 'sqlprod01.company.local', database: 'Analitik', schema: 'dbo', table: `${name.replaceAll('-', '_').toUpperCase()}_GIRDI` },
-      output: { server: 'sqldw02.company.local', database: 'SkorAmbari', schema: 'MLOPS', table: `${name.replaceAll('-', '_').toUpperCase()}_SKOR` },
-    }] }),
+    team: TEAMS[namespace],
+    // most templates name their tables in env values; some read them elsewhere
+    // one template names its tables in two places: the server sends none of them
+    ...(index === 7 ? { tablesUnclear: true } : index % 5 === 4 ? {} : tables(name)),
+    experimentId: `exp-${(index * 37 + 11).toString(36)}`,
+    ...(index % 3 === 0 ? { limit: String(50_000 * (index + 1)) } : {}),
   }
 }
+
+/** The invented input and output table of a demo job. */
+const tables = (name: string): Pick<CronWorkflow, 'input' | 'output'> => ({
+  input: { server: 'sqlprod01.ic.example', database: 'ORNEK_GIRDI', schema: 'dbo', table: `${name.replaceAll('-', '_').toUpperCase()}_GIRDI` },
+  output: { server: 'sqldw02.ic.example', database: 'ORNEK_SKOR', schema: 'MLOPS', table: `${name.replaceAll('-', '_').toUpperCase()}_SKOR` },
+})
 
 const CUSTOM_SEEDS: ModelSeed[] = [
   ['kampanya-oneri', 'kampanya-skor-api', 'custom-fastapi-runtime', 'sklearn', 0, [2, 4]],
@@ -292,7 +298,85 @@ function withScaling(model: Model, index: number, now: number): Model {
   }
 }
 
-export function createDemoDashboard(date: Date): DashboardResponse {
+const BRANCHES = ['PROD', 'UAT', 'PROD2'] // own first, then AZURE_VALUES_OTHER_BRANCHES
+
+/** One values.yaml batch deploy per job, as the own branch declares it. */
+const deployOf = (w: CronWorkflow): BatchDeploy => ({
+  imageId: w.images[0]?.imageId, experimentId: w.experimentId, runId: `run-${w.name.length}`, limit: w.limit,
+  enabled: !w.suspended, cron: w.schedules[0], input: w.input, output: w.output,
+})
+
+/**
+ * The project on the three branches, with a few differences: UAT already runs a
+ * newer image and experiment for some, PROD2 lacks some projects, has a job
+ * switched off, and one file could not be read.
+ */
+function environments(project: Project, index: number, jobs: CronWorkflow[]): ProjectEnvironment[] | undefined {
+  if (project.key === 'BELGE_SINIFLANDIRMA') return BRANCHES.map((name) => ({ name, own: name === 'PROD', state: 'unknown', deployCount: 0 }))
+  const own = jobs.map(deployOf).map((d, i) => ({ ...d, image: jobs[i].images[0] && { ...jobs[i].images[0] } }))
+  const branch = (name: string): ProjectEnvironment => {
+    const absent = (state: ProjectEnvironment['state']): ProjectEnvironment => ({ name, own: name === 'PROD', state, deployCount: 0 })
+    if (project.key === 'ESKI_KAMPANYA') return absent('absent')
+    if (project.key === 'YENI_SKOR_MODEL') return name === 'UAT' ? { name, own: false, state: 'present', deployCount: 1, deploys: [{ imageId: 'b7e2a91c', experimentId: 'exp-yeni', cron: '0 5 * * *', enabled: true, input: { database: 'ORNEK_GIRDI', schema: 'dbo', table: 'YENI_SKOR_GIRDI' }, output: { database: 'ORNEK_SKOR', schema: 'MLOPS', table: 'YENI_SKOR_SKOR' } }] } : absent('absent')
+    if (name === 'PROD') return { name, own: true, state: 'present', deployCount: own.length, deploys: own, ...(index === 6 ? { stale: true } : {}) }
+    if (name === 'PROD2' && index % 4 === 1) return absent('absent')
+    if (name === 'PROD2' && index === 2) return absent('error')
+    const deploys = own.map(({ image: _image, ...d }, i): BatchDeploy => name === 'UAT' && index % 3 === 0 && i === 0
+      ? { ...d, imageId: 'f91c0de7', experimentId: `${d.experimentId}-v2` }
+      : name === 'PROD2' && index % 4 === 3 && i === 0 ? { ...d, enabled: false } : d)
+    if (name === 'UAT' && index === 4) deploys.push({ imageId: '5d0e77aa', experimentId: 'exp-deneme', cron: '0 12 * * 1-5', enabled: true, input: { database: 'ORNEK_GIRDI', schema: 'dbo', table: 'DENEME_GIRDI' }, output: { database: 'ORNEK_SKOR', schema: 'MLOPS', table: 'DENEME_SKOR' } })
+    return { name, own: false, state: 'present', deployCount: deploys.length, deploys }
+  }
+  return BRANCHES.map(branch)
+}
+
+/** "kredi-skor" → "Kredi Skor" */
+const projectName = (namespace: string) => namespace.split('-').map((word) => word.charAt(0).toLocaleUpperCase('tr-TR') + word.slice(1)).join(' ')
+
+/**
+ * The demo at a larger scale (DEMO_SCALE=large): `copies` copies of every model
+ * and job, spread over five variants of each namespace and team, so a page
+ * shows hundreds of rows, dozens of teams and many namespaces. Invented names.
+ */
+function scaleUp(d: DashboardResponse, copies: number): DashboardResponse {
+  const VARIANTS = 5
+  const ns = (namespace: string, v: number) => (v ? `${namespace}-${v + 1}` : namespace)
+  const team = (name: string | undefined, v: number) => name && (v ? `${name} ${v + 1}` : name)
+  const name = (base: string, c: number) => (c ? `${base}-${c}` : base)
+  const copiesOf = <T,>(list: T[], make: (item: T, c: number, v: number) => T) => Array.from({ length: copies }, (_, c) => list.map((item) => make(item, c, c % VARIANTS))).flat()
+  const models = copiesOf(d.models, (m, c, v) => ({ ...m, name: name(m.name, c), namespace: ns(m.namespace, v), team: team(m.team, v), url: m.url && `https://${name(m.name, c)}-${ns(m.namespace, v)}.apps.ocp.example.local` }))
+  const cronWorkflows = copiesOf(d.cronWorkflows, (w, c, v) => ({ ...w, name: name(w.name, c), namespace: ns(w.namespace, v), team: team(w.team, v) }))
+  const projects = Array.from({ length: VARIANTS }, (_, v) => d.projects.map((p) => ({
+    ...p, key: v ? `${p.key}_${v + 1}` : p.key, namespace: ns(p.namespace, v), team: team(p.team, v),
+    cronWorkflows: cronWorkflows.filter((w) => w.namespace === ns(p.namespace, v)).length,
+    inferenceServices: models.filter((m) => m.namespace === ns(p.namespace, v) && m.type === 'custom').length,
+  }))).flat()
+  return { ...d, models, cronWorkflows, projects, namespaces: [...new Set([...models, ...cronWorkflows, ...projects].map((item) => item.namespace))].sort() }
+}
+
+/**
+ * DEMO_SHAPE="teams=50,llm=20,ml=40,custom=30,batch=120": the large demo cut to
+ * these counts per kind, with its models and jobs spread over that many teams.
+ */
+function shaped(d: DashboardResponse, spec: string): DashboardResponse {
+  const want = Object.fromEntries(spec.split(',').map((part) => part.trim().split('=')).map(([key, value]) => [key, Number(value)])) as Record<string, number>
+  const perBase = Math.max(1, Math.ceil((want.teams || 5) / 5))
+  const spread = <T extends { team?: string }>(list: T[]) => list.map((item, i) => {
+    const base = item.team?.replace(/ \d+$/, '')
+    return base ? { ...item, team: i % perBase ? `${base} ${(i % perBase) + 1}` : base } : item
+  })
+  const take = (type: string) => spread(d.models.filter((m) => m.type === type).slice(0, want[type] ?? Infinity))
+  return { ...d, models: [...take('llm'), ...take('ml'), ...take('custom')], cronWorkflows: spread(d.cronWorkflows.slice(0, want.batch ?? Infinity)) }
+}
+
+export function createDemoDashboard(date: Date, scale = 1): DashboardResponse {
+  const base = buildDemoDashboard(date)
+  const shape = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.DEMO_SHAPE
+  if (shape) return shaped(scaleUp(base, 10), shape)
+  return scale > 1 ? scaleUp(base, scale) : base
+}
+
+function buildDemoDashboard(date: Date): DashboardResponse {
   const now = date.getTime()
   const random = seeded(42)
   const models = [
@@ -316,10 +400,14 @@ export function createDemoDashboard(date: Date): DashboardResponse {
       }
     }),
     ...EMPTY_PROJECTS,
-  ].sort((a, b) => a.key.localeCompare(b.key))
+  ].sort((a, b) => a.key.localeCompare(b.key)).map((p, i) => ({
+    ...p, team: TEAMS[p.namespace], name: projectName(p.namespace), description: `${projectName(p.namespace)} projesinin modelleri ve zamanlanmış işleri`,
+    environments: environments(p, i, cronWorkflows.filter((w) => w.namespace === p.namespace)),
+  }))
 
   return {
     generatedAt: iso(now),
+    managerProblems: true,
     console: {
       url: 'https://console-openshift-console.apps.demo.example',
       refs: {
@@ -330,11 +418,36 @@ export function createDemoDashboard(date: Date): DashboardResponse {
       },
     },
     refreshIntervalSeconds: 30,
-    sources: { projects: ok, cluster: ok, pods: ok, registry: { ...ok, lastSuccess: iso(now - 13 * MINUTE) }, history: ok },
+    sources: { projects: ok, cluster: ok, pods: ok, registry: { ...ok, lastSuccess: iso(now - 13 * MINUTE) }, history: ok, values: ok },
     namespaces: [...new Set([...models, ...cronWorkflows, ...projects].map((item) => item.namespace))].sort(),
     projects,
     models,
     cronWorkflows,
+  }
+}
+
+/**
+ * What a viewer receives, as the server's forViewer cuts it: no images, storage,
+ * node names, cluster error texts, console links, database servers, experiment
+ * ids, limits, project descriptions or batch deploys.
+ */
+export function forViewer(full: DashboardResponse): DashboardResponse {
+  const quiet = <T extends { error?: string }>(h: T): T => (h.error ? { ...h, error: 'ayrıntı editörlere gösterilir' } : h)
+  const pods = (list?: Pod[]) => list?.map((p): Pod => ({ name: p.name, phase: p.phase, ready: p.ready, containers: p.containers, restarts: p.restarts, startedAt: p.startedAt, component: p.component, ...(p.node ? { node: '-' } : {}) }))
+  const table = (t?: CronWorkflow['input']) => t && { database: t.database, schema: t.schema, table: t.table }
+  return {
+    ...full,
+    console: { url: '', refs: {} },
+    sources: Object.fromEntries(Object.entries(full.sources).map(([key, h]) => [key, quiet(h)])) as DashboardResponse['sources'],
+    models: full.models.map(({ failure: _f, message: _m, images: _i, imagesFromPods: _p, storageUri: _s, ...m }) => ({
+      ...m, pods: pods(m.pods), scaling: m.scaling && { ...m.scaling, error: undefined, message: undefined },
+    })),
+    cronWorkflows: full.cronWorkflows.map(({ experimentId: _e, limit: _l, ...w }) => ({
+      ...w, input: table(w.input), output: table(w.output),
+      images: w.images.map((image, i) => ({ reference: `imaj ${i + 1}`, status: image.status, checkedAt: image.checkedAt })),
+      lastRun: w.lastRun && { ...w.lastRun, pods: pods(w.lastRun.pods) ?? [] },
+    })),
+    projects: full.projects.map(({ description: _d, ...p }) => ({ ...p, environments: p.environments?.map(({ deploys: _x, ...e }) => e) })),
   }
 }
 

@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -55,6 +56,7 @@ const (
 	maxUserName = 120
 	maxGroups   = 100
 	maxGroup    = 253
+	maxKept     = 500 // group names kept per cached answer
 	maxPolicy   = 64 << 10
 	maxNodes    = 1000 // YAML values in the access file
 	timeout     = 5 * time.Second
@@ -77,8 +79,7 @@ func newGroups(list []string) (Groups, error) {
 		switch {
 		case name == Everyone:
 			g.everyone = true
-		// no control or format character: an invisible one makes a name that matches no group, or reads as another
-		case name == "" || len(name) > maxGroup || strings.ContainsFunc(name, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }):
+		case !ValidGroupName(name):
 			return g, fmt.Errorf("group name %.40q is not valid", name)
 		default:
 			g.names[name] = true
@@ -89,6 +90,15 @@ func newGroups(list []string) (Groups, error) {
 		return g, fmt.Errorf(`"*" (everyone) cannot be listed together with group names`)
 	}
 	return g, nil
+}
+
+// ValidGroupName reports whether name can be an OpenShift group name as
+// written in a list: not empty, no spaces around it, at most 253 bytes, and no
+// control or format character (an invisible one makes a name that matches no
+// group, or reads as another). The screen file follows the same rule.
+func ValidGroupName(name string) bool {
+	return name != "" && name == strings.TrimSpace(name) && len(name) <= maxGroup &&
+		!strings.ContainsFunc(name, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) })
 }
 
 func (g Groups) admits(userGroups []string) bool {
@@ -202,7 +212,12 @@ type Checker struct {
 // expired: the groups could not be read because the user's token is missing
 // or no longer accepted; signing in again gives what they are due.
 // unknown: OpenShift could not be asked just now; asking again later may.
-type rights struct{ viewer, editor, expired, unknown bool }
+// groups: the user's groups from the same lookup, bounded; nil when there was
+// no lookup or it failed. The slice is never changed after it is stored.
+type rights struct {
+	viewer, editor, expired, unknown bool
+	groups                           []string
+}
 
 type answer struct {
 	rights
@@ -346,7 +361,7 @@ func (c *Checker) of(r *http.Request) rights {
 		log.Printf("access: cannot read the user's groups: %v", err) // never the token
 	default:
 		editor := policy.editors.admits(groups)
-		result, ttl = rights{viewer: editor || policy.viewers.admits(groups), editor: editor}, cacheTTL
+		result, ttl = rights{viewer: editor || policy.viewers.admits(groups), editor: editor, groups: keep(groups)}, cacheTTL
 	}
 	c.mu.Lock()
 	if c.version != version {
@@ -367,6 +382,21 @@ func (c *Checker) of(r *http.Request) rights {
 	c.cache[key] = answer{rights: result, expires: time.Now().Add(ttl)}
 	c.mu.Unlock()
 	return result
+}
+
+// keep bounds the groups stored with a cached answer, so the cache cannot
+// grow without limit whatever OpenShift sends.
+func keep(groups []string) []string {
+	kept := make([]string, 0, min(len(groups), maxKept))
+	for _, name := range groups {
+		if len(kept) == maxKept {
+			break
+		}
+		if len(name) <= maxGroup {
+			kept = append(kept, name)
+		}
+	}
+	return kept
 }
 
 // groups asks OpenShift who the token's user is; the answer carries every
@@ -440,6 +470,12 @@ func (c *Checker) Role(r *http.Request) string {
 
 // Editor reports whether the user behind r is an editor.
 func (c *Checker) Editor(r *http.Request) bool { return c.of(r).editor }
+
+// Groups returns the OpenShift groups of the user behind r, from the same
+// cached answer as Role (no second question to OpenShift). It is nil when the
+// groups are not known: no token, a failed lookup, or a policy that admits
+// everyone as editors, where no lookup is made.
+func (c *Checker) Groups(r *http.Request) []string { return slices.Clone(c.of(r).groups) }
 
 func refuse(w http.ResponseWriter, message string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -1,13 +1,13 @@
 # Ekranlar Ve Özelleştirme
 
-Bir ekran, kart kataloğundan seçilmiş kartların sıralı listesidir. Yönetici görünümündeki dört sayfa da aynı biçimde tanımlıdır; yeni bir ekran onlar gibi davranır.
+Bir ekran, kart kataloğundan seçilmiş kartların sıralı listesidir. Yönetici görünümündeki altı sayfa (Özet, Kapasite, Kullanım, Güvenilirlik, Envanter, Takımlar) da aynı biçimde tanımlıdır; yeni bir ekran onlar gibi davranır. Bir modelin ya da zamanlanmış işin ayrıntı sayfaları ekran değildir; bkz. “Detay Sayfaları”.
 
 ## Ekran Türleri
 
 | Tür | Nerede durur | Kim görür | Nasıl değişir |
 |---|---|---|---|
 | **Hazır** | Uygulamanın içinde | Herkes | Editör “Bu sayfayı düzenle” ile değiştirir; değişiklik ortak dosyaya girince herkes için geçerli olur (aşağıda “Yönetici Sayfalarını Düzenleme”). “Kopyala ve düzenle” ayrı bir kişisel kopya açar. |
-| **Ortak** | Azure Repos’taki ekran dosyasında (`AZURE_SCREENS_PATH`) | Herkes | Dosyaya yapılan, gözden geçirilmiş bir commit ile. Uygulama dosyayı `PROJECT_REFRESH_INTERVAL` aralığıyla yeniden okur; yeniden kurulum gerekmez. |
+| **Ortak** | Azure Repos’taki ekran dosyasında (`AZURE_SCREENS_PATH`) | Herkes; `groups` varsa yalnızca o grupların üyeleri ve editörler | Dosyaya yapılan, gözden geçirilmiş bir commit ile. Uygulama dosyayı `PROJECT_REFRESH_INTERVAL` aralığıyla yeniden okur; yeniden kurulum gerekmez. |
 | **Kişisel** | Kullanıcının tarayıcısında (`localStorage`) | Yalnızca o tarayıcı | Arayüzden: “Yeni ekran” ya da “Kopyala ve düzenle”. |
 
 Ekranı yalnızca editörler (yetki dosyasındaki `editors` listesi) oluşturur, kopyalar, düzenler, içe ve dışa aktarır; viewer rolündeki kullanıcı hazır ekranları ve yöneticiler için hazırlanmış ortak ekranları (`audience: manager`) yalnızca görür.
@@ -22,9 +22,113 @@ Uygulamanın yazma ucu yoktur: sunucu hiçbir ekranı kaydetmez. Bu bilinçli bi
 4. Her kartta yukarı/aşağı taşıma, genişlik, varsa seçenekler ve kaldırma düğmeleri vardır.
 5. **Kaydet** ekranı tarayıcıya yazar. **Dışa aktar** JSON’unu verir, **İçe aktar** yapıştırılan JSON’u doğrulayıp ekler.
 
+## Yönetici Sayfaları
+
+Yönetici görünümünün altı hazır sayfası vardır. Her biri aşağıdaki kartlardan kurulur; Thanos ya da LiteLLM kapalıysa onlara bağlı kartlar gizlenir.
+
+| Sayfa | Kimlik | Ne gösterir |
+|---|---|---|
+| **Özet** | `exec` | Beş saniyede genel durum: tek cümlelik durum şeridi; her tür (LLM, ML, Custom Serve, Batch) için kaçının çalıştığını ve kaçının sorunlu olduğunu gösteren renkli çubuklar; istek, token, GPU doluluk, zamanlanmış iş başarısı ve açık sorun rakamları; GPU türlerine göre doluluk; dil modeli kullanımı (toplam ve model başına); önümüzdeki 24 saatin çalışma takvimi; açık sorunlar; takımlara göre model çubukları. |
+| **Kapasite** | `exec-capacity` | GPU kapasitesi türüne göre (tam GPU ve MIG dilimleri): toplam, ayrılan, boş, kullanım oranı; kimin hangi türden kaç GPU tuttuğu; seyir eğrileri ve ölçek planından sapma. |
+| **Kullanım** | `exec-usage` | Dil modellerinin istek, token, yük, bekleyen istek ve hata oranı; saatlik eğriler; model başına kullanım; LiteLLM varsa geçitteki takım, anahtar, model ve kullanıcı sayıları. |
+| **Güvenilirlik** | `exec-reliability` | Erişilebilirlik, kesinti, plana uyum, zamanlanmış iş başarısı; açık sorunlar; başarısız işler; batch işlerinin ilerlemesi. |
+| **Envanter** | `exec-inventory` | Tüm modeller ve zamanlanmış işler tek listede (tür, takım, proje, durum ve ortama göre süzülür); önümüzdeki 24 saatte çalışacak işler; ortamlar. Ada tıklayınca ayrıntı sayfası açılır. |
+| **Takımlar** | `exec-teams` | Hangi takımın kaç projesi, modeli ve işi var, türlerine göre; sorunlu olanlar ve tuttukları GPU; ortamlar. |
+
+## Sorunları Gösterme Ayarı
+
+Sunucu ayarı `MANAGER_SHOW_PROBLEMS` (varsayılan açık) yönetici görünümünün sorunları adlandırıp adlandırmayacağını belirler. Kapalıyken hazır yönetici sayfalarında, yöneticiler için hazırlanmış ortak ekranlarda ve detay sayfalarında, editörler ve viewer’lar için aynı biçimde:
+
+- `problems`, `kpi-open-problems` ve `batch-failures` kartları gösterilmez (ekranın altında “gösterilmiyor” notu da çıkmaz);
+- yönetici menüsündeki Özet’te sorun sayısı rozeti olmaz;
+- durum şeridi sorun saymaz, yalnızca kaç model ve işin izlendiğini ve kaç modelin hizmet verdiğini söyler;
+- envanter özetinde “sorunlu” sayısı yerine çalışanlar ve “diğer” görünür; takım analizinde “Sorunlu” sütunu olmaz.
+
+Listelerde tek tek kayıtların durum rengi ve etiketi kalır. MLOps görünümü bu ayardan etkilenmez. Geliştirme sunucusunda `DEMO_PROBLEMS=off npm run dev` ayarı kapalı hâliyle gösterir.
+
+“Açık sorunlar” kartı ilk satırları gösterir; kartın başlığı, “ve N sorun daha” satırı ve **Tümünü gör** düğmesi bütün sorunları büyük bir pencerede açar: türe ve (biliniyorsa) takıma göre süzülür, aranır, kartla aynı sırada listelenir ve bir satıra tıklamak pencereyi kapatıp o kaydın detay sayfasını açar. Pencere Esc ya da **Kapat** ile kapanır; sorunları gösterme ayarı kapalıyken ne kart ne pencere vardır.
+
+## Filtreler
+
+Listelerde ve yönetici sayfalarında aynı çoklu seçimli filtre kullanılır: filtrenin adı ve seçili değer sayısı bir düğmededir; düğme bir arama kutusu ve onay kutulu bir liste açar. Her seçeneğin yanında, diğer etkin filtrelerle birlikte kaç kayıt bulacağı yazar; hiç kayıt bulmayacak seçenekler soluk görünür ama gizlenmez. Seçilenler tablonun üstünde kaldırılabilir etiketler olarak durur; **Filtreleri temizle** hepsini kaldırır ve bir satır kaç kaydın gösterildiğini söyler (“18 / 120 iş”). Bir filtrenin içinde seçilen değerlerden **herhangi biri**, filtreler arasında **hepsi** aranır.
+
+Seçim adreste durur (`?f=team=Risk&team=Analitik&ns=kredi-skor`); bağlantı paylaşılabilir ve sayfa yenilenince kaybolmaz. Filtre başına en çok 50 değer ve değer başına en çok 200 karakter okunur; bilinmeyen anahtarlar ve veride olmayan değerler yok sayılır. KPI kutucuklarına ve grafik dilimlerine tıklamak aynı filtreleri seçer; eski tek değerli bağlantılar (`?f=failed`) da çalışır. Bir rolün verisinde olmayan alanın filtresi (örneğin takım bilgisi okunmuyorsa Takım) görünmez.
+
+| Sayfa | Filtreler |
+|---|---|
+| MLOps · Batch | Son çalışma, Sağlık, Image (Mevcut / Bulunamadı / Hata / kontrol yok), Zamanlama (önümüzdeki 24 saatte çalışacak / askıda), Takım, Proje, Girdi ve Çıktı veritabanı ve tablosu, Sunucu, Tablo bilgisi belirsiz |
+| MLOps · LLM, ML, Custom Serve | Durum, Sağlık, Takım, Proje, GPU türü (tam GPU’nun adı, her MIG profili, GPU’suz), Runtime, Ölçekleme (KEDA planı var / yok / plana uymuyor), sorunlu pod |
+| MLOps · Projeler | Takım, Ortam (her ortamda tanımlı / tanımlı değil), Ortam farkı, İçerdiği tür, Eksik (kaynağı eksik, namespace’i olmayan) |
+| Yönetici sayfaları | Sayfanın üstünde tek bir çubuk; sayfadaki kartların anladığı filtreler: Tür, Takım, Proje, Durum, Ortam, GPU kullanımı (Envanter), Takımın GPU’su (Takımlar; tür seçimleri ayrıca kalır), GPU türü (Kapasite), Model (Kullanım), Son çalışması sorunlu olanlar (Çalışma takvimi; sorunlar gizliyse yok). |
+
+Yönetici sayfasında çubuk sayfanın bütün verisini daraltır; bir filtreyi anlamayan kartta o filtrenin etkisi yalnızca verinin daralmasıdır. Kullanım satırları takım taşımaz; takım, namespace üzerinden projeden ve modellerden eşlenir. Veritabanı, tablo ve sunucu filtreleri yalnızca MLOps görünümündedir.
+
+GPU’lar her yerde türünün adıyla yazılır: sunucunun verdiği tam GPU adı (`GPU_FULL_NAME`, örneğin “2 × GH200 GPU”) ya da MIG profili (“1 × 2g.20gb GPU”). Ad bilinmiyorsa (Thanos yok ya da eski sunucu) yalnızca “GPU” yazar. Farklı türler tek bir sayıda toplanmaz: “3 GH200 GPU + 2 MIG dilimi”.
+
+## Uzun Listeler
+
+Hiçbir liste sessizce kesilmez. Özet kartlar (takımlar, dil modeli kullanımı, GPU’ları tutan projeler, çalışma takvimi, batch ilerlemesi, açık sorunlar) `limit` verildiğinde ilk satırları gösterir, altında “ve N … daha · Tümünü gör” yazar; bu, verinin tam sayfasını (Takımlar, Kullanım, Kapasite) açar ya da tam sayfası olmayanlarda tümünü büyük bir pencerede gösterir. `limit` verilmeyen çubuk grafikler bütün satırları gösterir; on iki satırdan fazlası sınırlı yükseklikte kaydırılır. Tablolar bütün satırları sayfalara böler (varsayılan 25 satır; tablo kartlarında `limit` sayfa boyutudur): sıralama, filtre ve arama bütün satırlar üzerinde çalışır. Uzun adlar kısaltılır, tam hâli üzerine gelince görünür.
+
+Satırlar aşağı doğru açılmaz. MLOps listelerinde (Batch, modeller, Projeler, LiteLLM) satıra tıklamak ya da Enter ayrıntıyı büyük bir pencerede açar; Batch, model ve Projeler sayfalarında açık ayrıntı adrese yazılır, bağlantısı paylaşılabilir. Yönetici görünümünde bir model ya da işin satırı onun detay sayfasını açar.
+
+Geliştirme sunucusunda `DEMO_SCALE=large npm run dev` örnek veriyi büyütür (yaklaşık 25 takım, 300 model, 200 iş, 75 namespace).
+
+## Detay Sayfaları
+
+Bir kartta model ya da zamanlanmış iş adına tıklayınca onun ayrıntı sayfası açılır. Sayfalar yönetici görünümüne aittir, viewer’lar da açabilir. Bunlar ekran değildir: `replaces` ile değiştirilemez, arayüzden düzenlenemez.
+
+Adresleri paylaşılabilir; iş için “namespace/ad”, model için “namespace/ad/tür” biçimindedir ve `/` işareti `%2F` yazılır. Tür (`InferenceService`, `LLMInferenceService`), aynı adı taşıyan iki farklı model türünü ayırır; türü olmayan eski bir model bağlantısı da açılır ve o addaki ilk modeli gösterir:
+
+```
+#/exec-batch?id=kredi-skor%2Fgunluk-skor
+#/exec-model?id=kredi-skor%2Fmetin-analiz%2FInferenceService
+```
+
+Adres sayfa yenilenince de aynı ayrıntıyı açar. İş ya da model artık yoksa sayfa başlığında “Kayıt bulunamadı” yazar; bağlantıdaki ad sayfada gösterilmez.
+
+**Zamanlanmış iş (`exec-batch`):**
+
+- Durum, son ve sonraki çalışma, son çalışmaların başarısı, önümüzdeki 24 saatteki çalışma sayısı.
+- Girdi ve çıktı tabloları: veritabanı, şema, tablo. Sunucu adını yalnızca editörler görür. İş tanımı tabloları birden çok yerde veriyorsa sunucu tablo göndermez; sayfada “Tablo bilgisi belirsiz: iş tanımında birden çok kaynak var” yazar.
+- Batch metrikleri, MLOps Batch sayfasının satır ayrıntısında ve `batch-progress` kartında olduğu gibi tek bir şerit hâlinde (aşağıdaki “Batch Metriklerinin Adları”).
+- Son çalışmalar ve süreleri.
+- Zamanlama (cron ifadesi, saat dilimi) ve önümüzdeki 24 saatin çalışma takvimi.
+- Editörler ayrıca Experiment ID ve Limit değerlerini ve **MLOps görünümünde aç** düğmesini görür.
+
+Takvim, cron ifadesinden önümüzdeki 24 saatteki tüm çalışmaları çıkarır; ama ifadeye yalnızca ilk çalışması sunucunun bildirdiği sonraki çalışmayla aynı çıkarsa güvenir. Aynı çıkmazsa ya da ifade okunamazsa yalnızca sunucunun bildirdiği sonraki çalışma gösterilir.
+
+**Model (`exec-model`):**
+
+- Durum, kopya sayısı (hazır / çalışan), GPU ve son 7 günün erişilebilirliği.
+- Modelin adresi (endpoint) ve açık sorunları.
+- Dil modelinde ayrıca kullanım: istek, token, yanıt süresi, ilk yanıt, kuyrukta bekleme, bekleyen istek ve hata oranı (Thanos gerekir).
+- Zamana göre ölçeklenen modelde ölçek planı grafiği.
+- Editörler **MLOps görünümünde aç** düğmesini görür.
+
+### Batch Metriklerinin Adları
+
+Batch metrikleri her yerde aynı biçimde gösterilir: “Batch metrikleri · proje bazında” başlığı (projede birden çok iş varsa “(projede N iş)”) ve altında dört eşit hücre. Her hücrede üstte ad, ortada değer, altta kısa bir açıklama vardır; tam sayılar, anlamları ve metrik adları hücrenin üzerine gelince görünür. Metrik sisteminde projeye ait hiçbir değer yoksa şerit gösterilmez; tek bir değer eksikse hücresinde çizgi (—) durur.
+
+| Hücre | Değer | Alt satır | Metrik |
+|---|---|---|---|
+| Son çalışma | Başarılı ya da Başarısız | metriğe göre | `mlops_batch_job_status` (1 başarılı, 0 başarısız) |
+| İlerleme | Yüzde ve ince bir çubuk: işlenen kayıt no / girdi tablosunun son kayıt no | “x / y kayıt” | `mlops_batch_current_offset`, `mlops_batch_input_max_id` |
+| Bu çalışmada | Tahmin üretilen satır (“1,6 Mn tahmin”) | Okunan satır ve fark varsa tahminsiz kalan satır (“1,7 Mn satır okundu · 50 B tahminsiz”) | `mlops_batch_total_predicted_rows`, `mlops_batch_current_processed` |
+| Toplam tahmin | Tüm çalışmalarda üretilen tahmin | tüm çalışmalar | `mlops_batch_cumulative_predicted_rows_total` |
+
+## Ortamlar Ve Takımlar
+
+Takım, her projenin `values.yaml` dosyasındaki `project.team` alanından gelir. Değerler okunmuyorsa ya da alan yazılmamışsa takım bilinmez.
+
+Ortamlar `values.yaml` dosyasının okunduğu dallardır: önce bu kümenin kendi dalı (`AZURE_VALUES_BRANCH`), sonra `AZURE_VALUES_OTHER_BRANCHES` listesindekiler (örneğin `PROD,PROD2`). Liste boşsa yalnızca kendi dal vardır.
+
+- Yönetici görünümü takımı ve ortamı rozet ve sayı olarak gösterir (envanter listesi, ayrıntı sayfaları, **Ortamlar** ve takım kartları).
+- MLOps görünümündeki Projects sayfası, projenin batch tanımlarını (`batchDeploys`) her ortamda kendi ortamıyla karşılaştırır: Image ID, Experiment ID, zamanlama, açık/kapalı, tablolar ve limit. Tanımlar listedeki sıralarına göre eşlenir; kendi ortamdan farklı değer `≠` ile işaretlenir. Image ID’nin imaj kayıt defterindeki (registry) durumu yalnızca kendi ortam için gösterilir.
+- `values.yaml` okunmuyorsa takım ve ortam kartları boş çerçeve göstermez; bilginin okunmadığını söyler.
+
 ## Yönetici Sayfalarını Düzenleme
 
-Yönetici görünümünün dört hazır sayfası (Özet, Kapasite, Kullanım, Güvenilirlik) MLOps ekibince değiştirilebilir: kart eklenir, çıkarılır, sıralanır, başlık ve açıklama değiştirilir. Bunun için `AZURE_SCREENS_PATH` tanımlı olmalıdır.
+Yönetici görünümünün altı hazır sayfası (Özet, Kapasite, Kullanım, Güvenilirlik, Envanter, Takımlar) MLOps ekibince değiştirilebilir: kart eklenir, çıkarılır, sıralanır, başlık ve açıklama değiştirilir. Bunun için `AZURE_SCREENS_PATH` tanımlı olmalıdır.
 
 1. Editör, Yönetici görünümünde sayfayı açar ve **Bu sayfayı düzenle**’ye basar. Sayfanın bir taslağı açılır; taslak kişiseldir, yalnız o tarayıcıda durur ve kimsenin ekranını değiştirmez.
 2. Kartlar düzenlenir, **Kaydet**’e basılır. Taslak sol menüde Kişisel ekranlar arasında görünür ve istenildiği kadar düzenlenir.
@@ -39,6 +143,20 @@ Yeniden düzenlemek için aynı adımlar izlenir ve dosyadaki eski kayıt yenisi
 ```
 
 Değişiklik neden doğrudan arayüzden kaydedilmiyor: uygulamanın yazma ucu yoktur ve yöneticilerin gördüğü ekranın her değişikliği, kimin yaptığı belli ve gözden geçirilmiş bir commit olarak kalır.
+
+## Ekranı Kimin Göreceği
+
+Bir ortak ekran `groups` alanı taşıyabilir: OpenShift grup adlarının listesi.
+
+- `groups` varsa sunucu ekranı yalnızca bu gruplardan en az birinin üyesine ve editörlere gönderir. Diğer kullanıcılar ekranı hiç almaz, listede de görmez.
+- `groups` yoksa ekranı hedef kitlenin (`audience`) izin verdiği herkes görür.
+- Sınırı sunucu uygular. Arayüz yalnızca düzenler ve açıklar: ekran düzenleyicisinde yalnız yönetici ekranlarında bulunan “Görebilecek gruplar” alanı vardır; editörler ekranın başlığında da hangi grupların göreceğini okur.
+- Kişisel bir ekranın `groups` alanı kendi başına bir şey yapmaz; ekran ortak dosyaya girince geçerli olur.
+
+```json
+{ "id": "risk-ozeti", "title": "Risk Özeti", "audience": "manager", "groups": ["risk-yoneticileri"],
+  "widgets": [ { "widget": "kpi-models-serving" }, { "widget": "problems", "width": "full" } ] }
+```
 
 ## Ortak Ekran Dosyası
 
@@ -71,11 +189,12 @@ Dosya, proje listesinin durduğu Azure deposunda ve aynı dalda tutulur. Örnek:
 | `id` | `^[a-z0-9][a-z0-9-]{0,39}$`, dosya içinde tekil. |
 | `title` | 1–60 karakter. `description` en çok 200. Kontrol karakteri olamaz. |
 | `audience` | `manager` ya da `mlops`: ekranın listelendiği görünüm. |
-| `replaces` | İsteğe bağlı: `exec` (Özet), `exec-capacity`, `exec-usage` ya da `exec-reliability`. Ekran o hazır yönetici sayfasının yerini alır. Yalnızca `audience: manager` ekranında bulunabilir; bir sayfanın yerini yalnızca bir ekran alabilir (ikincisi atlanır). |
+| `replaces` | İsteğe bağlı: `exec` (Özet), `exec-capacity`, `exec-usage`, `exec-reliability`, `exec-inventory` ya da `exec-teams`. Ekran o hazır yönetici sayfasının yerini alır. Yalnızca `audience: manager` ekranında bulunabilir; bir sayfanın yerini yalnızca bir ekran alabilir (ikincisi atlanır). |
 | `namespaces` | İsteğe bağlı, en çok 50 geçerli namespace adı. |
+| `groups` | İsteğe bağlı, en çok 20 OpenShift grup adı; her biri 1–253 bayt, kontrol, biçim ve satır ayırıcı karakteri olamaz. Aynı ad bir kez sayılır. Anlamı için “Ekranı Kimin Göreceği”. |
 | `widgets` | 1–40 kart. `widget` katalogdaki kart kimliği, `width` `kpi`, `half` ya da `full`. |
 | `options` | En çok 10 anahtar; değerler metin (en çok 100 karakter), sayı ya da `true`/`false`. |
-| `metrics` | En çok 20 özel metrik. `view`: `kpi`, `table` ya da `trend`. `query` 1–1000 karakter. |
+| `metrics` | En çok 20 özel metrik. `view`: `kpi`, `table`, `trend` ya da `bar`. `query` 1–1000 karakter. |
 
 Bilinmeyen alan içeren ya da bir kuralı bozan kayıt atlanır ve ekran sayfalarının üstündeki “Ortak ekranlar” uyarısında nedeniyle listelenir; diğer ekranlar yüklenmeye devam eder. Dosya okunamaz ya da bozuksa son geçerli hâli kullanılır. Aynı kurallar arayüzdeki “İçe aktar” için de geçerlidir. Katalogda olmayan bir kart kimliği “Bilinmeyen kart” olarak görünür.
 
@@ -89,7 +208,10 @@ Katalogda olmayan bir veri, ortak dosyanın `metrics` bölümünde PromQL ile ta
 |---|---|
 | `view: "kpi"` | Sorgu tek değer döndürür; büyük rakam olarak gösterilir. |
 | `view: "table"` | Sorgu birden çok seri döndürür; en büyük 20 seri satır olur. `label`, satır adını veren etikettir. |
+| `view: "bar"` | Sorgu birden çok seri döndürür; şu anki değerler yatay çubuk olur, en büyük üstte. En çok 12 çubuk gösterilir, kalanı “Diğer” satırında toplanır. |
 | `view: "trend"` | Son 7 gün saatlik eğri. Yalnızca bu görünümle tanımlanan metrik için geçmiş okunur. |
+
+Ekran, `metric` kartının `view` seçeneğiyle metriğin kendi görünümünü değiştirebilir (örneğin tablo olarak tanımlı metriği çubuk gösterir). Eğri için metriğin `trend` olarak tanımlanmış olması gerekir; geçmiş yalnız o zaman okunur.
 
 Güvenlik sınırları:
 
@@ -112,6 +234,15 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `problems` | Açık sorunlar | Küme | half | `limit` |
 | `trend-tiles` | Son 7 günün seyri | Thanos | half | |
 | `models` | Model listesi | Küme | full | `type`, `limit` |
+| `inventory-summary` | Model envanteri özeti | Küme | full | |
+| `kpi-inventory` | Model ve iş sayısı | Küme | kpi | `type` |
+| `inventory` | Model envanteri (liste) | Küme | full | `type`, `limit` |
+| `environments` | Ortamlar | Küme | half | |
+| `kpi-teams` | Takım sayısı | Küme | kpi | |
+| `team-bars` | Takımlara göre modeller | Küme | half | `limit` |
+| `team-table` | Takım analizi | Küme | full | |
+| `gpu-profiles` | GPU türlerine göre doluluk | Thanos | half | |
+| `gpu-profile-namespaces` | GPU’ları tutan projeler | Küme | full | `limit` |
 | `kpi-gpu-occupancy` | GPU doluluk | Thanos | kpi | |
 | `kpi-gpu-total` | Toplam GPU | Thanos | kpi | |
 | `kpi-gpu-requested` | Ayrılan GPU | Thanos | kpi | |
@@ -125,6 +256,7 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `gpu-namespaces` | Proje alanlarına göre GPU | Küme | full | `limit` |
 | `mig` | Paylaşımlı GPU dilimleri (MIG) | Küme | full | |
 | `plan-deviation` | Ölçek planından sapma | Thanos | half | |
+| `llm-usage` | Dil modeli kullanımı | Thanos | half | `limit` |
 | `kpi-requests` | İstek · son 24 saat | Thanos | kpi | |
 | `kpi-tokens` | Token · son 24 saat | Thanos | kpi | |
 | `kpi-request-rate` | Şu anki yük | Thanos | kpi | |
@@ -143,6 +275,9 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `plan-compliance` | Ölçek planına uyum | Thanos | half | |
 | `scaling-fleet` | Ölçek planına uyum (ayrıntılı) | Thanos | full | |
 | `kpi-batch-success` | Zamanlanmış iş başarısı | Küme | kpi | |
+| `kpi-batch-upcoming` | Önümüzdeki 24 saat | Küme | kpi | |
+| `batch-calendar` | Çalışma takvimi · 24 saat | Küme | full | `limit` |
+| `batch-progress` | Batch ilerlemesi | Thanos | full | `limit` |
 | `batch-failures` | Başarısız olan zamanlanmış işler | Küme | half | |
 | `batch` | Zamanlanmış iş listesi | Küme | full | `limit` |
 | `kpi-litellm-teams` | Geçitteki takım | LiteLLM | kpi | |
@@ -152,15 +287,17 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `litellm-teams` | Geçitteki takımlar | LiteLLM | full | `limit` |
 | `metric` | Özel metrik | Thanos | half | `metric`, `view` |
 
+`gpu-profile-namespaces` kaynağı Küme olduğu için Thanos yokken de görünür; o zaman yalnızca modellerin tuttuğu GPU ve MIG dilimlerini gösterir. Envanter ve takım kartları, `values.yaml` okunmuyorsa takım ve ortam bilgisinin okunmadığını yazar.
+
 Seçenekler:
 
 | Seçenek | Değer |
 |---|---|
-| `type` | `llm`, `ml` ya da `custom`: yalnızca o türdeki modeller. |
+| `type` | `llm`, `ml` ya da `custom`: yalnızca o türdeki modeller. Envanter kartlarında (`inventory`, `kpi-inventory`) `batch` de olur: zamanlanmış işler. |
 | `limit` | Gösterilecek satır sayısı, 1–100. |
 | `range` | `day`: eğrinin son 24 saati. Verilmezse son 7 gün. |
 | `metric` | Ortak dosyadaki özel metriğin `id` değeri. |
-| `view` | `kpi`, `table` ya da `trend`: metriğin kendi görünümü yerine bu kullanılır. |
+| `view` | `kpi`, `table`, `trend` ya da `bar`: metriğin kendi görünümü yerine bu kullanılır. |
 
 ## Thanos’tan Okunan Metrikler
 
@@ -170,6 +307,8 @@ Seçenekler:
 | GPU kullanım oranı, atıl GPU | `DCGM_FI_DEV_GPU_UTIL` (NVIDIA GPU operator) |
 | Kullanım ve motor durumu (vLLM) | `vllm:request_success_total` (istek, hata oranı), `vllm:generation_tokens_total`, `vllm:prompt_tokens_total`, `vllm:num_requests_running`, `vllm:num_requests_waiting`, `vllm:kv_cache_usage_perc` (eski adı `gpu_cache_usage_perc`), `vllm:e2e_request_latency_seconds`, `vllm:time_to_first_token_seconds`, `vllm:request_queue_time_seconds`, `vllm:inter_token_latency_seconds` (eski adı `time_per_output_token_seconds`), `vllm:prefix_cache_hits_total`, `vllm:prefix_cache_queries_total`, `vllm:num_preemptions_total` |
 | Erişilebilirlik, ölçek planı | `kube_deployment_spec_replicas`, `kube_deployment_status_replicas_available` |
+| Batch ilerlemesi ve metrikleri | `mlops_batch_input_max_id`, `mlops_batch_current_offset`, `mlops_batch_current_processed`, `mlops_batch_total_predicted_rows`, `mlops_batch_cumulative_predicted_rows_total`, `mlops_batch_job_status` (0 başarısız, 1 başarılı). Batch işi bu metrikleri kendisi yayımlar; `model_name` etiketi projenin namespace adıdır ve metrikler proje bazında eşleşir. |
+| GPU türleri | GPU kapasitesi ve ayrılan metrikleriyle aynıdır. Tam GPU `GPU_FULL_NAME` adıyla (örneğin `GH200`) görünür; MIG dilimleri kendi adıyla (`1g.20gb`). `GPU_SHOWN_PROFILES` (örneğin `1g.20gb,2g.20gb`) gösterilecek MIG dilimlerini sınırlar; boşsa hepsi gösterilir. |
 
 Cluster’da bulunmayan bir metriğin kartı boş kalır ve nedenini yazar; diğer kartlar etkilenmez.
 

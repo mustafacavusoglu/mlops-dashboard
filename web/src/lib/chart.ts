@@ -1,5 +1,5 @@
 import type { BarPick, BarRow } from '../components/charts/StackedBars'
-import { ALL_NAMESPACES, NO_FILTER, type Route } from './useRoute'
+import { ALL_NAMESPACES, NO_FILTER, type Route } from './useRoute.ts'
 import type { Series } from '../components/charts/Legend'
 
 /** Categorical slots 1-4 (adjacent-validated order), fixed per type on every chart. */
@@ -36,7 +36,8 @@ export const namespaceSelection = (namespace: string, filter: string, seriesKeys
 export function groupRows<T>(items: T[], group: (item: T) => string, bucket: (item: T) => string, limit: number, weight: (item: T) => number = () => 1): BarRow[] {
   const groups = new Map<string, Record<string, number>>()
   for (const item of items) {
-    const values = groups.get(group(item)) ?? {}
+    // no prototype: a profile or namespace called "constructor" or "__proto__" is just a key
+    const values = groups.get(group(item)) ?? (Object.create(null) as Record<string, number>)
     values[bucket(item)] = (values[bucket(item)] ?? 0) + weight(item)
     groups.set(group(item), values)
   }
@@ -45,7 +46,7 @@ export function groupRows<T>(items: T[], group: (item: T) => string, bucket: (it
     .filter((row) => total(row.values) > 0)
     .sort((a, b) => total(b.values) - total(a.values) || a.label.localeCompare(b.label))
   if (rows.length <= limit) return rows
-  const other: BarRow = { key: OTHER, label: `${OTHER} (${rows.length - limit + 1})`, values: {} }
+  const other: BarRow = { key: OTHER, label: `${OTHER} (${rows.length - limit + 1})`, values: Object.create(null) as Record<string, number> }
   for (const row of rows.slice(limit - 1)) {
     for (const [key, value] of Object.entries(row.values)) other.values[key] = (other.values[key] ?? 0) + value
   }

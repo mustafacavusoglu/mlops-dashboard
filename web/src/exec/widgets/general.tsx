@@ -1,22 +1,26 @@
-import { DataTable, NameCell, type Column } from '../../components/DataTable'
+import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
 import { StatusBadge } from '../../components/StatusBadge'
 import { formatNumber } from '../../lib/format'
-import { TYPE_LABELS, acceleratorLabel, currentReplicas, healthyReplicas, modelIssues } from '../../lib/status'
+import { TYPE_LABELS, gpuUse, currentReplicas, healthyReplicas, modelIssues } from '../../lib/status'
 import type { Model } from '../../types'
-import { overall, problems, ratioTrend, serving } from '../figures'
-import { compact, DASH, KpiTile, NoData, pct, ProblemList, TrendTile } from '../parts'
+import { overall, problems, ratioTrend, runningSummary, serving } from '../figures'
+import type { Navigate } from '../../lib/useRoute'
+import { itemRef } from '../../lib/pages'
+import { compact, DASH, DetailButton, KpiTile, NoData, pct, TeamFiltered, TrendTile } from '../parts'
+import { ProblemsCard } from '../ProblemsDialog'
 import { clusterWide, optLimit, optType, type Widget } from '../widget'
 
 const HEADLINE = { good: 'Sistem sağlıklı', warning: 'Dikkat gerektiren durumlar var', critical: 'Müdahale gerekiyor' } as const
 const GLYPH = { good: '✓', warning: '!', critical: '✕' } as const
 
-const modelColumns: Column<Model>[] = [
-  { key: 'name', header: 'Model', render: (m) => <NameCell name={m.name} namespace={m.namespace} kind={m.kind} />, sortValue: (m) => m.name },
+const modelColumns = (navigate: Navigate, teams: boolean, gpuName?: string): Column<Model>[] => [
+  { key: 'name', header: 'Model', render: (m) => <DetailButton page="exec-model" namespace={m.namespace} name={m.name} kind={m.kind} navigate={navigate} />, sortValue: (m) => m.name },
+  ...(teams ? [{ key: 'team', header: 'Takım', render: (m: Model) => (m.team ? <span className="cell-truncate" title={m.team}>{m.team}</span> : DASH), sortValue: (m: Model) => m.team ?? '~', secondary: true }] : []),
   { key: 'type', header: 'Tür', render: (m) => <span className={`type-tag type-${m.type}`}>{TYPE_LABELS[m.type]}</span>, sortValue: (m) => m.type, secondary: true },
   { key: 'state', header: 'Durum', render: (m) => <StatusBadge value={m.state} title={m.message} />, sortValue: (m) => m.state },
   { key: 'replicas', header: 'Kopya (hazır / toplam)', render: (m) => (healthyReplicas(m) === undefined ? DASH : `${healthyReplicas(m)} / ${currentReplicas(m)}`), sortValue: (m) => currentReplicas(m) },
-  { key: 'gpu', header: 'GPU / MIG', render: (m) => acceleratorLabel(m) || DASH, sortValue: (m) => m.gpu, secondary: true },
+  { key: 'gpu', header: 'GPU (kopya başına)', render: (m) => gpuUse(m, gpuName)?.perReplica ?? DASH, sortValue: (m) => m.gpu, secondary: true },
   { key: 'issues', header: 'Sorun', render: (m) => <span className="issue">{modelIssues(m).join(' · ')}</span>, sortValue: (m) => modelIssues(m).length },
 ]
 
@@ -25,6 +29,10 @@ export const GENERAL: Widget[] = [
     id: 'status-banner', title: 'Genel durum', group: 'Genel', source: 'cluster', width: 'full',
     description: 'Tek cümle ve trafik ışığıyla her şeyin yolunda olup olmadığını söyler.',
     render: (ctx) => {
+      if (!ctx.problems) return <div className="status-banner tone-info" role="status">
+        <span className="status-light" aria-hidden="true">●</span>
+        <div><strong>Platformun durumu</strong><p>{runningSummary(ctx.models, ctx.cronWorkflows)}</p></div>
+      </div>
       const state = overall(ctx.models, ctx.cronWorkflows, problems(ctx.models, ctx.cronWorkflows))
       return <div className={`status-banner tone-${state.tone}`} role="status">
         <span className="status-light" aria-hidden="true">{GLYPH[state.tone]}</span>
@@ -43,7 +51,7 @@ export const GENERAL: Widget[] = [
     },
   },
   {
-    id: 'kpi-open-problems', title: 'Açık sorun', group: 'Genel', source: 'cluster', width: 'kpi',
+    id: 'kpi-open-problems', title: 'Açık sorun', group: 'Genel', source: 'cluster', width: 'kpi', problemCard: true,
     description: 'Model ve zamanlanmış işlerdeki açık sorunların sayısı.',
     render: (ctx) => {
       const list = problems(ctx.models, ctx.cronWorkflows)
@@ -53,13 +61,11 @@ export const GENERAL: Widget[] = [
     },
   },
   {
-    id: 'problems', title: 'Açık sorunlar', group: 'Genel', source: 'cluster', width: 'half', options: ['limit'],
+    id: 'problems', title: 'Açık sorunlar', group: 'Genel', source: 'cluster', width: 'half', options: ['limit'], problemCard: true,
     description: 'Açık sorunların sade dille listesi: önce hizmeti durduranlar, sonra en uzun sürenler.',
     render: (ctx, options) => {
       const list = problems(ctx.models, ctx.cronWorkflows)
-      return <Panel title="Açık sorunlar" subtitle={`${list.length} sorun · önce hizmeti durduranlar, sonra en uzun sürenler · satıra tıklayınca ayrıntısı açılır`}>
-        <ProblemList problems={list} limit={optLimit(options, 100)} navigate={ctx.navigate} />
-      </Panel>
+      return <ProblemsCard problems={list} limit={optLimit(options, 100)} navigate={ctx.navigate} />
     },
   },
   {
@@ -83,15 +89,16 @@ export const GENERAL: Widget[] = [
   },
   {
     id: 'models', title: 'Model listesi', group: 'Genel', source: 'cluster', width: 'full', options: ['type', 'limit'],
-    description: 'Modellerin durumu, kopya sayısı, GPU’su ve sorunu; sorunlular üstte.',
+    description: 'Modellerin durumu, kopya sayısı, GPU’su ve sorunu; sorunlular üstte, takıma göre süzülür, ada tıklayınca ayrıntısı açılır.',
     render: (ctx, options) => {
       const type = optType(options)
-      const rows = ctx.models.filter((m) => !type || m.type === type)
+      const all = ctx.models.filter((m) => !type || m.type === type)
         .sort((a, b) => modelIssues(b).length - modelIssues(a).length || a.name.localeCompare(b.name))
-      const limit = optLimit(options, 15)
-      return <Panel title={type ? `${TYPE_LABELS[type]} modelleri` : 'Modeller'} subtitle={`${rows.length} model${rows.length > limit ? ` · ilk ${limit} gösteriliyor` : ''} · sorunlular üstte`}>
-        <DataTable rows={rows.slice(0, limit)} columns={modelColumns} rowKey={(m) => `${m.kind}/${m.namespace}/${m.name}`} empty="Model yok." />
-      </Panel>
+      return <TeamFiltered rows={all} team={(m) => m.team}>{(rows, select) =>
+        <Panel title={type ? `${TYPE_LABELS[type]} modelleri` : 'Modeller'} subtitle={`${rows.length} model · sorunlular üstte`} actions={select}>
+          <DataTable rows={rows} pageSize={optLimit(options, 15)} columns={modelColumns(ctx.navigate, !!select, ctx.gpuName)}
+            onRowClick={(m) => ctx.navigate({ page: 'exec-model', item: itemRef(m.namespace, m.name, m.kind) })} rowKey={(m) => `${m.kind}/${m.namespace}/${m.name}`} empty="Model yok." />
+        </Panel>}</TeamFiltered>
     },
   },
 ]

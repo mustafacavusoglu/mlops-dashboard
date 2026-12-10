@@ -121,9 +121,11 @@ func main() {
 		log.Fatal(err)
 	}
 	go roles.Watch(ctx, cfg.AccessFile, 30*time.Second)
-	// Input and output tables of the batch jobs, from each project's own values.yaml.
+	// Team, environments and batch deploys of each project, from its own
+	// values.yaml on this environment's branch and on the other environments'.
 	if cfg.AzureValuesRepoURLTemplate != "" {
-		valuesSource := values.NewSource(azure.New(cfg, nil).FileOf(cfg.AzureValuesBranch), cfg.AzureValuesRepoURLTemplate, cfg.AzureValuesPath,
+		valuesSource := values.NewSource(azure.New(cfg, nil).FileOf, cfg.AzureValuesRepoURLTemplate, cfg.AzureValuesPath,
+			cfg.AzureValuesBranch, cfg.AzureValuesOtherBranches,
 			cfg.ProjectRefreshInterval, func() []model.Project { return projectSource.Snapshot().Projects })
 		go valuesSource.Run(ctx)
 		sources.Values = valuesSource
@@ -133,7 +135,8 @@ func main() {
 	api.Handle("/api/dashboard", dashboard.NewHandler(sources, cfg))
 	// keys, teams and users of the gateway are for editors only
 	api.Handle("/api/litellm", roles.RequireEditor(litellm.NewHandler(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout)))
-	api.Handle("/api/screens", screenSource.Handler(roles.Editor))
+	// a screen limited to some groups is sent to their members (and editors) only
+	api.Handle("/api/screens", screenSource.Handler(roles.Editor, roles.Groups))
 	// Manager-view and custom-metric figures from Thanos, read on a fixed cadence
 	// and served from memory. Without THANOS_URL the route is absent (404), which
 	// the UI reads as "Thanos off".
@@ -161,7 +164,9 @@ func main() {
 				return custom
 			})
 		go insightSource.Run(ctx)
-		api.Handle("/api/insight", insightSource.Handler(roles.Editor, screenSource.ManagerMetrics))
+		api.Handle("/api/insight", insightSource.Handler(roles.Editor, func(r *http.Request) map[string]bool {
+			return screenSource.ManagerMetrics(roles.Groups(r))
+		}))
 	}
 	if historySource != nil {
 		// minute-by-minute replica history is part of the MLOps view

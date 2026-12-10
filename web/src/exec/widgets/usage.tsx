@@ -1,5 +1,8 @@
 import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
+import { StackedBars } from '../../components/charts/StackedBars'
+import { MoreLine } from '../../components/BigDialog'
+import { itemRef } from '../../lib/pages'
 import { formatNumber } from '../../lib/format'
 import { HIGH_ERROR_RATE, SLOW_QUEUE_S } from '../Engine'
 import { KV_CACHE_FULL, usage } from '../figures'
@@ -45,7 +48,44 @@ const trendPanel = (ctx: WidgetContext, options: WidgetOptions, title: string, s
       : <NoData off={ctx.insightOff} pending={!ctx.insight} />}
   </Panel>
 
+/** The models with the most of one figure as bar rows; past `limit` the rest fold into one row. */
+function topRows(rows: ModelUsage[], pick: (u: ModelUsage) => number | undefined, limit: number) {
+  const sorted = rows.filter((u) => (pick(u) ?? 0) > 0).sort((a, b) => pick(b)! - pick(a)!)
+  const shown = sorted.slice(0, sorted.length > limit ? limit - 1 : limit).map((u, i) => ({ key: `${u.namespace}/${u.workload ?? ''}/${u.model}/${i}`, label: u.model, values: { v: pick(u)! } }))
+  const rest = sorted.slice(shown.length)
+  return rest.length ? [...shown, { key: 'other', label: `Diğer (${rest.length})`, values: { v: rest.reduce((sum, u) => sum + pick(u)!, 0) } }] : shown
+}
+
+/** A usage row opens the detail page of the model it belongs to, when that model is in view. */
+const openModel = (ctx: WidgetContext) => (u: ModelUsage) => {
+  const m = ctx.models.find((x) => x.namespace === u.namespace && x.name === (u.workload ?? u.model))
+  if (m) ctx.navigate({ page: 'exec-model', item: itemRef(m.namespace, m.name, m.kind) })
+}
+
 export const USAGE: Widget[] = [
+  {
+    id: 'llm-usage', title: 'Dil modeli kullanımı', group: 'Kullanım', source: 'thanos', width: 'half', options: ['limit'],
+    description: 'Son 24 saatin toplam istek ve token sayısı ve en çok kullanılan dil modelleri, çubuklarla.',
+    render: (ctx, options) => {
+      const u = usage(ctx.insight, ctx.inScope)
+      const limit = optLimit(options, Infinity)
+      const requests = topRows(u.rows, (r) => r.requests24h, limit)
+      const tokens = topRows(u.rows, (r) => r.tokens24h, limit)
+      return <Panel title="Dil modeli kullanımı · son 24 saat" subtitle={u.rows.length ? `${formatNumber(u.rows.length)} dil modeli · ${u.rows.length > limit ? `en çok kullanılan ${limit - 1} model, kalanı “Diğer”de` : 'en çok kullanılan üstte'}` : 'Toplam istek ve token, model başına'}>
+        {u.requests24h === undefined && u.tokens24h === undefined ? <NoData off={ctx.insightOff} pending={!ctx.insight}>Modeller kullanım metriği yayınlamıyor.</NoData> : <>
+          <div className="usage-totals">
+            <div><span className="kpi-label">İstek</span><strong className="kpi-value">{count(u.requests24h)}</strong></div>
+            <div><span className="kpi-label">Token</span><strong className="kpi-value">{count(u.tokens24h)}</strong><span className="kpi-sub">girdi + çıktı</span></div>
+          </div>
+          {requests.length ? <><h3 className="chart-heading">İstek · model başına</h3>
+            <StackedBars rows={requests} noun="istek" format={compact} empty="" series={[{ key: 'v', label: 'İstek', color: 'var(--series-llm)' }]} /></> : null}
+          {tokens.length ? <><h3 className="chart-heading">Token · model başına</h3>
+            <StackedBars rows={tokens} noun="token" format={compact} empty="" series={[{ key: 'v', label: 'Token', color: 'var(--series-ml)' }]} /></> : null}
+          <MoreLine hidden={u.rows.length > limit ? u.rows.length - limit + 1 : 0} what="model (Diğer)" onOpen={() => ctx.navigate({ page: 'exec-usage' })} />
+        </>}
+      </Panel>
+    },
+  },
   {
     id: 'kpi-requests', title: 'İstek · son 24 saat', group: 'Kullanım', source: 'thanos', width: 'kpi',
     description: 'Dil modellerinin son 24 saatte yanıtladığı istek sayısı.',
@@ -97,7 +137,7 @@ export const USAGE: Widget[] = [
     render: (ctx, options) => {
       const rows = usage(ctx.insight, ctx.inScope).rows
       return <Panel title="Modellere göre kullanım" subtitle="p95: isteklerin %95’i bu süreden kısa sürdü (son 1 saat) · başlığa tıklayarak sıralayın">
-        {rows.length ? <DataTable rows={rows.slice(0, optLimit(options, 300))} columns={columns} rowKey={(u) => `${u.namespace}/${u.workload ?? ''}/${u.model}`} empty="" initialSort={{ key: 'requests', direction: -1 }} />
+        {rows.length ? <DataTable rows={rows} pageSize={optLimit(options, 25)} columns={columns} onRowClick={openModel(ctx)} rowKey={(u, i) => `${u.namespace}/${u.workload ?? ''}/${u.model}/${i}`} empty="" initialSort={{ key: 'requests', direction: -1 }} />
           : <NoData off={ctx.insightOff} pending={!ctx.insight}>Modeller kullanım metriği yayınlamıyor ya da metrik sistemi bunları toplamıyor.</NoData>}
       </Panel>
     },
@@ -108,7 +148,7 @@ export const USAGE: Widget[] = [
     render: (ctx, options) => {
       const rows = usage(ctx.insight, ctx.inScope).rows
       return <Panel title="Dil modeli motorları (vLLM)" subtitle="KV cache dolunca istekler kuyrukta bekler ve çalışanlar kesilir · p95 son 1 saat · başlığa tıklayarak sıralayın">
-        {rows.length ? <DataTable rows={rows.slice(0, optLimit(options, 300))} columns={engineColumns} rowKey={(u) => `${u.namespace}/${u.workload ?? ''}/${u.model}`} empty="" initialSort={{ key: 'waiting', direction: -1 }} />
+        {rows.length ? <DataTable rows={rows} pageSize={optLimit(options, 25)} columns={engineColumns} onRowClick={openModel(ctx)} rowKey={(u, i) => `${u.namespace}/${u.workload ?? ''}/${u.model}/${i}`} empty="" initialSort={{ key: 'waiting', direction: -1 }} />
           : <NoData off={ctx.insightOff} pending={!ctx.insight}>Modeller motor metriği yayınlamıyor ya da metrik sistemi bunları toplamıyor.</NoData>}
       </Panel>
     },

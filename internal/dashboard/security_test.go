@@ -80,22 +80,32 @@ func TestViewerGetsTheManagerShareOnly(t *testing.T) {
 			map[string]any{"name": "kserve-container", "ready": false, "restartCount": int64(3), "state": map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff"}}}}},
 	}}
 	cron := object("argoproj.io/v1alpha1", "CronWorkflow", "chat", "gece-isi", map[string]any{"schedule": "0 2 * * *", "workflowSpec": map[string]any{
-		"templates": []any{map[string]any{"container": map[string]any{"image": "ic-registry.example/mlops/app-chat:v1"}}}}})
+		"entrypoint": "run", "templates": []any{map[string]any{"name": "run", "container": map[string]any{"image": "ic-registry.example/mlops/app-chat:v1", "env": []any{
+			map[string]any{"name": "INPUT_SERVER", "value": "sqlprod01.ic.example"}, map[string]any{"name": "INPUT_DATABASE", "value": "OrnekAnaliz"},
+			map[string]any{"name": "INPUT_TABLE", "value": "MUSTERI_TABLOSU"}, map[string]any{"name": "OUTPUT_SERVER", "value": "sqldw02.ic.example"},
+			map[string]any{"name": "EXPERIMENT_ID", "value": "deney-7x9"}, map[string]any{"name": "LIMIT", "value": "987654"},
+		}}}}}})
+	// two containers name tables: which one the job uses is unclear, and both roles are told so
+	unclear := object("argoproj.io/v1alpha1", "CronWorkflow", "chat", "belirsiz", map[string]any{"schedule": "0 3 * * *", "workflowSpec": map[string]any{"entrypoint": "main", "templates": []any{
+		map[string]any{"name": "main", "steps": []any{[]any{map[string]any{"template": "a"}, map[string]any{"template": "b"}}}},
+		map[string]any{"name": "a", "container": map[string]any{"env": []any{map[string]any{"name": "INPUT_TABLE", "value": "BIR"}}}},
+		map[string]any{"name": "b", "container": map[string]any{"env": []any{map[string]any{"name": "INPUT_TABLE", "value": "IKI"}}}},
+	}}})
 	api := NewHandler(Sources{
 		Projects: func() projects.Snapshot {
-			return projects.Snapshot{Stale: true, Error: "fetch from https://dev.azure.ic.example failed"}
+			return projects.Snapshot{Stale: true, Error: "fetch from https://dev.azure.ic.example failed", Projects: []model.Project{{Key: "CHAT", Namespace: "chat"}}}
 		},
 		Cluster: func() cluster.Snapshot {
 			return cluster.Snapshot{Objects: map[schema.GroupVersionResource][]*unstructured.Unstructured{
-				resources.InferenceServices: {isvc}, resources.CronWorkflows: {cron}}, Health: model.SourceHealth{State: model.StateReady}}
+				resources.InferenceServices: {isvc}, resources.CronWorkflows: {cron, unclear}}, Health: model.SourceHealth{State: model.StateReady}}
 		},
 		Pods: func() cluster.Snapshot {
 			return cluster.Snapshot{Objects: map[schema.GroupVersionResource][]*unstructured.Unstructured{cluster.Pods: {pod}}, SyncedNamespaces: map[string]bool{"chat": true}}
 		},
 		Images: checkedImages{},
-		Values: tables{},
+		Values: projectValues{},
 		Editor: func(r *http.Request) bool { return r.Header.Get("X-Test-Role") == "editor" },
-	}, config.Config{Resources: resources, ConsoleURL: "https://console.ic.example", Serving: config.ServingRules{LLMImageKeywords: []string{"vllm"}, GPUResourceName: "nvidia.com/gpu", MIGResourcePrefix: "nvidia.com/mig-"}})
+	}, config.Config{Resources: resources, ConsoleURL: "https://console.ic.example", ManagerShowProblems: true, Serving: config.ServingRules{LLMImageKeywords: []string{"vllm"}, GPUResourceName: "nvidia.com/gpu", MIGResourcePrefix: "nvidia.com/mig-"}})
 
 	get := func(role string) string {
 		req := httptest.NewRequest(http.MethodGet, "/api/dashboard", nil)
@@ -104,8 +114,26 @@ func TestViewerGetsTheManagerShareOnly(t *testing.T) {
 		api.ServeHTTP(rec, req)
 		return rec.Body.String()
 	}
-	detail := []string{"sqlprod01.ic.example", "MUSTERI_TABLOSU", "gizli-kova", "llama-chat.apps", "gpu-node-7", "ic-registry.example", "CUDA out of memory", "console.ic.example", "dev.azure.ic.example", "CrashLoopBackOff", "manifests", "bildirilen-imaj-v9"}
+	detail := []string{
+		"gizli-kova", "gpu-node-7", "ic-registry.example", "CUDA out of memory", "console.ic.example", "dev.azure.ic.example", "CrashLoopBackOff", "manifests",
+		// a job's database servers and run settings
+		"sqlprod01.ic.example", "sqldw02.ic.example", `"experimentId"`, "deney-7x9", `"limit"`, "987654",
+		// a project's description and its batchDeploys entries, with what the registry says of them
+		"Gizli proje aciklamasi", `"deploys"`, "bildirilen-imaj-v9", "DEPLOY_TABLOSU", "DEPLOY_SUNUCUSU",
+	}
 	editor, viewer := get("editor"), get("viewer")
+	for role, body := range map[string]string{"editor": editor, "viewer": viewer} {
+		if !strings.Contains(body, `"name":"belirsiz"`) || !strings.Contains(body, `"tablesUnclear":true`) || strings.Contains(body, `"table":"BIR"`) {
+			t.Errorf("%s: an unclear job is not marked as such: %s", role, body)
+		}
+	}
+	// a job whose only output field is a server is shown with no output at all
+	if strings.Contains(viewer, `"output"`) {
+		t.Errorf("an empty output reached a viewer: %s", viewer)
+	}
+	if strings.Count(viewer, `"team":"Analitik"`) != 4 {
+		t.Errorf("the team is not on the model, the two jobs and the project: %s", viewer)
+	}
 	for _, text := range detail {
 		if !strings.Contains(editor, text) {
 			t.Errorf("the editor's answer lacks %q: the test no longer checks what it means to", text)
@@ -116,7 +144,13 @@ func TestViewerGetsTheManagerShareOnly(t *testing.T) {
 	}
 	// what the manager view counts with is still there
 	for _, text := range []string{`"name":"llama"`, `"namespace":"chat"`, `"state":"NotReady"`, `"reason":"RevisionFailed"`, `"type":"llm"`, `"gpu":2`,
-		`"phase":"Running"`, `"restarts":3`, `"node":"-"`, `"runtimeMissing":true`, `"name":"gece-isi"`, `"reference":"imaj 1","status":"exist"`, `"projects":{"state":"degraded","error":"ayrıntı editörlere gösterilir"}`} {
+		`"phase":"Running"`, `"restarts":3`, `"node":"-"`, `"runtimeMissing":true`, `"name":"gece-isi"`, `"reference":"imaj 1","status":"exist"`, `"projects":{"state":"degraded","error":"ayrıntı editörlere gösterilir"}`,
+		// the endpoint, the team and which tables a job uses (without the server)
+		`"url":"https://llama-chat.apps.ic.example"`, `"team":"Analitik"`, `"input":{"database":"OrnekAnaliz","table":"MUSTERI_TABLOSU"}`,
+		// a project's name and where it is deployed, counted
+		`"key":"CHAT"`, `"name":"Sohbet Asistani"`, `"managerProblems":true`,
+		`"environments":[{"name":"UAT","own":true,"state":"present","deployCount":1},{"name":"PROD","own":false,"state":"present","stale":true,"deployCount":2}]`,
+	} {
 		if !strings.Contains(viewer, text) {
 			t.Errorf("the viewer's answer lacks %s: %s", text, viewer)
 		}
@@ -138,13 +172,19 @@ func (checkedImages) Lookup(_ context.Context, urls []string) map[string]model.I
 	return out
 }
 
-// tables gives every CronWorkflow an input table, as the values source would.
-type tables struct{}
+// projectValues is what the values source says of the namespace "chat".
+type projectValues struct{}
 
-func (tables) Attach(views []model.CronWorkflow) {
-	for i := range views {
-		views[i].Data = []model.BatchData{{ImageID: "bildirilen-imaj-v9", Match: model.MatchSchedule, Input: &model.TableRef{Server: "sqlprod01.ic.example", Database: "Analitik", Schema: "dbo", Table: "MUSTERI_TABLOSU"}}}
+func (projectValues) Describe(project *model.Project) {
+	deploy := model.BatchDeploy{ImageID: "bildirilen-imaj-v9", ExperimentID: "deney-7x9", Limit: "987654",
+		Input: &model.TableRef{Server: "DEPLOY_SUNUCUSU", Table: "DEPLOY_TABLOSU"}}
+	project.Team, project.Name, project.Description = "Analitik", "Sohbet Asistani", "Gizli proje aciklamasi"
+	project.Environments = []model.ProjectEnvironment{
+		{Name: "UAT", Own: true, State: model.EnvPresent, DeployCount: 1, Deploys: []model.BatchDeploy{deploy}},
+		{Name: "PROD", State: model.EnvPresent, Stale: true, DeployCount: 2, Deploys: []model.BatchDeploy{deploy, deploy}},
 	}
 }
 
-func (tables) Health() model.SourceHealth { return model.SourceHealth{State: model.StateReady} }
+func (projectValues) Team(string) string { return "Analitik" }
+
+func (projectValues) Health() model.SourceHealth { return model.SourceHealth{State: model.StateReady} }

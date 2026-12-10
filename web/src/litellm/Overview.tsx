@@ -41,14 +41,14 @@ export function LitellmOverview({ lite, navigate }: { lite: Litellm; navigate: N
     <KpiRow items={kpis} onSelect={onKpi} />
     <div className="grid-2">
       <Panel title="Model başına anahtar" subtitle="Modeli kullanabilen anahtar sayısı (etkin erişim) · çubuğa tıklayınca anahtarlar listelenir">
-        <StackedBars rows={byModel} series={KEYS} empty="Model yok." onSelect={(pick) => openKeys({ model: pick.row })} />
+        <StackedBars noun="anahtar" rows={byModel} series={KEYS} empty="Model yok." onSelect={(pick) => openKeys({ model: pick.row })} />
       </Panel>
       <div className="page">
         <Panel title="Etiket başına anahtar" subtitle="Anahtar metadata etiketleri · tıklayınca filtrelenir">
-          <StackedBars rows={byTag} series={KEYS} empty="Etiketli anahtar yok." onSelect={(pick) => openKeys({ tag: pick.row })} />
+          <StackedBars noun="anahtar" rows={byTag} series={KEYS} empty="Etiketli anahtar yok." onSelect={(pick) => openKeys({ tag: pick.row })} />
         </Panel>
         <Panel title="Takım başına anahtar" subtitle="Tıklayınca takımın anahtarları listelenir">
-          <StackedBars rows={byTeam} series={KEYS} empty="Anahtar yok." onSelect={(pick) => openKeys({ team: pick.row })} />
+          <StackedBars noun="anahtar" rows={byTeam} series={KEYS} empty="Anahtar yok." onSelect={(pick) => openKeys({ team: pick.row })} />
         </Panel>
       </div>
     </div>

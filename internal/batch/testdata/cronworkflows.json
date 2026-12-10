@@ -12,13 +12,93 @@
       "timezone": "Europe/Istanbul",
       "workflowSpec": {
         "templates": [
-          { "name": "run", "container": { "image": "registry.example.test/payments-batch/payout:v3" } },
-          { "name": "bad-image", "script": { "image": "" } }
-        ]
+          {
+            "name": "main",
+            "steps": [
+              [
+                {
+                  "name": "calistir",
+                  "template": "run"
+                }
+              ],
+              [
+                {
+                  "name": "temizle",
+                  "inline": {
+                    "container": {
+                      "image": "registry.example.test/payments-batch/cleanup:v3",
+                      "command": [
+                        "sh",
+                        "-c",
+                        "rm -rf /tmp/x"
+                      ]
+                    }
+                  }
+                }
+              ]
+            ]
+          },
+          {
+            "name": "run",
+            "container": {
+              "image": "registry.example.test/payments-batch/payout:v3",
+              "command": [
+                "python",
+                "run.py"
+              ],
+              "env": [
+                {
+                  "name": "INPUT_SERVER",
+                  "value": "sqlprod01.ic.example"
+                },
+                {
+                  "name": "INPUT_TABLE",
+                  "value": "ORNEK_GIRDI"
+                },
+                {
+                  "name": "OUTPUT_TABLE",
+                  "value": "ORNEK_CIKTI"
+                },
+                {
+                  "name": "LIMIT",
+                  "value": "50000"
+                },
+                {
+                  "name": "DB_PASSWORD",
+                  "value": "parola"
+                }
+              ]
+            },
+            "initContainers": [
+              {
+                "name": "hazirla",
+                "image": "registry.example.test/payments-batch/init:v3",
+                "env": [
+                  {
+                    "name": "TOKEN",
+                    "value": "gizli"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "bad-image",
+            "script": {
+              "image": "",
+              "source": "print(1)"
+            }
+          }
+        ],
+        "entrypoint": "main"
       }
     },
     "status": {
-      "active": [{ "name": "payout-batch-abcde" }],
+      "active": [
+        {
+          "name": "payout-batch-abcde"
+        }
+      ],
       "lastScheduledTime": "2026-09-27T11:00:00Z"
     }
   }

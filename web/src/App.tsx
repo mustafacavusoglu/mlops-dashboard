@@ -6,9 +6,12 @@ import { batchIssues, modelIssues, projectGap } from './lib/status'
 import type { ModelType, Sources } from './types'
 import { ConsoleContext } from './lib/console'
 import { useDashboard } from './lib/useDashboard'
-import { isManagerPage, pageAllowed, screensFor } from './lib/roles'
+import { isManagerScreen, pageAllowed, screensFor } from './lib/roles'
+import { isDetailPage } from './lib/pages'
+import { DetailPageView, detailText } from './exec/Detail'
+import { managerProblemsOn } from './exec/figures'
 import { SIGN_OUT, useMe } from './lib/useMe'
-import { ALL_NAMESPACES, MODE_HOME, lastMode, pageMode, rememberMode, useRoute, type Page } from './lib/useRoute'
+import { ALL_NAMESPACES, knownNamespace, MODE_HOME, lastMode, pageMode, rememberMode, useRoute, type Page } from './lib/useRoute'
 import { EDIT, NewScreen, ScreenPage } from './exec/ScreenPage'
 import { KIND_LABEL, resolveScreen, screenRef } from './exec/screens'
 import { useInsight } from './exec/useInsight'
@@ -66,7 +69,10 @@ export default function App() {
 
 function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
   const { data, error, refreshing, refresh } = useDashboard()
-  const [{ page, namespace, filter, screen }, navigate] = useRoute()
+  const [{ page, namespace: routeNamespace, filter, screen, item }, navigate] = useRoute()
+  // the route's namespace is text anyone can put in a link: only one the data has is used (and shown)
+  const namespace = knownNamespace(routeNamespace, data?.namespaces)
+  const detail = isDetailPage(page)
   const [theme, setTheme] = useState(initialTheme)
   const [menuOpen, setMenuOpen] = useState(false)
   const litellmPage = isLitellmPage(page)
@@ -86,8 +92,8 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
   useEffect(() => { if (!allowed) navigate({ page: 'exec' }) }, [allowed, navigate])
   const usesLite = !!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'litellm'))
   const lite = useLitellm(editor && (litellmPage || usesLite))
-  // the manager screens and the LLM page (engine figures) read Thanos
-  const usesInsight = !!current || page === 'llm'
+  // the manager screens and detail pages, the LLM page (engine figures) and the batch page (batch metrics) read Thanos
+  const usesInsight = !!current || detail || page === 'llm' || page === 'ml' || page === 'custom' || page === 'batch'
   const insight = useInsight(usesInsight)
   const fixedNamespaces = !!current?.screen.namespaces?.length
 
@@ -99,7 +105,7 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
   }, [theme])
 
   // A new page starts at the top; filtering within a page keeps the scroll position.
-  useEffect(() => { window.scrollTo(0, 0) }, [page, screen])
+  useEffect(() => { window.scrollTo(0, 0) }, [page, screen, item])
 
   const { models, cronWorkflows, projects } = useMemo(() => {
     const inScope = <T extends { namespace: string }>(items: T[] = []) =>
@@ -126,10 +132,12 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
       ...(editor ? [{ group, page: 'screen', screen: '', label: 'Yeni ekran', icon: 'plus' } satisfies NavItem] : []),
     ]
     if (execMode) return [
-      { group: view, page: 'exec', label: 'Özet', icon: 'overview', alerts: problems(models) + batchProblems },
+      { group: view, page: 'exec', label: 'Özet', icon: 'overview', alerts: managerProblemsOn(data ?? undefined) ? problems(models) + batchProblems : undefined },
       { group: view, page: 'exec-capacity', label: 'Kapasite', icon: 'gauge' },
       { group: view, page: 'exec-usage', label: 'Kullanım', icon: 'activity' },
       { group: view, page: 'exec-reliability', label: 'Güvenilirlik', icon: 'shield' },
+      { group: view, page: 'exec-inventory', label: 'Envanter', icon: 'projects', count: models.length + cronWorkflows.length },
+      { group: view, page: 'exec-teams', label: 'Takımlar', icon: 'team' },
       ...own(view),
     ]
     return [
@@ -153,16 +161,17 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
     navigate({ page: item.page, screen: item.screen ?? '' })
     setMenuOpen(false)
   }
-  const text = current ? { title: current.screen.title, subtitle: current.screen.description ?? '' } : newScreen ? NEW_SCREEN : PAGE_TEXT[page] ?? MISSING_SCREEN
+  const text = current ? { title: current.screen.title, subtitle: current.screen.description ?? '' } : newScreen ? NEW_SCREEN
+    : detail ? detailText(page, item, data ?? undefined) : PAGE_TEXT[page] ?? MISSING_SCREEN
 
   return <ConsoleContext.Provider value={data?.console ?? { url: '', refs: {} }}><div className="layout">
     <Sidebar items={navItems} page={page} screen={screen} sources={data?.sources} insight={usesInsight ? insight.data?.health : undefined} open={menuOpen} onNavigate={goTo} onClose={() => setMenuOpen(false)} />
     <div className="main">
-      <Topbar {...text} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || fixedNamespaces || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
+      <Topbar {...text} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
         generatedAt={litellmPage ? lite.data?.generatedAt : data?.generatedAt} refreshing={litellmPage ? lite.loading : refreshing}
         onRefresh={() => void (litellmPage ? lite.refresh() : refresh())}
         theme={theme} onTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')} onMenu={() => setMenuOpen(true)} />
-      <main className="content"><ErrorBoundary key={`${page}/${screen}`} label="Sayfa">
+      <main className="content"><ErrorBoundary key={`${page}/${screen}/${item}`} label="Sayfa">
         {signin ? <div className="notice notice-warning" role="status">OpenShift oturum bilginiz okunamadı ya da süresi doldu; şu an yalnızca herkese açık görünümü görüyorsunuz. <a href={SIGN_OUT}>Yeniden giriş yapın</a>.</div> : null}
         {!allowed ? <div className="loading">Yükleniyor…</div> : litellmPage ? <>
           {lite.error ? <div className="notice" role="alert">LiteLLM verisi alınamadı: {lite.error}{lite.data ? ' · Son alınan veriler gösteriliyor.' : ''}</div> : null}
@@ -172,21 +181,23 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
         {data ? (Object.keys(SOURCE_LABELS) as (keyof Sources)[]).filter((key) => data.sources[key]?.state === 'degraded').map((key) =>
           <div key={key} className="notice notice-warning" role="status"><strong>{SOURCE_LABELS[key]}:</strong> {data.sources[key]?.error}</div>) : null}
         {error ? <div className="notice" role="alert">Veri yenilenemedi: {error}{data ? ' · Son alınan veriler gösteriliyor.' : ''}</div> : null}
-        {current && insight.error && !insight.data ? <div className="notice notice-warning" role="status">Metrikler alınamadı: {insight.error}</div> : null}
+        {(current || detail) && insight.error && !insight.data ? <div className="notice notice-warning" role="status">Metrikler alınamadı: {insight.error}</div> : null}
         {usesInsight && insight.data?.health.state === 'degraded' ? <div className="notice notice-warning" role="status"><strong>Metrik sistemi (Thanos):</strong> {insight.data.health.error}</div> : null}
         {screenPage && screens.shared.health?.error ? <div className="notice notice-warning" role="status"><strong>Ortak ekranlar:</strong> {screens.shared.health.error}</div> : null}
         {/* a manager page may be replaced by a shared screen: it waits for them instead of showing the built-in one first */}
         {!data ? (error ? null : <div className="loading">Veriler yükleniyor…</div>)
-          : isManagerPage(page) && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
+          : isManagerScreen(page) && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
+          : detail ? <DetailPageView page={page} item={item} dashboard={data} insight={insight.data} insightOff={!!insight.off} editor={editor} navigate={navigate} problems={managerProblemsOn(data)} />
           : current ? <ScreenPage key={`${current.kind}/${current.screen.id}`} screen={current.screen} kind={current.kind} filter={filter} screens={screens} navigate={navigate} canEdit={editor}
               data={{ dashboard: data, namespace, insight: insight.data, insightOff: !!insight.off, lite, liteOff: !editor || /ayarlı değil/.test(lite.error), liteDenied: !editor }} />
           : newScreen ? <NewScreen audience={execMode ? 'manager' : 'mlops'} screens={screens} navigate={navigate} />
           : page === 'screen' && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>
           : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} />
-          : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} />
-          : page === 'projects' ? <Projects projects={projects} namespace={namespace} filter={filter} navigate={navigate} />
-          : <Models key={page} type={page as ModelType} models={models.filter((m) => m.type === page)} namespace={namespace} filter={filter} navigate={navigate} usage={page === 'llm' ? insight.data?.usage : undefined} />}
+          : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} insight={insight.data} item={item} />
+          : page === 'projects' ? <Projects projects={projects} models={models} cronWorkflows={cronWorkflows} namespace={namespace} filter={filter} navigate={navigate} item={item} />
+          : <Models key={page} item={item} type={page as ModelType} models={models.filter((m) => m.type === page)} namespace={namespace} filter={filter} navigate={navigate} usage={page === 'llm' ? insight.data?.usage : undefined}
+              gpuName={insight.data?.gpu.profiles?.find((p) => p.whole)?.profile} />}
         </>}
       </ErrorBoundary></main>
     </div>

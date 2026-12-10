@@ -1,13 +1,19 @@
 import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
+import { StackedBars } from '../../components/charts/StackedBars'
+import { MoreLine } from '../../components/BigDialog'
+import { groupRows } from '../../lib/chart'
 import { formatNumber } from '../../lib/format'
-import { allocatedGpu, usesAccelerator } from '../../lib/status'
+import { allocatedGpu, allocatedMig, gpuTotals, gpuWord, usesAccelerator } from '../../lib/status'
 import { gpuByNamespace, migRows, planCompliance, type MigRow, type NamespaceRow } from '../figures'
 import { DASH, KpiTile, Meter, NoData, pct } from '../parts'
+import type { GpuProfile } from '../types'
 import { TrendChart } from '../TrendChart'
 import { clusterWide, optLimit, optRange, rangeLabel, type Widget, type WidgetContext } from '../widget'
 
 const num = (value?: number) => (value === undefined ? DASH : formatNumber(Math.round(value * 10) / 10))
+/** "GH200 GPU", or "GPU" when the server names no whole GPU. */
+const word = (ctx: WidgetContext) => gpuWord(ctx.gpuName)
 const modelGpu = (ctx: WidgetContext) => ctx.models.reduce((sum, m) => sum + allocatedGpu(m), 0)
 /** A KPI whose figure Thanos does not have: the tile stays, the value says why. */
 const absent = (ctx: WidgetContext) => (ctx.insightOff ? 'Thanos bağlı değil' : ctx.insight ? 'ölçüm yok' : 'yükleniyor…')
@@ -19,28 +25,70 @@ const migColumns: Column<MigRow>[] = [
   { key: 'capacity', header: 'Toplam', render: (r) => num(r.capacity), sortValue: (r) => r.capacity ?? -1 },
 ]
 
+/** A GPU kind in words: "GH200 · tam GPU", "1g.20gb · MIG dilimi". */
+export const profileLabel = (p: GpuProfile) => `${p.profile} GPU · ${p.whole ? 'tam GPU' : 'MIG dilimi'}`
+/** One colour per GPU kind: the categorical slots, whole GPUs first. */
+const PROFILE_COLORS = ['var(--series-llm)', 'var(--series-ml)', 'var(--series-batch)', 'var(--series-custom)', 'var(--neutral)']
+const profilesOf = (ctx: WidgetContext) => ctx.insight?.gpu.profiles ?? []
+
 export const CAPACITY: Widget[] = [
+  {
+    id: 'gpu-profiles', title: 'GPU türlerine göre doluluk', group: 'Kapasite', source: 'thanos', width: 'half',
+    description: 'Her GPU türü (tam GPU, örneğin GH200, ve MIG dilimleri) için toplamın ne kadarının ayrıldığı, çubuklarla.',
+    render: (ctx) => {
+      const profiles = profilesOf(ctx)
+      return <Panel title="GPU türlerine göre doluluk" subtitle={`Ayrılan / toplam, tür başına${clusterWide(ctx)}`}>
+        {profiles.length ? <div className="meters">{profiles.map((p) => p.capacity
+          ? <Meter key={p.profile} label={profileLabel(p)} ratio={(p.requested ?? 0) / p.capacity} text={`${num(p.requested ?? 0)} / ${num(p.capacity)} · ${pct(((p.requested ?? 0) / p.capacity) * 100, 0)}`} />
+          : <div key={p.profile} className="meter-row"><span className="meter-label">{profileLabel(p)}</span><span className="muted">toplam ölçülmüyor</span><span className="meter-text">{num(p.requested)} ayrılmış</span></div>)}
+        </div> : <NoData off={ctx.insightOff} pending={!ctx.insight}>GPU türü bilgisi yok: metrik sisteminde GPU kapasitesi ölçülmüyor ya da sunucu bu sürümde değil.</NoData>}
+      </Panel>
+    },
+  },
+  {
+    id: 'gpu-profile-namespaces', title: 'GPU’ları tutan projeler', group: 'Kapasite', source: 'cluster', width: 'full', options: ['limit'],
+    description: 'Hangi projenin (namespace) hangi türden kaç GPU ya da MIG dilimi tuttuğu, tür başına renkli çubuklarla; Thanos yoksa yalnızca modellerin tuttukları.',
+    render: (ctx, options) => {
+      const profiles = profilesOf(ctx)
+      // without Thanos the models' own GPUs and MIG slices stand in: what they hold now
+      const amounts = profiles.length
+        ? profiles.flatMap((p) => p.namespaces.filter((n) => ctx.inScope(n.name)).map((n) => ({ namespace: n.name, profile: p.profile, value: n.value })))
+        : ctx.models.flatMap((m) => [{ namespace: m.namespace, profile: ctx.gpuName ?? 'GPU', value: allocatedGpu(m) }, ...allocatedMig(m).map((slice) => ({ namespace: m.namespace, profile: slice.profile, value: slice.count }))])
+      const kinds = profiles.length ? profiles.map((p) => ({ key: p.profile, label: profileLabel(p) }))
+        : [...new Set(amounts.filter((a) => a.value).map((a) => a.profile))].sort((a, b) => Number(b === (ctx.gpuName ?? 'GPU')) - Number(a === (ctx.gpuName ?? 'GPU')) || a.localeCompare(b))
+          .map((key) => ({ key, label: key === (ctx.gpuName ?? 'GPU') ? `${word(ctx)} · tam GPU` : `${key} GPU · MIG dilimi` }))
+      const series = kinds.map((k, i) => ({ ...k, color: PROFILE_COLORS[Math.min(i, PROFILE_COLORS.length - 1)] }))
+      const limit = optLimit(options, Infinity)
+      const rows = groupRows(amounts, (a) => a.namespace, (a) => a.profile, limit, (a) => a.value)
+      const all = new Set(amounts.filter((a) => a.value > 0).map((a) => a.namespace)).size
+      return <Panel title="GPU’ları tutan projeler" subtitle={profiles.length ? 'Projelerdeki tüm işlerin ayırdığı tam GPU ve MIG dilimleri, türüne göre · en çok tutan üstte'
+        : 'Modellerin şu an tuttuğu tam GPU ve MIG dilimleri, türüne göre (metrik sistemi bağlı değilse diğer işler görünmez) · en çok tutan üstte'}>
+        <StackedBars rows={rows} series={series} noun="GPU / dilim" empty="Bu projelerde ayrılmış GPU yok." />
+        <MoreLine hidden={all > limit ? all - limit + 1 : 0} what="proje (Diğer)" onOpen={() => ctx.navigate({ page: 'exec-capacity' })} />
+      </Panel>
+    },
+  },
   {
     id: 'kpi-gpu-occupancy', title: 'GPU doluluk', group: 'Kapasite', source: 'thanos', width: 'kpi',
     description: 'Ayrılan GPU’nun toplam kapasiteye oranı; kapasite ölçülmüyorsa modellerin kullandığı GPU sayısı.',
     render: (ctx) => {
       const gpu = ctx.insight?.gpu
       return gpu?.capacity && gpu.requested !== undefined
-        ? <KpiTile label="GPU doluluk" value={pct((gpu.requested / gpu.capacity) * 100, 0)} sub={`${num(gpu.requested)} / ${num(gpu.capacity)} GPU ayrılmış${clusterWide(ctx)}`} />
-        : <KpiTile label="Modellerin kullandığı GPU" value={formatNumber(modelGpu(ctx))} sub="toplam kapasite ölçümü yok" />
+        ? <KpiTile label="GPU doluluk" value={pct((gpu.requested / gpu.capacity) * 100, 0)} sub={`${num(gpu.requested)} / ${num(gpu.capacity)} ${word(ctx)} ayrılmış${clusterWide(ctx)}`} />
+        : <KpiTile label="Modellerin kullandığı GPU" value={gpuTotals(ctx.models, ctx.gpuName)} sub="toplam kapasite ölçümü yok" />
     },
   },
   {
     id: 'kpi-gpu-total', title: 'Toplam GPU', group: 'Kapasite', source: 'thanos', width: 'kpi',
     description: 'Kümede kullanılabilir GPU sayısı.',
-    render: (ctx) => <KpiTile label="Toplam GPU" value={num(ctx.insight?.gpu.capacity)} sub={ctx.insight?.gpu.capacity === undefined ? absent(ctx) : `kümede kullanılabilir${clusterWide(ctx)}`} />,
+    render: (ctx) => <KpiTile label={`Toplam ${word(ctx)}`} value={num(ctx.insight?.gpu.capacity)} sub={ctx.insight?.gpu.capacity === undefined ? absent(ctx) : `kümede kullanılabilir${clusterWide(ctx)}`} />,
   },
   {
     id: 'kpi-gpu-requested', title: 'Ayrılan GPU', group: 'Kapasite', source: 'thanos', width: 'kpi',
     description: 'Çalışan tüm işlerin ayırdığı GPU sayısı.',
     render: (ctx) => {
       const gpu = ctx.insight?.gpu
-      return <KpiTile label="Ayrılan GPU" value={num(gpu?.requested)}
+      return <KpiTile label={`Ayrılan ${word(ctx)}`} value={num(gpu?.requested)}
         sub={gpu?.requested === undefined ? absent(ctx) : gpu.capacity ? `toplam kapasiteye oranı ${pct((gpu.requested / gpu.capacity) * 100, 0)}${clusterWide(ctx)}` : `çalışan tüm işler${clusterWide(ctx)}`} />
     },
   },
@@ -50,7 +98,7 @@ export const CAPACITY: Widget[] = [
     render: (ctx) => {
       const gpu = ctx.insight?.gpu
       const known = gpu?.capacity !== undefined && gpu.requested !== undefined
-      return <KpiTile label="Boş GPU" value={known ? num(Math.max(0, gpu.capacity! - gpu.requested!)) : DASH} sub={known ? `yeni iş için hazır${clusterWide(ctx)}` : absent(ctx)} />
+      return <KpiTile label={`Boş ${word(ctx)}`} value={known ? num(Math.max(0, gpu.capacity! - gpu.requested!)) : DASH} sub={known ? `yeni iş için hazır${clusterWide(ctx)}` : absent(ctx)} />
     },
   },
   {
@@ -66,13 +114,13 @@ export const CAPACITY: Widget[] = [
     description: 'Son bir saatte yükü %5’in altında kalan GPU sayısı.',
     render: (ctx) => {
       const value = ctx.insight?.gpu.idle
-      return <KpiTile label="Atıl GPU" value={num(value)} sub={value === undefined ? (ctx.insight ? 'kart yükü ölçülmüyor' : absent(ctx)) : `son 1 saatte yükü %5’in altında${clusterWide(ctx)}`} />
+      return <KpiTile label={`Atıl ${word(ctx)}`} value={num(value)} sub={value === undefined ? (ctx.insight ? 'kart yükü ölçülmüyor' : absent(ctx)) : `son 1 saatte yükü %5’in altında${clusterWide(ctx)}`} />
     },
   },
   {
     id: 'kpi-model-gpu', title: 'Modellerin kullandığı GPU', group: 'Kapasite', source: 'cluster', width: 'kpi',
     description: 'Modellerin çalışan kopyalarının tuttuğu GPU sayısı.',
-    render: (ctx) => <KpiTile label="Modellerin kullandığı GPU" value={formatNumber(modelGpu(ctx))} sub={`${formatNumber(ctx.models.filter(usesAccelerator).length)} model · çalışan kopya × GPU`} />,
+    render: (ctx) => <KpiTile label="Modellerin kullandığı GPU" value={gpuTotals(ctx.models, ctx.gpuName)} sub={`${formatNumber(ctx.models.filter(usesAccelerator).length)} model · çalışan kopyalar`} />,
   },
   {
     id: 'gpu-meters', title: 'Kapasite kullanımı', group: 'Kapasite', source: 'thanos', width: 'full',
@@ -83,8 +131,8 @@ export const CAPACITY: Widget[] = [
       return <Panel title="Kapasite kullanımı" subtitle={capacity ? `Toplam ${num(capacity)} GPU’nun ne kadarı ayrılmış ve ne kadar çalışıyor${clusterWide(ctx)}` : 'Toplam GPU’nun ne kadarı ayrılmış ve ne kadar çalışıyor'}>
         {gpu && capacity ? <>
           <div className="meters">
-            {gpu.requested !== undefined ? <Meter label="Ayrılan" ratio={gpu.requested / capacity} text={`${num(gpu.requested)} / ${num(capacity)} GPU`} /> : null}
-            <Meter label="Modellerin payı" ratio={modelGpu(ctx) / capacity} text={`${formatNumber(modelGpu(ctx))} / ${num(capacity)} GPU`} />
+            {gpu.requested !== undefined ? <Meter label="Ayrılan" ratio={gpu.requested / capacity} text={`${num(gpu.requested)} / ${num(capacity)} ${word(ctx)}`} /> : null}
+            <Meter label="Modellerin payı" ratio={modelGpu(ctx) / capacity} text={`${formatNumber(modelGpu(ctx))} / ${num(capacity)} ${word(ctx)}`} />
             {gpu.utilization !== undefined ? <Meter label="Ortalama yük" ratio={gpu.utilization / 100} text={pct(gpu.utilization, 0)} /> : null}
           </div>
           {gpu.utilization === undefined ? <p className="chart-note">Kart yükü (kullanım oranı ve atıl GPU) için metrik sisteminde veri yok.</p> : null}
@@ -99,8 +147,8 @@ export const CAPACITY: Widget[] = [
       const t = ctx.insight?.trends ?? {}
       return <Panel title={`GPU kapasitesi ve ayrılan · ${rangeLabel(options)}`} subtitle={`Saatlik${clusterWide(ctx)}`}>
         {t.gpuCapacity || t.gpuRequested ? <TrendChart label="GPU kapasitesi ve ayrılan" format={num} series={[
-          { key: 'requested', label: 'Ayrılan GPU', color: 'var(--series-llm)', points: optRange(options, t.gpuRequested) },
-          { key: 'capacity', label: 'Toplam GPU', color: 'var(--muted)', points: optRange(options, t.gpuCapacity), dashed: true },
+          { key: 'requested', label: `Ayrılan ${word(ctx)}`, color: 'var(--series-llm)', points: optRange(options, t.gpuRequested) },
+          { key: 'capacity', label: `Toplam ${word(ctx)}`, color: 'var(--muted)', points: optRange(options, t.gpuCapacity), dashed: true },
         ]} /> : <NoData off={ctx.insightOff} pending={!ctx.insight} />}
       </Panel>
     },
@@ -125,7 +173,7 @@ export const CAPACITY: Widget[] = [
       const columns: Column<NamespaceRow>[] = [
         { key: 'namespace', header: 'Proje alanı', sortValue: (r) => r.namespace, render: (r) => <div className="name-cell"><strong>{r.namespace}</strong>{r.project ? <small>{r.project}</small> : null}</div> },
         { key: 'models', header: 'Model', render: (r) => formatNumber(r.models), sortValue: (r) => r.models },
-        { key: 'modelGpu', header: 'Modellerin GPU’su', render: (r) => formatNumber(r.modelGpu), sortValue: (r) => r.modelGpu },
+        { key: 'modelGpu', header: `Modellerin ${word(ctx)}’su`, render: (r) => formatNumber(r.modelGpu), sortValue: (r) => r.modelGpu },
         ...(ctx.insight ? [{ key: 'requested', header: 'Ayrılan GPU (tüm işler)', render: (r: NamespaceRow) => num(r.requested), sortValue: (r: NamespaceRow) => r.requested ?? -1 }] : []),
         ...(capacity ? [{
           key: 'share', header: 'Kapasitedeki payı', sortValue: (r: NamespaceRow) => r.requested ?? r.modelGpu,
@@ -133,7 +181,7 @@ export const CAPACITY: Widget[] = [
         }] : []),
       ]
       return <Panel title="Proje alanlarına göre GPU" subtitle={ctx.insight ? 'Modellerin tuttuğu GPU ve o alandaki tüm işlerin ayırdığı GPU' : 'Modellerin tuttuğu GPU (çalışan kopya × GPU)'}>
-        <DataTable rows={rows.slice(0, optLimit(options, 100))} columns={columns} rowKey={(r) => r.namespace} empty="GPU kullanan proje alanı yok." />
+        <DataTable rows={rows} pageSize={optLimit(options, 25)} columns={columns} rowKey={(r) => r.namespace} empty="GPU kullanan proje alanı yok." />
       </Panel>
     },
   },

@@ -3,12 +3,15 @@
 package batch
 
 import (
+	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"monitor/internal/cluster"
+	"monitor/internal/display"
 	"monitor/internal/model"
 	"monitor/internal/schedule"
 
@@ -34,17 +37,35 @@ func BuildViews(cronWorkflows, workflows, pods []*unstructured.Unstructured, now
 		view := model.CronWorkflow{
 			Namespace:       cronWorkflow.GetNamespace(),
 			Name:            cronWorkflow.GetName(),
-			Schedules:       cronSchedules(cronWorkflow.Object),
 			LastScheduledAt: cluster.NestedTime(cronWorkflow.Object, "status", "lastScheduledTime"),
 		}
+		var cut bool
+		view.Schedules, cut = cronSchedules(cronWorkflow.Object)
 		view.Suspended, _, _ = unstructured.NestedBool(cronWorkflow.Object, "spec", "suspend")
 		active, _, _ := unstructured.NestedFieldNoCopy(cronWorkflow.Object, "status", "active")
 		activeRuns, _ := active.([]any)
 		view.Active = len(activeRuns) != 0
 		view.Timezone, _, _ = unstructured.NestedString(cronWorkflow.Object, "spec", "timezone")
+		// the schedule and timezone are the owner's text and reach every viewer
+		var hidden []string
+		if !display.Showable(view.Timezone, maxTimezoneText) {
+			view.Timezone, hidden = "", append(hidden, "timezone cannot be shown")
+		} else if view.Timezone == "" {
+			view.Timezone = "UTC (assumed)"
+		}
+		for i, expression := range view.Schedules {
+			if !display.Showable(expression, maxScheduleText) {
+				view.Schedules[i] = ""
+				if !slices.Contains(hidden, "schedule cannot be shown") {
+					hidden = append(hidden, "schedule cannot be shown")
+				}
+			}
+		}
 
 		runs := workflowsByCron[cluster.Key(view.Namespace, view.Name)]
 		sortNewestFirst(runs)
+		// any number of Workflows may carry the job's label; only the newest are read
+		runs = runs[:min(len(runs), maxHistory)]
 		view.History = make([]model.RunSummary, 0, len(runs))
 		for _, run := range runs {
 			view.History = append(view.History, runSummary(run))
@@ -55,11 +76,19 @@ func BuildViews(cronWorkflows, workflows, pods []*unstructured.Unstructured, now
 		}
 
 		view.Images = projectImages(cronWorkflow.Object["spec"], view.Namespace)
-		if !view.Suspended {
-			view.NextScheduledAt, view.ScheduleError = nextScheduledTime(view.Schedules, view.Timezone, now)
+		jobEnv(cronWorkflow.Object["spec"], &view)
+		switch {
+		case len(hidden) > 0:
+			view.ScheduleError = strings.Join(hidden, "; ") // no next run from a schedule that is not shown
+		case !view.Suspended:
+			timezone := view.Timezone
+			if timezone == "UTC (assumed)" {
+				timezone = ""
+			}
+			view.NextScheduledAt, view.ScheduleError = nextScheduledTime(view.Schedules, timezone, now)
 		}
-		if view.Timezone == "" {
-			view.Timezone = "UTC (assumed)"
+		if cut {
+			view.ScheduleError = strings.TrimPrefix(view.ScheduleError+"; ", "; ") + fmt.Sprintf("only the first %d schedules are read", maxSchedules)
 		}
 		views = append(views, view)
 	}
@@ -176,15 +205,27 @@ func workflowTime(workflow *unstructured.Unstructured) time.Time {
 	return time.Time{}
 }
 
-func cronSchedules(object map[string]any) []string {
+const (
+	maxHistory      = 50  // Workflows of one CronWorkflow that are read, newest first
+	maxScheduleText = 100 // bytes of one schedule that is shown
+	maxTimezoneText = 64  // bytes of a timezone that is shown
+)
+
+// maxSchedules bounds what one CronWorkflow can put on every open page: its
+// owner can write any number of schedules, and each is parsed and drawn.
+const maxSchedules = 20
+
+// cronSchedules returns the CronWorkflow's schedules, at most maxSchedules;
+// cut is true when there were more.
+func cronSchedules(object map[string]any) (schedules []string, cut bool) {
 	schedules, found, _ := unstructured.NestedStringSlice(object, "spec", "schedules")
 	if found && len(schedules) > 0 {
-		return schedules
+		return schedules[:min(len(schedules), maxSchedules)], len(schedules) > maxSchedules
 	}
 	if schedule, found, _ := unstructured.NestedString(object, "spec", "schedule"); found && schedule != "" {
-		return []string{schedule}
+		return []string{schedule}, false
 	}
-	return []string{} // [] not null in JSON: the UI joins it
+	return []string{}, false // [] not null in JSON: the UI joins it
 }
 
 func nextScheduledTime(schedules []string, timezone string, now time.Time) (*time.Time, string) {

@@ -28,7 +28,7 @@ parameters:
     value: mlops-dashboard
   - name: IMAGE
     description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
-    value: mustafa12/monitor:0.0.39
+    value: mustafa12/monitor:0.0.40
   - name: IMAGE_PULL_POLICY
     description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent
@@ -96,13 +96,16 @@ parameters:
     description: Path of the shared screens JSON in the same repo and branch; empty turns shared screens off.
     value: ""
   - name: AZURE_VALUES_REPO_URL_TEMPLATE
-    description: Repository of each project, for the input and output tables of its batch jobs, e.g. https://dev.azure.com/ORG/PROJECT/_git/{namespace}. {namespace} is the project's namespace, {project} its key as written in the project list. Empty turns this off. The Azure token must be able to read these repositories.
+    description: Repository of each project, whose values.yaml gives the project's team, name and description and its batchDeploys per environment, e.g. https://dev.azure.com/ORG/PROJECT/_git/{namespace} (Azure DevOps Server, on premises - https://git.example.com/DefaultCollection/PROJECT/_git/{namespace}). {namespace} is the project's namespace, {project} its key as written in the project list. Empty turns this off. The Azure token must be able to read these repositories.
     value: ""
   - name: AZURE_VALUES_BRANCH
-    description: Branch of the project repositories that holds values.yaml.
+    description: Branch of the project repositories for the environment this cluster is (e.g. UAT); its values.yaml gives the team and the image checks.
     value: main
+  - name: AZURE_VALUES_OTHER_BRANCHES
+    description: Comma list of the branches of the other environments, read for every project to show where it is deployed, e.g. PROD,PROD2. A project without the branch or the file is shown as not deployed there. Empty reads the own branch only.
+    value: ""
   - name: AZURE_VALUES_PATH
-    description: Path of values.yaml in a project repository (its project.batchDeploys list is read).
+    description: Path of values.yaml in a project repository (project.team, name, description and batchDeploys are read).
     value: /Projects/MainProject/values.yaml
   - name: CUSTOM_METRICS
     description: Set to "on" to let the shared screens file define PromQL queries. A query there can read any cluster metric and show it to every viewer, so turn it on only when changes to that file need a reviewed pull request.
@@ -117,7 +120,7 @@ parameters:
   - name: REGISTRY_CHECK_CONCURRENCY
     value: "4"
   - name: REGISTRY_CHECK_METHOD
-    description: HEAD or GET. HEAD asks whether an image is in the registry without fetching its manifest, so the check is not recorded as a download (Nexus "last downloaded"). Use GET only if the registry does not answer HEAD.
+    description: HEAD or GET. HEAD asks whether an image is in the registry without transferring its manifest; GET transfers it. Whether Nexus records a HEAD as a download ("Last downloaded", which clean-up policies use) depends on Nexus and must be checked there (see README, Nexus Image Kontrolü). Point NEXUS_MANIFEST_URL_TEMPLATE at a hosted repository; on a proxy or group repository a check may make Nexus fetch the manifest from upstream. Use GET only if the registry does not answer HEAD.
     value: HEAD
   - name: LLM_RUNTIME_IMAGE_KEYWORDS
     value: vllm
@@ -127,6 +130,18 @@ parameters:
     value: nvidia.com/gpu
   - name: MIG_RESOURCE_PREFIX
     value: nvidia.com/mig-
+  - name: GPU_FULL_NAME
+    description: How a whole GPU (GPU_RESOURCE_NAME) is called on screen, e.g. GH200.
+    value: GPU
+  - name: GPU_SHOWN_PROFILES
+    description: Comma list of the MIG profiles shown, e.g. 1g.20gb,2g.20gb,4g.40gb. Empty shows all.
+    value: ""
+  - name: MANAGER_SHOW_PROBLEMS
+    description: on or off. Off hides problems in the manager view (no problem list, no problem counts, no problem badge); the MLOps view is unchanged.
+    value: "on"
+  - name: BATCH_METRICS_NAMESPACE
+    description: Namespace of the exporter that publishes the batch metrics (mlops_batch_*). When set, only series scraped in that namespace are read; empty reads them from any namespace, so any workload that can publish metrics can put figures on another namespace's job.
+    value: ""
   - name: CRONWORKFLOW_RESOURCE
     value: argoproj.io/v1alpha1/cronworkflows
   - name: WORKFLOW_RESOURCE
@@ -156,35 +171,40 @@ objects:
       # Loopback only: the oauth-proxy container in the same pod is the only client.
       HTTP_ADDR: "127.0.0.1:8080"
       WEB_DIR: /app/web
-      OPENSHIFT_CONSOLE_URL: ${OPENSHIFT_CONSOLE_URL}
-      UI_REFRESH_INTERVAL: ${UI_REFRESH_INTERVAL}
-      UPSTREAM_TIMEOUT: ${UPSTREAM_TIMEOUT}
-      AZURE_REPO_URL: ${AZURE_REPO_URL}
-      AZURE_REPO_BRANCH: ${AZURE_REPO_BRANCH}
-      AZURE_PROJECTS_PATH: ${AZURE_PROJECTS_PATH}
-      AZURE_SCREENS_PATH: ${AZURE_SCREENS_PATH}
-      AZURE_VALUES_REPO_URL_TEMPLATE: ${AZURE_VALUES_REPO_URL_TEMPLATE}
-      AZURE_VALUES_BRANCH: ${AZURE_VALUES_BRANCH}
-      AZURE_VALUES_PATH: ${AZURE_VALUES_PATH}
+      OPENSHIFT_CONSOLE_URL: "${OPENSHIFT_CONSOLE_URL}"
+      UI_REFRESH_INTERVAL: "${UI_REFRESH_INTERVAL}"
+      UPSTREAM_TIMEOUT: "${UPSTREAM_TIMEOUT}"
+      AZURE_REPO_URL: "${AZURE_REPO_URL}"
+      AZURE_REPO_BRANCH: "${AZURE_REPO_BRANCH}"
+      AZURE_PROJECTS_PATH: "${AZURE_PROJECTS_PATH}"
+      AZURE_SCREENS_PATH: "${AZURE_SCREENS_PATH}"
+      AZURE_VALUES_REPO_URL_TEMPLATE: "${AZURE_VALUES_REPO_URL_TEMPLATE}"
+      AZURE_VALUES_BRANCH: "${AZURE_VALUES_BRANCH}"
+      AZURE_VALUES_OTHER_BRANCHES: "${AZURE_VALUES_OTHER_BRANCHES}"
+      AZURE_VALUES_PATH: "${AZURE_VALUES_PATH}"
       ACCESS_FILE: /etc/mlops-monitor/access/access.yaml
-      CUSTOM_METRICS: ${CUSTOM_METRICS}
-      PROJECT_REFRESH_INTERVAL: ${PROJECT_REFRESH_INTERVAL}
-      NEXUS_MANIFEST_URL_TEMPLATE: ${NEXUS_MANIFEST_URL_TEMPLATE}
-      IMAGE_CACHE_TTL: ${IMAGE_CACHE_TTL}
-      REGISTRY_CHECK_CONCURRENCY: ${REGISTRY_CHECK_CONCURRENCY}
-      REGISTRY_CHECK_METHOD: ${REGISTRY_CHECK_METHOD}
-      LLM_RUNTIME_IMAGE_KEYWORDS: ${LLM_RUNTIME_IMAGE_KEYWORDS}
-      ML_RUNTIME_IMAGE_KEYWORDS: ${ML_RUNTIME_IMAGE_KEYWORDS}
-      GPU_RESOURCE_NAME: ${GPU_RESOURCE_NAME}
-      MIG_RESOURCE_PREFIX: ${MIG_RESOURCE_PREFIX}
-      CRONWORKFLOW_RESOURCE: ${CRONWORKFLOW_RESOURCE}
-      WORKFLOW_RESOURCE: ${WORKFLOW_RESOURCE}
-      INFERENCE_SERVICE_RESOURCE: ${INFERENCE_SERVICE_RESOURCE}
-      SERVING_RUNTIME_RESOURCE: ${SERVING_RUNTIME_RESOURCE}
-      LLM_INFERENCE_SERVICE_RESOURCE: ${LLM_INFERENCE_SERVICE_RESOURCE}
-      SCALED_OBJECT_RESOURCE: ${SCALED_OBJECT_RESOURCE}
-      LITELLM_URL: ${LITELLM_URL}
-      THANOS_URL: ${THANOS_URL}
+      CUSTOM_METRICS: "${CUSTOM_METRICS}"
+      PROJECT_REFRESH_INTERVAL: "${PROJECT_REFRESH_INTERVAL}"
+      NEXUS_MANIFEST_URL_TEMPLATE: "${NEXUS_MANIFEST_URL_TEMPLATE}"
+      IMAGE_CACHE_TTL: "${IMAGE_CACHE_TTL}"
+      REGISTRY_CHECK_CONCURRENCY: "${REGISTRY_CHECK_CONCURRENCY}"
+      REGISTRY_CHECK_METHOD: "${REGISTRY_CHECK_METHOD}"
+      LLM_RUNTIME_IMAGE_KEYWORDS: "${LLM_RUNTIME_IMAGE_KEYWORDS}"
+      ML_RUNTIME_IMAGE_KEYWORDS: "${ML_RUNTIME_IMAGE_KEYWORDS}"
+      GPU_RESOURCE_NAME: "${GPU_RESOURCE_NAME}"
+      MIG_RESOURCE_PREFIX: "${MIG_RESOURCE_PREFIX}"
+      GPU_FULL_NAME: "${GPU_FULL_NAME}"
+      GPU_SHOWN_PROFILES: "${GPU_SHOWN_PROFILES}"
+      BATCH_METRICS_NAMESPACE: "${BATCH_METRICS_NAMESPACE}"
+      MANAGER_SHOW_PROBLEMS: "${MANAGER_SHOW_PROBLEMS}"
+      CRONWORKFLOW_RESOURCE: "${CRONWORKFLOW_RESOURCE}"
+      WORKFLOW_RESOURCE: "${WORKFLOW_RESOURCE}"
+      INFERENCE_SERVICE_RESOURCE: "${INFERENCE_SERVICE_RESOURCE}"
+      SERVING_RUNTIME_RESOURCE: "${SERVING_RUNTIME_RESOURCE}"
+      LLM_INFERENCE_SERVICE_RESOURCE: "${LLM_INFERENCE_SERVICE_RESOURCE}"
+      SCALED_OBJECT_RESOURCE: "${SCALED_OBJECT_RESOURCE}"
+      LITELLM_URL: "${LITELLM_URL}"
+      THANOS_URL: "${THANOS_URL}"
 
   - apiVersion: v1
     kind: Secret

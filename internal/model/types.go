@@ -86,32 +86,19 @@ type CronWorkflow struct {
 	LastRun         *WorkflowRun  `json:"lastRun,omitempty"`
 	History         []RunSummary  `json:"history"` // newest first
 	Images          []ImageResult `json:"images"`
-	// Data is where the job reads its input and writes its output, from the
-	// batchDeploys of the project's values.yaml; empty when none is known.
-	Data []BatchData `json:"data,omitempty"`
-}
-
-// How a batch deploy of values.yaml was matched to a CronWorkflow.
-const (
-	MatchImage    = "image"    // the CronWorkflow runs the deploy's image id
-	MatchSchedule = "schedule" // same cron expression only: a guess
-	MatchOnly     = "only"     // the namespace's one deploy and one CronWorkflow: a guess
-)
-
-// BatchData is one batch deploy of the project's values.yaml: its tables and
-// the image id it declares.
-type BatchData struct {
-	ImageID string `json:"imageId,omitempty"`
-	// Match is one of the Match* constants. Only MatchImage is evidence that
-	// the CronWorkflow is this deploy.
-	Match string `json:"match"`
-	// Stale: the file could not be read the last time; this is an earlier reading.
-	Stale bool `json:"stale,omitempty"`
-	// Image is the registry check of ImageID. It is kept apart from the
-	// CronWorkflow's own images: what a file declares is not what runs.
-	Image  *ImageResult `json:"image,omitempty"`
-	Input  *TableRef    `json:"input,omitempty"`
-	Output *TableRef    `json:"output,omitempty"`
+	// Team is project.team of the namespace's values.yaml (own environment).
+	Team string `json:"team,omitempty"`
+	// Input and Output are the tables the job reads and writes, from the
+	// literal env values of its container in the CronWorkflow spec.
+	Input  *TableRef `json:"input,omitempty"`
+	Output *TableRef `json:"output,omitempty"`
+	// ExperimentID and Limit are the job's EXPERIMENT_ID and LIMIT env values.
+	ExperimentID string `json:"experimentId,omitempty"`
+	Limit        string `json:"limit,omitempty"`
+	// TablesUnclear: the spec does not say for sure which tables the job
+	// uses (several containers name tables, templateDefaults does, or a
+	// podSpecPatch may change them), so none are shown.
+	TablesUnclear bool `json:"tablesUnclear,omitempty"`
 }
 
 // TableRef names a database table: server, database, schema and table.
@@ -170,6 +157,8 @@ type Model struct {
 	History *ScalingHistory `json:"history,omitempty"`
 	// HistoryEmpty means Thanos was asked and has no series for the Deployment.
 	HistoryEmpty bool `json:"historyEmpty,omitempty"`
+	// Team is project.team of the namespace's values.yaml (own environment).
+	Team string `json:"team,omitempty"`
 }
 
 // Scaling is a KEDA ScaledObject with its cron (time-based) triggers.
@@ -240,6 +229,51 @@ type Project struct {
 	CronWorkflows     int  `json:"cronWorkflows"`
 	InferenceServices int  `json:"inferenceServices"`
 	Pods              int  `json:"pods"`
+
+	// From the project's values.yaml (own environment); empty when unknown.
+	Team        string `json:"team,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	// Environments holds what each configured branch says, own one first;
+	// nil when values.yaml is not read.
+	Environments []ProjectEnvironment `json:"environments,omitempty"`
+}
+
+// Environment states of a project's values.yaml on one branch.
+const (
+	EnvPresent = "present" // read
+	EnvAbsent  = "absent"  // no such branch or file
+	EnvError   = "error"   // could not be read
+	EnvUnknown = "unknown" // not read yet
+)
+
+// ProjectEnvironment is a project's values.yaml on one branch: one
+// environment the project may be deployed to.
+type ProjectEnvironment struct {
+	Name string `json:"name"` // the branch, as configured
+	Own  bool   `json:"own"`  // the environment this cluster is
+	// State is one of the Env* constants.
+	State string `json:"state"`
+	// Stale: the last read failed; State and the deploys are from an earlier one.
+	Stale       bool          `json:"stale,omitempty"`
+	DeployCount int           `json:"deployCount"`
+	Deploys     []BatchDeploy `json:"deploys,omitempty"`
+}
+
+// BatchDeploy is one project.batchDeploys entry of a values.yaml.
+type BatchDeploy struct {
+	ImageID      string    `json:"imageId,omitempty"`
+	ExperimentID string    `json:"experimentId,omitempty"`
+	RunID        string    `json:"runId,omitempty"`
+	Limit        string    `json:"limit,omitempty"`
+	Enabled      *bool     `json:"enabled,omitempty"`
+	Cron         string    `json:"cron,omitempty"`
+	Input        *TableRef `json:"input,omitempty"`
+	Output       *TableRef `json:"output,omitempty"`
+	// Image is the registry check of ImageID, on the own environment only.
+	// It is kept apart from the CronWorkflows' images: what a file declares
+	// is not what runs.
+	Image *ImageResult `json:"image,omitempty"`
 }
 
 // Console lets the UI link resources to the OpenShift web console:
@@ -251,14 +285,16 @@ type Console struct {
 }
 
 type DashboardResponse struct {
-	GeneratedAt            time.Time      `json:"generatedAt"`
-	Console                Console        `json:"console"`
-	RefreshIntervalSeconds int            `json:"refreshIntervalSeconds"`
-	Sources                Sources        `json:"sources"`
-	Namespaces             []string       `json:"namespaces"`
-	Projects               []Project      `json:"projects"`
-	Models                 []Model        `json:"models"`
-	CronWorkflows          []CronWorkflow `json:"cronWorkflows"`
+	GeneratedAt            time.Time `json:"generatedAt"`
+	Console                Console   `json:"console"`
+	RefreshIntervalSeconds int       `json:"refreshIntervalSeconds"`
+	// ManagerProblems: the manager view may show problems (MANAGER_SHOW_PROBLEMS).
+	ManagerProblems bool           `json:"managerProblems"`
+	Sources         Sources        `json:"sources"`
+	Namespaces      []string       `json:"namespaces"`
+	Projects        []Project      `json:"projects"`
+	Models          []Model        `json:"models"`
+	CronWorkflows   []CronWorkflow `json:"cronWorkflows"`
 }
 
 // ScalingHistory compares, over the history window, the replicas a scaled

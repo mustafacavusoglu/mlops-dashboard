@@ -9,6 +9,11 @@ import { ScreenView } from './ScreenView'
 import type { Screens } from './useScreens'
 import { AUDIENCES, freeScreenId, LIMITS, MANAGER_PAGES, validateScreen, type Audience, type ManagerPage, type Screen } from './validate'
 import type { WidgetContext } from './widget'
+import { managerProblemsOn } from './figures'
+import { applyPageFilters, PAGE_FILTERS } from './pageFilters'
+import { filtersOf } from './widgets'
+import { decodeSelection, encodeSelection } from '../lib/filters'
+import { MultiFilter } from '../components/MultiFilter'
 
 export const AUDIENCE_LABEL: Record<Audience, string> = { manager: 'Yönetici', mlops: 'MLOps' }
 export const EDIT = 'edit'
@@ -34,6 +39,7 @@ function ExportDialog({ screen, sharedOn, onClose }: { screen: Screen; /** The s
         {screen.replaces
           ? <p className="muted">Bu JSON ortak ekran dosyasının <code>screens</code> listesine eklenince “{pageTitle(screen.replaces)}” sayfası herkes için bu ekranla değişir. Dosyada aynı sayfanın yerini alan eski bir kayıt varsa onu silin; kaydı silmek hazır sayfayı geri getirir.</p>
           : <p className="muted">Bu JSON “Yeni ekran → İçe aktar” ile başka bir tarayıcıya alınır. MLOps ekibi merkezi dosyaya eklerse ekran herkes için Ortak olur.</p>}
+        {screen.groups?.length ? <p className="muted">Ekranda <code>groups</code> var: ortak dosyaya girince sunucu onu yalnızca {screen.groups.join(', ')} gruplarının üyelerine ve editörlere gönderir.</p> : null}
         {sharedOn ? null : <p className="muted">Bu kurulumda ortak ekran dosyası tanımlı değil (<code>AZURE_SCREENS_PATH</code>); tanımlanana kadar ekran yalnız bu tarayıcıda kalır.</p>}
       </div>
       <button type="button" className="text-button" onClick={onClose}>Kapat</button>
@@ -43,19 +49,48 @@ function ExportDialog({ screen, sharedOn, onClose }: { screen: Screen; /** The s
   </dialog>
 }
 
-/** Title, description, audience and fixed namespaces of the screen being edited. */
-function ScreenForm({ draft, namespaces, onChange }: { draft: Screen; namespaces: string[]; onChange: (draft: Screen) => void }) {
+/** An editable list of names as removable chips, with a text field to add one (Enter or "Ekle"). */
+function ListField({ id, label, hint, values, choices = [], max, placeholder, valid, onChange }: {
+  id: string; label: string; hint: string; values: string[]; choices?: string[]; max: number; placeholder: string
+  /** Why a typed name cannot be added; undefined when it can. */
+  valid: (name: string) => string | undefined
+  onChange: (values: string[] | undefined) => void
+}) {
   const [pick, setPick] = useState('')
-  const fixed = draft.namespaces ?? []
+  const [problem, setProblem] = useState('')
   const add = () => {
     const name = pick.trim()
-    if (name && !fixed.includes(name) && fixed.length < LIMITS.namespaces) onChange({ ...draft, namespaces: [...fixed, name] })
-    setPick('')
+    if (!name) return
+    const why = values.includes(name) ? 'zaten listede' : values.length >= max ? `en çok ${max} ad` : valid(name)
+    setProblem(why ?? '')
+    if (!why) { onChange([...values, name]); setPick('') }
+  }
+  return <div className="wide">
+    <label htmlFor={id}>{label} <small className="muted">({hint})</small></label>
+    <div className="chip-list wrap">
+      {values.map((name) => <button key={name} type="button" className="chip" aria-label={`${name}: listeden çıkar`}
+        onClick={() => onChange(values.length > 1 ? values.filter((item) => item !== name) : undefined)}>{name} ✕</button>)}
+      <input id={id} className="select" list={choices.length ? `${id}-list` : undefined} placeholder={placeholder} value={pick} aria-invalid={!!problem || undefined}
+        aria-describedby={problem ? `${id}-problem` : undefined}
+        onChange={(event) => { setPick(event.target.value); setProblem('') }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
+      {choices.length ? <datalist id={`${id}-list`}>{choices.filter((name) => !values.includes(name)).map((name) => <option key={name} value={name} />)}</datalist> : null}
+      <button type="button" className="text-button" onClick={add}>Ekle</button>
+    </div>
+    {problem ? <small id={`${id}-problem`} className="issue" role="alert">Eklenemedi: {problem}.</small> : null}
+  </div>
+}
+
+/** Title, description, audience, fixed namespaces and (manager screens) groups of the screen being edited. */
+function ScreenForm({ draft, namespaces, onChange }: { draft: Screen; namespaces: string[]; onChange: (draft: Screen) => void }) {
+  // a single name is checked by the same validator the whole screen passes
+  const check = (patch: Partial<Screen>, field: string) => {
+    const errors = validateScreen({ ...draft, title: draft.title || 'x', ...patch }).errors.filter((error) => error.startsWith(field))
+    return errors.length ? errors[0].replace(/^[a-z]+: /, '').replace(/\.$/, '') : undefined
   }
   return <div className="panel screen-form">
     <label>Başlık<input className="select" maxLength={LIMITS.title} value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value })} /></label>
     <label>Kimin için
-      <select className="select" value={draft.audience} onChange={(event) => onChange({ ...draft, audience: event.target.value as Audience, replaces: event.target.value === 'manager' ? draft.replaces : undefined })}>
+      <select className="select" value={draft.audience} onChange={(event) => onChange({ ...draft, audience: event.target.value as Audience, replaces: event.target.value === 'manager' ? draft.replaces : undefined, groups: event.target.value === 'manager' ? draft.groups : undefined })}>
         {AUDIENCES.map((audience) => <option key={audience} value={audience}>{AUDIENCE_LABEL[audience]} görünümü</option>)}
       </select>
     </label>
@@ -67,17 +102,13 @@ function ScreenForm({ draft, namespaces, onChange }: { draft: Screen; namespaces
     </label> : null}
     <label className="wide">Açıklama<input className="select" maxLength={LIMITS.description} value={draft.description ?? ''} placeholder="Bu ekran neyi gösteriyor?"
       onChange={(event) => onChange({ ...draft, description: event.target.value || undefined })} /></label>
-    <div className="wide">
-      <label htmlFor="screen-ns">Sabit namespace’ler <small className="muted">(boşsa ekran üstteki namespace seçimini izler)</small></label>
-      <div className="chip-list wrap">
-        {fixed.map((name) => <button key={name} type="button" className="chip" aria-label={`${name} namespace’ini kaldır`}
-          onClick={() => onChange({ ...draft, namespaces: fixed.length > 1 ? fixed.filter((item) => item !== name) : undefined })}>{name} ✕</button>)}
-        <input id="screen-ns" className="select" list="screen-ns-list" placeholder="namespace ekle" value={pick} onChange={(event) => setPick(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
-        <datalist id="screen-ns-list">{namespaces.filter((name) => !fixed.includes(name)).map((name) => <option key={name} value={name} />)}</datalist>
-        <button type="button" className="text-button" onClick={add}>Ekle</button>
-      </div>
-    </div>
+    <ListField id="screen-ns" label="Sabit namespace’ler" hint="boşsa ekran üstteki namespace seçimini izler" values={draft.namespaces ?? []} choices={namespaces}
+      max={LIMITS.namespaces} placeholder="namespace ekle" valid={(name) => check({ namespaces: [name] }, 'namespaces')}
+      onChange={(list) => onChange({ ...draft, namespaces: list })} />
+    {draft.audience === 'manager' ? <ListField id="screen-groups" label="Görebilecek gruplar"
+      hint="OpenShift grup adları. Yalnız ortak dosyada geçerlidir: sunucu ekranı bu grupların üyelerine ve editörlere gönderir; boşsa herkese. Kişisel ekran zaten yalnız bu tarayıcıda görünür"
+      values={draft.groups ?? []} max={LIMITS.groups} placeholder="grup adı ekle" valid={(name) => check({ groups: [name] }, 'groups')}
+      onChange={(list) => onChange({ ...draft, groups: list })} /> : null}
   </div>
 }
 
@@ -105,16 +136,26 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate, canE
   const editing = canEdit && kind === 'personal' && filter === EDIT
   const [draft, setDraft] = useState(screen)
   const fixed = (editing ? draft : screen).namespaces
-  const ctx = useMemo<WidgetContext>(() => {
+  const audience = (editing ? draft : screen).audience
+  const shownWidgets = (editing ? draft : screen).widgets
+  // a manager screen (not while editing) gets one filter bar with the filters its cards understand
+  const filterKeys = useMemo(() => (audience === 'manager' && !editing ? [...new Set(shownWidgets.flatMap((item) => filtersOf(item.widget)))] : []), [audience, editing, shownWidgets])
+  const { ctx, bar } = useMemo(() => {
     const { dashboard, namespace } = data
-    const inScope = fixed?.length ? (name: string) => fixed.includes(name) : (name: string) => namespace === ALL_NAMESPACES || name === namespace
-    const scoped = <T extends { namespace: string }>(items: T[]) => items.filter((item) => inScope(item.namespace))
-    return {
-      ...data, inScope, scoped: !!fixed?.length || namespace !== ALL_NAMESPACES, metrics: screens.shared.metrics, navigate,
-      models: scoped(dashboard.models), cronWorkflows: scoped(dashboard.cronWorkflows), projects: scoped(dashboard.projects),
-      now: Date.parse(dashboard.generatedAt),
+    const baseScope = fixed?.length ? (name: string) => fixed.includes(name) : (name: string) => namespace === ALL_NAMESPACES || name === namespace
+    const scoped = <T extends { namespace: string }>(items: T[]) => items.filter((item) => baseScope(item.namespace))
+    const problems = audience !== 'manager' || managerProblemsOn(dashboard)
+    const wholeName = data.insight?.gpu.profiles?.find((p) => p.whole)?.profile
+    const page = applyPageFilters(filterKeys, decodeSelection(filter, PAGE_FILTERS), {
+      models: scoped(dashboard.models), cronWorkflows: scoped(dashboard.cronWorkflows), projects: scoped(dashboard.projects), insight: data.insight, inScope: baseScope,
+    }, problems, wholeName)
+    const ctx: WidgetContext = {
+      ...data, insight: page.insight, inScope: page.inScope, scoped: !!fixed?.length || namespace !== ALL_NAMESPACES || !!Object.keys(page.sel).length, metrics: screens.shared.metrics, navigate,
+      models: page.models, cronWorkflows: page.cronWorkflows, projects: page.projects,
+      now: Date.parse(dashboard.generatedAt), problems, filter, pageSelection: page.sel, gpuName: wholeName,
     }
-  }, [data, fixed, screens.shared.metrics, navigate])
+    return { ctx, bar: { views: page.views, sel: page.sel } }
+  }, [data, fixed, screens.shared.metrics, navigate, audience, filter, filterKeys])
   const [dialog, setDialog] = useState<'catalog' | 'export' | null>(null)
   const [errors, setErrors] = useState<string[]>([])
   // entering edit mode (or opening another screen) starts from what is saved
@@ -152,6 +193,10 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate, canE
         {kind === 'builtin' ? 'Uygulamayla gelen ekran' : kind === 'shared' ? (screen.replaces ? 'MLOps ekibinin düzenlediği sayfa' : 'MLOps ekibinin herkesle paylaştığı ekran')
           : shown.replaces ? `Taslak, yalnız bu tarayıcıda: ortak dosyaya eklenince herkes için “${pageTitle(shown.replaces)}” sayfasının yerini alır` : 'Yalnız bu tarayıcıda saklanır'}
         {shown.namespaces?.length ? ` · sabit namespace: ${shown.namespaces.join(', ')}` : ''}
+        {/* only the shared file's copy is limited, by the server; a personal screen never leaves this browser */}
+        {canEdit && shown.groups?.length ? (kind === 'personal'
+          ? ` · gruplar: ${shown.groups.join(', ')} (ortak dosyaya eklenince sunucu ekranı yalnız bu grupların üyelerine ve editörlere gönderir; şimdilik yalnız bu tarayıcıda görünür)`
+          : ` · sunucu bu ekranı yalnız şu grupların üyelerine ve editörlere gönderir: ${shown.groups.join(', ')}`) : ''}
       </span>
       <span className="screen-actions">
         {editing ? <>
@@ -172,6 +217,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate, canE
     </div>
     {errors.length ? <div className="notice" role="alert">Kaydedilemedi: <ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul></div> : null}
     {editing ? <ScreenForm draft={draft} namespaces={data.dashboard.namespaces} onChange={setDraft} /> : null}
+    {bar.views.length ? <MultiFilter views={bar.views} selection={bar.sel} onChange={(next) => navigate({ filter: encodeSelection(filter, PAGE_FILTERS, next) })} /> : null}
     <ScreenView widgets={shown.widgets} ctx={ctx} onChange={editing ? (widgets) => setDraft({ ...draft, widgets }) : undefined} />
     {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
       onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}

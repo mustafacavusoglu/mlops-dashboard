@@ -49,24 +49,20 @@ export type CronWorkflow = {
   lastRun?: WorkflowRun
   history: RunSummary[]
   images: ImageResult[]
-  /** Where the job reads and writes, from the project's values.yaml (batchDeploys); absent when unknown. */
-  data?: BatchData[]
-}
-
-/** A database table: server, database, schema and table. */
-export type TableRef = { server?: string; database?: string; schema?: string; table?: string }
-/** One batch deploy of the project's values.yaml, as matched to the CronWorkflow. */
-export type BatchData = {
-  imageId?: string
-  /** How it was matched: the job runs this image id ('image'), or a guess by cron expression ('schedule') or because the namespace has one of each ('only'). */
-  match: 'image' | 'schedule' | 'only'
-  /** The file could not be read the last time: this is an earlier reading. */
-  stale?: boolean
-  /** Registry check of imageId. Not one of the job's images: what the file declares is not what runs. */
-  image?: ImageResult
+  /** The owning team: project.team of the namespace's values.yaml (own environment). */
+  team?: string
+  /** Where the job reads and writes, from the literal INPUT_* / OUTPUT_* env values of its workflow template. */
   input?: TableRef
   output?: TableRef
+  /** The spec names its tables in more than one place: the server sends no input/output then. */
+  tablesUnclear?: boolean
+  /** Env EXPERIMENT_ID and LIMIT of the workflow template; editor only. */
+  experimentId?: string
+  limit?: string
 }
+
+/** A database table: server (editor only), database, schema and table. */
+export type TableRef = { server?: string; database?: string; schema?: string; table?: string }
 
 export type ModelType = 'llm' | 'ml' | 'custom'
 
@@ -75,6 +71,8 @@ export type Model = {
   name: string
   kind: string
   type: ModelType
+  /** project.team of the namespace's values.yaml. */
+  team?: string
   /** The ServingRuntime the spec names, else the one KServe selected (status). */
   runtime?: string
   /** The spec names no runtime: KServe selected it. */
@@ -99,7 +97,7 @@ export type Model = {
   minReplicas?: number
   maxReplicas?: number
   gpu: number
-  /** MIG slices per profile (e.g. "1g.5gb": 2), per replica. */
+  /** MIG slices per profile (e.g. "1g.20gb": 2), per replica. */
   mig?: Record<string, number>
   /** The model's pods. Absent: not known yet. Empty: the model has no pod (scaled to zero). */
   pods?: Pod[]
@@ -157,6 +155,30 @@ export type Sources = {
   values?: SourceHealth
 }
 
+/** One project.batchDeploys entry of a values.yaml. */
+export type BatchDeploy = {
+  imageId?: string; experimentId?: string; runId?: string; limit?: string
+  enabled?: boolean; cron?: string
+  input?: TableRef; output?: TableRef
+  /** Registry check of imageId; own environment only. */
+  image?: ImageResult
+}
+
+/** The project's values.yaml on one branch (environment). */
+export type ProjectEnvironment = {
+  /** The branch name as configured: "UAT", "PROD", "PROD2". */
+  name: string
+  /** The environment this cluster is (AZURE_VALUES_BRANCH). */
+  own: boolean
+  /** values.yaml read on that branch / no such branch or file / could not be read / not read yet. */
+  state: 'present' | 'absent' | 'error' | 'unknown'
+  /** The last read failed; this is an earlier reading. */
+  stale?: boolean
+  deployCount: number
+  /** Editor only. */
+  deploys?: BatchDeploy[]
+}
+
 /** A project from the project JSON and what the cluster holds for it. */
 export type Project = {
   key: string
@@ -165,6 +187,13 @@ export type Project = {
   cronWorkflows: number
   inferenceServices: number
   pods: number
+  team?: string
+  /** project.name of the values.yaml. */
+  name?: string
+  /** project.description; editor only. */
+  description?: string
+  /** Own environment first; absent when values reading is off. */
+  environments?: ProjectEnvironment[]
 }
 
 /** OpenShift console base URL and "group~version~Kind" refs per kind. */
@@ -172,6 +201,8 @@ export type Console = { url: string; refs: Record<string, string> }
 
 export type DashboardResponse = {
   generatedAt: string
+  /** MANAGER_SHOW_PROBLEMS: whether the manager view names problems. Absent (older server): true. */
+  managerProblems?: boolean
   console: Console
   refreshIntervalSeconds: number
   sources: Sources

@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
 import { loadPersonal, MAX_PERSONAL, storePersonal } from './screens'
 import { validateScreen, type Screen } from './validate'
-import type { MetricDef } from './widget'
+import { METRIC_VIEWS, type MetricDef } from './widget'
 import type { SourceHealth } from '../types'
 
 const POLL_MS = 5 * 60_000 // the central file changes rarely
 
 type Shared = { enabled: boolean; health?: SourceHealth; screens: Screen[]; metrics: MetricDef[]; /** The first answer (or failure) has arrived. */ loaded?: boolean }
 
-const VIEWS = ['kpi', 'table', 'trend']
 
 /** A source health with text fields only, whatever the body holds. */
 export function readHealth(value: unknown): SourceHealth {
@@ -29,7 +28,7 @@ function readShared(body: unknown): Shared {
     metrics: (Array.isArray(raw.metrics) ? raw.metrics : []).flatMap((item): MetricDef[] => {
       const m = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>
       const id = text(m.id, 40), title = text(m.title, 60)
-      return id && title ? [{ id, title, unit: text(m.unit, 12), view: VIEWS.includes(m.view as string) ? m.view as MetricDef['view'] : 'kpi' }] : []
+      return id && title ? [{ id, title, unit: text(m.unit, 12), view: METRIC_VIEWS.includes(m.view as MetricDef['view']) ? m.view as MetricDef['view'] : 'kpi' }] : []
     }),
   }
 }

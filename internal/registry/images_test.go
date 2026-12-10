@@ -127,9 +127,8 @@ func TestCacheDropsExpiredUnusedImages(t *testing.T) {
 	}
 }
 
-// The registry is asked with HEAD: the manifest is not fetched, so the check
-// is not a download of the image. GET stays available for a registry that
-// does not answer HEAD; nothing else can be sent.
+// The registry is asked with HEAD: the manifest is not transferred. GET stays
+// available for a registry that does not answer HEAD; nothing else can be sent.
 func TestRegistryIsAskedWithTheConfiguredMethod(t *testing.T) {
 	var methods []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -154,5 +153,44 @@ func TestRegistryIsAskedWithTheConfiguredMethod(t *testing.T) {
 	methods = nil
 	if got := NewChecker(server.URL+"/{namespace}/{imageId}", http.MethodDelete, time.Hour, 1, time.Second).get(context.Background(), server.URL+"/p/v1"); got.Status != "error" || len(methods) != 0 {
 		t.Fatalf("DELETE: %+v, the registry saw %q", got, methods)
+	}
+}
+
+// A redirect is an answer, not a way to the image: a 3xx to a login page that
+// answers 200 would otherwise show every image as present.
+func TestARedirectIsAnErrorNotAnImage(t *testing.T) {
+	var loginPage atomic.Int64
+	login := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { loginPage.Add(1) }))
+	defer login.Close()
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, login.URL+"/login", http.StatusFound)
+	}))
+	defer registry.Close()
+	for _, method := range []string{http.MethodHead, http.MethodGet} {
+		checker := NewChecker(registry.URL+"/{namespace}/manifests/{imageId}", method, time.Hour, 1, time.Second)
+		if got := checker.get(context.Background(), checker.ManifestURL("ornek-skor", "v1")); got.Status != "error" || !strings.Contains(got.Error, "302") {
+			t.Errorf("%s: %+v", method, got)
+		}
+	}
+	if loginPage.Load() != 0 {
+		t.Fatalf("the redirect was followed %d times", loginPage.Load())
+	}
+}
+
+// The client NewChecker builds sends nothing but GET and HEAD.
+func TestTheCheckerClientRefusesAPost(t *testing.T) {
+	var seen atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { seen.Add(1) }))
+	defer server.Close()
+	checker := NewChecker(server.URL+"/{namespace}/{imageId}", http.MethodHead, time.Hour, 1, time.Second)
+	req, _ := http.NewRequest(http.MethodPost, server.URL, strings.NewReader("{}"))
+	if resp, err := checker.client.Do(req); err == nil || !strings.Contains(err.Error(), "the app only reads") {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		t.Fatalf("POST: %v", err)
+	}
+	if seen.Load() != 0 {
+		t.Fatalf("the server saw %d requests", seen.Load())
 	}
 }

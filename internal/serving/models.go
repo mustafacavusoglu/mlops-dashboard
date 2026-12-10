@@ -16,6 +16,7 @@ import (
 
 	"monitor/internal/cluster"
 	"monitor/internal/config"
+	"monitor/internal/display"
 	"monitor/internal/model"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -185,6 +186,7 @@ func inferenceServiceModel(isvc *unstructured.Unstructured, runtimes map[string]
 	}
 	m.Failure = modelFailure(isvc.Object)
 	m.ModelFormat, _, _ = unstructured.NestedString(isvc.Object, "spec", "predictor", "model", "modelFormat", "name")
+	m.ModelFormat = shownOrEmpty(m.ModelFormat, maxModelFormat)
 	storageURI, _, _ := unstructured.NestedString(isvc.Object, "spec", "predictor", "model", "storageUri")
 	m.StorageURI = publicURI(storageURI)
 	m.MinReplicas = cluster.NestedInt(isvc.Object, "spec", "predictor", "minReplicas")
@@ -225,6 +227,7 @@ func llmInferenceServiceModel(llmisvc *unstructured.Unstructured, pods []*unstru
 		m.Images = containerImages(llmisvc.Object, "spec", "template", "containers")
 	}
 	m.ModelFormat, _, _ = unstructured.NestedString(llmisvc.Object, "spec", "model", "name")
+	m.ModelFormat = shownOrEmpty(m.ModelFormat, maxModelFormat)
 	storageURI, _, _ := unstructured.NestedString(llmisvc.Object, "spec", "model", "uri")
 	m.StorageURI = publicURI(storageURI)
 	m.MinReplicas = cluster.NestedInt(llmisvc.Object, "spec", "replicas")
@@ -329,6 +332,18 @@ func addContainerAccelerators(m *model.Model, object map[string]any, rules confi
 	}
 }
 
+// maxModelFormat bounds the model format shown (the namespace owner's text).
+const maxModelFormat = 64
+
+// shownOrEmpty passes on text an owner wrote only when it can be shown as it
+// is (display.Showable); anything else becomes "".
+func shownOrEmpty(value string, max int) string {
+	if !display.Showable(value, max) {
+		return ""
+	}
+	return value
+}
+
 // addAccelerators adds the full-GPU and MIG-slice counts of a resources block
 // to m. MIG resources (e.g. nvidia.com/mig-1g.5gb) are keyed by profile.
 func addAccelerators(m *model.Model, object map[string]any, rules config.ServingRules, resourcesPath ...string) {
@@ -336,7 +351,8 @@ func addAccelerators(m *model.Model, object map[string]any, rules config.Serving
 		switch {
 		case name == rules.GPUResourceName:
 			m.GPU += count
-		case strings.HasPrefix(name, rules.MIGResourcePrefix):
+		// a resource name is the namespace owner's text: only a MIG profile name is a key
+		case strings.HasPrefix(name, rules.MIGResourcePrefix) && config.ValidMIGProfile(strings.TrimPrefix(name, rules.MIGResourcePrefix)):
 			if m.MIG == nil {
 				m.MIG = make(map[string]int64)
 			}

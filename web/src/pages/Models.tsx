@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { dict } from '../lib/dict'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { FilterBar } from '../components/FilterBar'
 import { DataTable, NameCell, type Column } from '../components/DataTable'
@@ -16,7 +17,10 @@ import { EngineStats, engineWarnings } from '../exec/Engine'
 import { usageOf } from '../exec/figures'
 import type { ModelUsage } from '../exec/types'
 import { formatDateTime, formatNumber, formatRelative, httpHref, matchesQuery } from '../lib/format'
-import { acceleratorLabel, allocatedGpu, allocatedMig, currentReplicas, healthyReplicas, modelTone, replicaPods, runtimeMissingText, unhealthyPods, usesAccelerator } from '../lib/status'
+import { allocatedGpu, gpuUse, gpuWord, allocatedMig, currentReplicas, healthyReplicas, modelTone, replicaPods, runtimeMissingText, scalingShortfall, statusInfo, unhealthyPods, usesAccelerator } from '../lib/status'
+import { ON_PLAN } from '../lib/scaling'
+import { applyFilters, decodeSelection, encodeSelection, filterViews, knownOnly, sameSelection, single, type FilterDef, type Selection } from '../lib/filters'
+import { MultiFilter } from '../components/MultiFilter'
 import type { Navigate } from '../lib/useRoute'
 import type { Model, ModelType } from '../types'
 
@@ -24,15 +28,24 @@ const NAMESPACE_ROWS = 8
 
 const HEALTH = HEALTH_SERIES.filter((s) => s.key !== 'info')
 
-/** Filters reachable from the KPI tiles and charts; the key is kept in the URL. */
-const FILTERS: Record<string, { label: string; match: (model: Model) => boolean }> = {
-  all: { label: 'Tümü', match: () => true },
-  Ready: { label: 'Hazır', match: (m) => m.state === 'Ready' },
-  NotReady: { label: 'Hazır değil', match: (m) => m.state !== 'Ready' },
-  gpu: { label: 'GPU / MIG kullanan', match: usesAccelerator },
-  pods: { label: 'Sorunlu pod’u olan', match: (m) => unhealthyPods(m) > 0 },
-  ...Object.fromEntries(HEALTH.map((s) => [s.key, { label: s.label, match: (m: Model) => modelTone(m) === s.key }])),
-}
+/** The GPU kinds a model uses: the whole GPU under its server name, each MIG profile, or "none". */
+export const gpuKinds = (m: Model, wholeName = 'GPU') => [...(m.gpu ? [wholeName] : []), ...Object.keys(m.mig ?? {}).filter((p) => m.mig![p])].concat(usesAccelerator(m) ? [] : ['none'])
+
+const SCALING_LABEL: Record<string, string> = dict({ plan: 'KEDA planı var', off: 'Plana uymuyor', none: 'KEDA planı yok' })
+
+/** The page's filters (multi-select, kept in the route). */
+const modelFilters = (wholeName?: string): FilterDef<Model>[] => [
+  { key: 'durum', label: 'Durum', values: (m) => [m.state], optionLabel: (v) => statusInfo(v).label, order: ['NotReady', 'Unknown', 'Ready'] },
+  { key: 'saglik', label: 'Sağlık', values: (m) => [modelTone(m)], optionLabel: (v) => HEALTH_SERIES.find((s) => s.key === v)?.label ?? v, order: HEALTH_SERIES.map((s) => s.key) },
+  { key: 'team', label: 'Takım', values: (m) => (m.team ? [m.team] : []) },
+  { key: 'ns', label: 'Proje', values: (m) => [m.namespace] },
+  { key: 'gpu', label: 'GPU türü', values: (m) => gpuKinds(m, wholeName), optionLabel: (v) => (v === 'none' ? 'GPU’suz' : v === (wholeName ?? 'GPU') ? `${gpuWord(wholeName)} (tam)` : `${v} GPU (MIG dilimi)`) },
+  { key: 'runtime', label: 'Runtime', values: (m) => [m.runtime ?? m.kind] },
+  { key: 'olcek', label: 'Ölçekleme', values: (m) => (!m.scaling ? ['none'] : m.history?.ongoing || scalingShortfall(m) || (m.history?.onTargetRatio ?? 1) < ON_PLAN ? ['plan', 'off'] : ['plan']),
+    optionLabel: (v) => SCALING_LABEL[v] ?? v, order: Object.keys(SCALING_LABEL) },
+  { key: 'pods', label: 'Pod’lar', values: (m) => (unhealthyPods(m) > 0 ? ['bad'] : []), optionLabel: () => 'Sorunlu pod’u olan' },
+]
+const KEYS = modelFilters().map((def) => def.key)
 
 const range = (min?: number, max?: number) =>
   min === undefined && max === undefined ? '—' : min === max ? String(min) : `${min ?? 1}–${max ?? '∞'}`
@@ -83,7 +96,7 @@ const columns: Column<Model>[] = [
   },
   { key: 'format', header: 'Model', render: (m) => <div className="stack"><span>{m.modelFormat || '—'}</span><small className="muted truncate" title={m.storageUri}>{m.storageUri}</small></div>, secondary: true },
   { key: 'replicas', header: 'Replika', render: replicas, sortValue: (m) => healthyReplicas(m) ?? m.scaling?.desiredNow ?? m.minReplicas ?? 1, secondary: true },
-  { key: 'gpu', header: 'GPU / MIG', render: (m) => acceleratorLabel(m) || '—', sortValue: (m) => m.gpu * 100 + Object.values(m.mig ?? {}).reduce((sum, n) => sum + n, 0) },
+  { key: 'gpu', header: 'GPU (kopya başına · toplam)', render: () => null, sortValue: (m) => m.gpu * 100 + Object.values(m.mig ?? {}).reduce((sum, n) => sum + n, 0) },
   { key: 'age', header: 'Yaş', render: (m) => formatRelative(m.createdAt), sortValue: (m) => m.createdAt ?? '', secondary: true },
 ]
 
@@ -102,9 +115,16 @@ const loadColumn = (usage: ModelUsage[]): Column<Model> => ({
   },
 })
 
-function ModelDetail({ model, usage }: { model: Model; usage?: ModelUsage }) {
+/** The GPU a model uses, per replica and in total; a dash without one. */
+const gpuCell = (gpuName?: string) => (m: Model) => {
+  const use = gpuUse(m, gpuName)
+  return use ? <div className="stack"><span>{use.perReplica}</span><small className="muted">toplam {use.total}</small></div> : <span className="muted">—</span>
+}
+
+function ModelDetail({ model, usage, gpuName }: { model: Model; usage?: ModelUsage; gpuName?: string }) {
   const details = <DetailList items={[
     ['Kaynak türü', model.kind],
+    ['Takım', model.team],
     ['ServingRuntime', model.runtime && <>{model.runtime}{model.runtimeMissing || model.runtimeCluster ? null
       : <ConsoleLink kind="ServingRuntime" namespace={model.namespace} name={model.runtime} />}
       {model.runtimeCluster ? <small className="muted"> · ClusterServingRuntime</small> : null}
@@ -115,7 +135,8 @@ function ModelDetail({ model, usage }: { model: Model; usage?: ModelUsage }) {
     ['Model formatı', model.modelFormat],
     ['Storage URI', model.storageUri && <code>{model.storageUri}</code>],
     ['Endpoint', model.url && (httpHref(model.url) ? <a href={httpHref(model.url)} target="_blank" rel="noreferrer"><code>{model.url}</code></a> : <code>{model.url}</code>)],
-    ['GPU / MIG (replika başına)', acceleratorLabel(model)],
+    ['GPU (replika başına)', gpuUse(model, gpuName)?.perReplica],
+    ['GPU (toplam, şu an)', gpuUse(model, gpuName) && `${gpuUse(model, gpuName)!.total} · ${gpuUse(model, gpuName)!.replicas} replika`],
     ['Şu an GPU tutan replika', usesAccelerator(model) ? `${currentReplicas(model)}${model.pods ? '' : ' (pod bilgisi yok, minimum replika)'}` : undefined],
     ['Oluşturulma', formatDateTime(model.createdAt)],
     ['Durum değişimi', model.stateSince && formatDateTime(model.stateSince)],
@@ -139,19 +160,38 @@ function ModelDetail({ model, usage }: { model: Model; usage?: ModelUsage }) {
   </>
 }
 
-export function Models({ type, models, namespace, filter, navigate, usage }: {
+export function Models({ type, models, namespace, filter, navigate, usage, gpuName, item = '' }: {
   type: ModelType; models: Model[]; namespace: string; filter: string; navigate: Navigate
+  /** The model whose detail dialog is open ("kind/namespace/name", from the route). */
+  item?: string
   /** vLLM engine figures (Thanos); absent when Thanos is off or still loading. */
   usage?: ModelUsage[]
+  /** What the server calls a whole GPU (insight.gpu.profiles, GPU_FULL_NAME); "GPU" without it. */
+  gpuName?: string
 }) {
   const [query, setQuery] = useState('')
   // the load column appears only when some model of this page has engine figures
-  const tableColumns = useMemo(() => [...columns.slice(0, 3), podsColumn, ...(models.some((m) => usageOf(m, usage)) ? [loadColumn(usage ?? [])] : []), ...columns.slice(3)], [models, usage])
-  // the filter key comes from the URL: only an own key of FILTERS is a filter
-  const active = Object.hasOwn(FILTERS, filter) ? FILTERS[filter] : FILTERS.all
+  // team, model format and age live in the row detail, so the table fits a 1280 px window
+  const tableColumns = useMemo(() => [
+    ...columns.slice(0, 3), podsColumn, ...(models.some((m) => usageOf(m, usage)) ? [loadColumn(usage ?? [])] : []),
+    ...columns.slice(3).filter((c) => c.key !== 'format' && c.key !== 'age').map((c) => (c.key === 'gpu' ? { ...c, render: gpuCell(gpuName) } : c)),
+  ], [models, usage, gpuName])
   const color = TYPE_SERIES.find((series) => series.key === type)!.color
+  const whole = gpuWord(gpuName)
+  const defs = useMemo(() => modelFilters(gpuName), [gpuName])
+  // what a KPI tile, a chart segment or an older link ("?f=NotReady") picks
+  const legacy = (key: string): Selection | undefined => key === 'Ready' ? single('durum', 'Ready') : key === 'NotReady' ? single('durum', 'NotReady', 'Unknown')
+    : key === 'gpu' ? single('gpu', ...new Set(models.flatMap((m) => gpuKinds(m, gpuName)).filter((v) => v !== 'none')))
+    : key === 'pods' ? single('pods', 'bad') : HEALTH.some((s) => s.key === key) ? single('saglik', key) : undefined
+  const raw = decodeSelection(filter, KEYS, legacy)
+  const views = filterViews(models, defs, raw)
+  const sel = knownOnly(raw, views)
+  const pick = (next: Selection, patch: Parameters<Navigate>[0] = {}) => navigate({ ...patch, filter: encodeSelection(filter, KEYS, next) })
+  const quick = (key: string) => (key === 'all' ? Object.create(null) as Selection : legacy(key) ?? Object.create(null) as Selection)
+  const activeKey = ['all', 'Ready', 'NotReady', 'gpu', 'pods'].find((key) => sameSelection(quick(key), sel))
+  const health = sel.saglik?.length === 1 ? sel.saglik[0] : 'all'
 
-  const ready = models.filter(FILTERS.Ready.match).length
+  const ready = models.filter((m) => m.state === 'Ready').length
   const gpus = models.reduce((sum, model) => sum + allocatedGpu(model), 0)
   const migSlices = useMemo(() => models.flatMap((m) => allocatedMig(m).map((slice) => ({ ...slice, namespace: m.namespace }))), [models])
   const migTotal = migSlices.reduce((sum, slice) => sum + slice.count, 0)
@@ -160,41 +200,45 @@ export function Models({ type, models, namespace, filter, navigate, usage }: {
     { key: 'Ready', label: 'Hazır', value: ready, tone: 'good' as const },
     { key: 'NotReady', label: 'Hazır değil', value: models.length - ready, tone: 'critical' as const },
     type === 'custom'
-      ? { key: 'pods', label: 'Sorunlu pod’u olan', value: models.filter(FILTERS.pods.match).length, sub: 'Hazır olmayan pod', tone: 'critical' }
-      : { key: 'gpu', label: 'Ayrılan GPU', value: gpus, sub: migTotal ? `+ ${migTotal} MIG dilimi` : 'çalışan replika × GPU' },
+      ? { key: 'pods', label: 'Sorunlu pod’u olan', value: models.filter((m) => unhealthyPods(m) > 0).length, sub: 'Hazır olmayan pod', tone: 'critical' }
+      : { key: 'gpu', label: `Ayrılan ${whole}`, value: gpus, sub: migTotal ? `+ ${migTotal} MIG dilimi (ayrı sayılır)` : `çalışan replika × ${whole}` },
   ]
 
   const healthRows = useMemo(() => groupRows(models, (m) => m.namespace, modelTone, NAMESPACE_ROWS), [models])
   const gpuRows = useMemo(() => groupRows(models, (m) => m.namespace, () => 'gpu', NAMESPACE_ROWS, allocatedGpu), [models])
   const migRows = useMemo(() => groupRows(migSlices, (s) => s.profile, () => 'mig', NAMESPACE_ROWS, (s) => s.count), [migSlices])
-  const visible = useMemo(() => models.filter((m) => active.match(m) && matchesQuery(query, m.name, m.namespace, m.runtime, m.modelFormat)), [models, active, query])
+  const visible = applyFilters(models, defs, sel).filter((m) => matchesQuery(query, m.name, m.namespace, m.runtime, m.modelFormat, m.team))
 
   return <div className="page">
-    <KpiRow items={kpis} active={filter} onSelect={(key) => navigate({ filter: key })} />
+    <KpiRow items={kpis} active={activeKey} onSelect={(key) => pick(quick(key))} />
     <div className="grid-2">
       <Panel title="Namespace bazında durum" subtitle="Sağlıklı / sorunlu model sayısı · çubuğa tıklayınca liste filtrelenir">
-        <StackedBars rows={healthRows} series={HEALTH} empty="Model bulunamadı."
-          selected={namespaceSelection(namespace, filter, HEALTH.map((s) => s.key))}
-          onSelect={(pick) => navigate({ ...namespacePick(pick), filter: pick.series ?? 'all' })} />
+        <StackedBars noun="model" rows={healthRows} series={HEALTH} empty="Model bulunamadı."
+          selected={namespaceSelection(namespace, health, HEALTH.map((s) => s.key))}
+          onSelect={(p) => pick(p.series ? single('saglik', p.series) : Object.create(null), namespacePick(p))} />
       </Panel>
       <Panel title="GPU / MIG dağılımı" subtitle="Şu an çalışan replikaların tuttuğu tam GPU ve MIG dilimleri · tıklayınca liste filtrelenir">
-        <h3 className="chart-heading">Tam GPU · namespace bazında</h3>
-        <StackedBars rows={gpuRows} series={[{ key: 'gpu', label: 'GPU', color }]} empty="Tam GPU kullanan model yok."
-          selected={namespaceSelection(namespace, filter, ['gpu'])} onSelect={(pick) => navigate({ ...namespacePick(pick), filter: 'gpu' })} />
+        <h3 className="chart-heading">{gpuName ?? 'Tam GPU'} · namespace bazında</h3>
+        <StackedBars noun={gpuName ?? 'GPU'} rows={gpuRows} series={[{ key: 'gpu', label: whole, color }]} empty={`${whole} kullanan model yok.`}
+          selected={namespaceSelection(namespace, activeKey === 'gpu' ? 'gpu' : 'all', ['gpu'])} onSelect={(p) => pick(quick('gpu'), namespacePick(p))} />
         {migRows.length ? <>
           <h3 className="chart-heading">MIG dilimleri · profil bazında</h3>
-          <StackedBars rows={migRows} series={[{ key: 'mig', label: 'MIG dilimi', color }]} empty="" onSelect={() => navigate({ filter: 'gpu' })} />
+          <StackedBars noun="MIG dilimi" rows={migRows} series={[{ key: 'mig', label: 'MIG dilimi', color }]} empty="" onSelect={(p) => pick(single('gpu', p.row))} />
         </> : null}
       </Panel>
     </div>
     {models.some((m) => m.history) ? <Panel title="Ölçek planına uyum · son 7 gün" subtitle="KEDA’nın istediği replika ile sağlıklı çalışan replika (Thanos) · planına en az uyan üstte">
-      <ScalingFleet models={models} />
+      <ScalingFleet models={models} onOpen={(m) => navigate({ item: `${m.kind}/${m.namespace}/${m.name}` })} />
     </Panel> : null}
-    <Panel title="Modeller" subtitle="Satırı açarak runtime, image, endpoint ve pod ayrıntılarını görün"
-      actions={<SearchInput value={query} onChange={setQuery} placeholder="Model, namespace, runtime ara" />}>
-      <FilterBar namespace={namespace} filter={filter} filterLabel={active.label} shown={visible.length} total={models.length} navigate={navigate} />
-      <DataTable rows={visible} columns={tableColumns} rowKey={(m) => `${m.kind}/${m.namespace}/${m.name}`} detail={(m) => <ModelDetail model={m} usage={usageOf(m, usage)} />}
-        empty="Bu filtrelerle eşleşen model yok." initialSort={{ key: 'state', direction: 1 }} />
-    </Panel>
+    {((rows) =>
+      <Panel title="Modeller" subtitle="Satıra tıklayınca runtime, image, endpoint ve pod ayrıntıları açılır"
+        actions={<SearchInput value={query} onChange={setQuery} placeholder="Model, namespace, runtime, takım ara" />}>
+        <MultiFilter views={views} selection={sel} onChange={(next) => pick(next)} shown={rows.length} total={models.length} noun="model" />
+        <FilterBar namespace={namespace} filter="all" shown={rows.length} total={models.length} navigate={navigate} />
+        <DataTable rows={rows} columns={tableColumns} rowKey={(m) => `${m.kind}/${m.namespace}/${m.name}`} open={item} onOpen={(key) => navigate({ item: key })}
+          detailTitle={(m) => <span className="dialog-title-line">{m.name} <small className="muted">{m.namespace}</small> <StatusBadge value={m.state} /><ConsoleLink kind={m.kind} namespace={m.namespace} name={m.name} /></span>}
+          detail={(m) => <ModelDetail model={m} usage={usageOf(m, usage)} gpuName={gpuName} />}
+          empty="Bu filtrelerle eşleşen model yok." initialSort={{ key: 'state', direction: 1 }} />
+      </Panel>)(visible)}
   </div>
 }

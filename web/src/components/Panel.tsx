@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 export function Panel({ title, subtitle, actions, children, className = '' }: {
-  title: string; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string
+  title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string
 }) {
   return <section className={`panel ${className}`}>
     <header className="panel-header">

@@ -5,9 +5,10 @@ import type { CronWorkflow, DashboardResponse, Model, ModelType, Project } from 
 import type { Scope } from './figures'
 import type { Insight, TrendPoint } from './types'
 import type { WidgetOptions, Width } from './validate'
+import type { Selection } from '../lib/filters'
 
-export type WidgetGroup = 'Genel' | 'Kapasite' | 'Kullanım' | 'Güvenilirlik' | 'Batch' | 'LiteLLM' | 'Özel metrik'
-export const WIDGET_GROUPS: WidgetGroup[] = ['Genel', 'Kapasite', 'Kullanım', 'Güvenilirlik', 'Batch', 'LiteLLM', 'Özel metrik']
+export type WidgetGroup = 'Genel' | 'Envanter' | 'Takımlar' | 'Kapasite' | 'Kullanım' | 'Güvenilirlik' | 'Batch' | 'LiteLLM' | 'Özel metrik'
+export const WIDGET_GROUPS: WidgetGroup[] = ['Genel', 'Envanter', 'Takımlar', 'Kapasite', 'Kullanım', 'Güvenilirlik', 'Batch', 'LiteLLM', 'Özel metrik']
 
 /** Where a widget's data comes from: the cluster snapshot (always there), Thanos or LiteLLM (each may be off). */
 export type WidgetSource = 'cluster' | 'thanos' | 'litellm'
@@ -16,7 +17,9 @@ export const SOURCE_LABEL: Record<WidgetSource, string> = { cluster: 'Küme', th
 export type OptionName = 'type' | 'limit' | 'range' | 'metric' | 'view'
 
 /** A custom metric defined centrally (GET /api/screens); its values arrive with /api/insight. */
-export type MetricDef = { id: string; title: string; unit?: string; view: 'kpi' | 'table' | 'trend' }
+export type MetricView = 'kpi' | 'table' | 'trend' | 'bar'
+export const METRIC_VIEWS: MetricView[] = ['kpi', 'table', 'trend', 'bar']
+export type MetricDef = { id: string; title: string; unit?: string; view: MetricView }
 
 /** Everything a widget may read. Lists are already narrowed to the screen's namespaces. */
 export type WidgetContext = {
@@ -34,6 +37,14 @@ export type WidgetContext = {
   /** The viewer's role may not read LiteLLM: its cards are left out without a note. */
   liteDenied?: boolean
   metrics: MetricDef[]
+  /** The route's filter field: cards keep a shareable selection in it (the screen editor uses "edit"). */
+  filter: string
+  /** The server's name of a whole GPU (GPU_FULL_NAME, e.g. "GH200"); absent without Thanos or with an older server. */
+  gpuName?: string
+  /** The page filters picked in the bar on top of the screen (data in this context is already narrowed by them). */
+  pageSelection: Selection
+  /** The screen may name problems: always in the MLOps view, in the manager view as the server allows (MANAGER_SHOW_PROBLEMS). */
+  problems: boolean
   now: number
   navigate: Navigate
 }
@@ -49,6 +60,8 @@ export type Widget = {
   /** Natural width; a screen may override it. Consecutive `kpi` widgets share one row. */
   width: Width
   options?: OptionName[]
+  /** The card is about open problems: left out when the screen may not name them. */
+  problemCard?: true
   /** Natural width when it depends on the options (a custom metric shown as one value is a KPI). */
   widthFor?: (ctx: WidgetContext, options: WidgetOptions) => Width
   render: (ctx: WidgetContext, options: WidgetOptions) => ReactNode

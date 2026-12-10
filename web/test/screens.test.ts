@@ -107,7 +107,7 @@ assert.equal(resolveScreen('screen', '~nope', shared, mine), undefined)
   const ops = { ...base, id: 'ops', audience: 'mlops' } as typeof manager
   assert.deepEqual(screensFor(false, [manager, ops], [ops]), { shared: [manager], personal: [] })
   assert.deepEqual(screensFor(true, [manager, ops], [ops]), { shared: [manager, ops], personal: [ops] })
-  for (const page of ['exec', 'exec-capacity', 'exec-usage', 'exec-reliability'] as const) assert.ok(pageAllowed(false, page, '', false, true))
+  for (const page of ['exec', 'exec-capacity', 'exec-usage', 'exec-reliability', 'exec-inventory', 'exec-teams', 'exec-batch', 'exec-model'] as const) assert.ok(pageAllowed(false, page, '', false, true), `a viewer on ${page}`)
   for (const page of ['overview', 'llm', 'ml', 'custom', 'batch', 'projects', 'litellm', 'litellm-keys', 'litellm-users'] as const) {
     assert.equal(pageAllowed(false, page, '', false, true), false, `a viewer on ${page}`)
     assert.ok(pageAllowed(true, page, '', false, true))
@@ -134,3 +134,55 @@ bad({ ...base, title: 'iki\nsatır' }, 'title')
   bad({ ...base, widgets: [{ widget: 'problems', options: huge }] }, 'widgets[0].options')
   assert.ok(performance.now() - started < 200, 'a huge options object must be refused without listing it')
 }
+
+// groups: who a shared screen is for (OpenShift group names, as the access file allows them)
+{
+  assert.deepEqual(ok({ ...base, groups: ['yonetim', 'yonetim', 'Risk Yöneticileri'] }).groups, ['yonetim', 'Risk Yöneticileri'])
+  assert.equal(ok({ ...base, groups: [] }).groups, undefined)
+  assert.equal(ok({ ...base, groups: ['g'.repeat(253)] }).groups?.[0].length, 253)
+  for (const groups of [
+    'yonetim', [''], ['g'.repeat(254)], ['ü'.repeat(127)], [7], [null], ['iki\nsatır'], ['sağdan\u202Esola'], ['a\u2028b'], ['sıfır\u200Bgenişlik'],
+    Array.from({ length: 21 }, (_, i) => `grup-${i}`),
+  ]) bad({ ...base, groups }, 'groups')
+  assert.equal(ok({ ...base, groups: Array.from({ length: 20 }, (_, i) => `grup-${i}`) }).groups?.length, 20)
+  // a screen of the demo's central file carries groups and survives the check
+  assert.deepEqual(shared.find((screen) => screen.groups)?.groups, ['risk-yoneticileri'])
+}
+
+// the new manager pages can be replaced; the detail pages cannot and are no screen ids
+{
+  for (const page of ['exec-inventory', 'exec-teams']) assert.equal(validateScreen({ ...base, replaces: page }).screen?.replaces, page)
+  for (const page of ['exec-batch', 'exec-model']) {
+    bad({ ...base, replaces: page }, 'replaces')
+    bad({ ...base, id: page }, 'id')
+  }
+  assert.equal(resolveScreen('exec-batch', '', shared, []), undefined, 'a detail page is not a screen')
+  const { isManagerScreen } = await import('../src/lib/roles.ts')
+  assert.ok(isManagerScreen('exec-teams') && !isManagerScreen('exec-model'))
+}
+
+// routes: a detail link survives a reload and a page change drops what belonged to the old page
+{
+  const { nextRoute, parseHash, routeHash } = await import('../src/lib/useRoute.ts')
+  const home = () => 'exec' as const
+  const detail = parseHash('#/exec-model?id=rag-platform%2Fllama-3-1-70b-instruct', home)
+  assert.deepEqual(detail, { page: 'exec-model', namespace: 'all', filter: 'all', screen: '', item: 'rag-platform/llama-3-1-70b-instruct' })
+  assert.deepEqual(parseHash(`#${routeHash(detail)}`, home), detail, 'the hash reads back unchanged')
+  assert.equal(parseHash('#/exec-batch?id=a%2Fb', home).item, 'a/b')
+  assert.equal(parseHash('#/exec?id=a%2Fb', home).item, '', 'only a detail page has an item')
+  // an MLOps list keeps its open row detail (dialog) in the route, and keeps its filter while it opens and closes
+  const list = parseHash('#/batch?id=kredi-skor%2Fkredi-skor-batch&f=failed', home)
+  assert.deepEqual([list.item, list.filter], ['kredi-skor/kredi-skor-batch', 'failed'])
+  assert.equal(nextRoute(list, { item: '' }).filter, 'failed')
+  assert.equal(nextRoute(list, { page: 'llm' }).item, '')
+  assert.equal(parseHash('#/batch?id=x', home).screen, '', 'only the screen page has a screen')
+  assert.equal(parseHash('#/nowhere', home).page, 'exec')
+  assert.equal(nextRoute(detail, { page: 'exec-inventory' }).item, '', 'another page drops the item')
+  assert.equal(nextRoute({ ...detail, filter: 'x' }, { item: 'a/c' }).filter, 'all', 'another item drops the filter')
+  assert.equal(routeHash(nextRoute(parseHash('#/exec-inventory', home), { page: 'exec-batch', item: 'kredi-skor/kredi-skor-batch' })), '/exec-batch?id=kredi-skor%2Fkredi-skor-batch')
+  const { parseItemRef } = await import('../src/lib/pages.ts')
+  assert.deepEqual(parseItemRef('ns/name.with.dots'), { namespace: 'ns', name: 'name.with.dots' })
+  for (const ref of ['', 'ns', '/name', 'ns/']) assert.equal(parseItemRef(ref), undefined, ref)
+}
+
+console.log('screens.test: groups, pages, routes ok')

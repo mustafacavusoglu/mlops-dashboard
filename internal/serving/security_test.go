@@ -3,10 +3,13 @@ package serving
 // Regression tests for the security review of 2026-12 (F-02, F-07, F-10, F-11).
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"monitor/internal/config"
 	"monitor/internal/model"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -100,5 +103,34 @@ func TestWeekIsComputedOncePerObjectVersion(t *testing.T) {
 	so.SetResourceVersion("42")
 	if changed := view(); changed.Week[2][8] != 5 {
 		t.Fatalf("week after a change = %v", changed.Week[2])
+	}
+}
+
+// Text a namespace owner writes into a model or a ScaledObject reaches every
+// viewer: a MIG resource that is not a profile name, a model format or a
+// cron trigger that cannot be shown as it is, is not passed on.
+func TestOwnerTextThatCannotBeShownIsNotPassedOn(t *testing.T) {
+	hostile := "‮" + strings.Repeat("x", 5000)
+	rules := config.ServingRules{GPUResourceName: "nvidia.com/gpu", MIGResourcePrefix: "nvidia.com/mig-"}
+	var m model.Model
+	addAccelerators(&m, map[string]any{"resources": map[string]any{"limits": map[string]any{
+		"nvidia.com/mig-1g.20gb": "1", "nvidia.com/mig-constructor": "1", "nvidia.com/mig-" + hostile: "1", "nvidia.com/mig-__proto__": "1"}}}, rules, "resources")
+	if len(m.MIG) != 1 || m.MIG["1g.20gb"] != 1 {
+		t.Fatalf("MIG keys = %v", m.MIG)
+	}
+	if got := shownOrEmpty(hostile, maxModelFormat); got != "" {
+		t.Fatalf("model format = %.20q", got)
+	}
+	so := &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"name": "ornek-predictor", "namespace": "ornek-skor"},
+		"spec": map[string]any{"scaleTargetRef": map[string]any{"name": "ornek-predictor"}, "triggers": []any{
+			map[string]any{"type": "cron", "metadata": map[string]any{"start": hostile, "end": "0 18 * * *", "desiredReplicas": "2"}},
+			map[string]any{"type": "cron", "metadata": map[string]any{"start": "0 8 * * *", "end": "0 18 * * *", "timezone": hostile, "desiredReplicas": "2"}},
+		}},
+	}}
+	s := scalingView(so, time.Now())
+	data, _ := json.Marshal(s)
+	if len(s.Windows) != 0 || strings.Contains(string(data), "xxxxx") || strings.Contains(string(data), "‮") || !strings.Contains(s.Error, "cannot be shown") {
+		t.Fatalf("scaling = %s", data)
 	}
 }

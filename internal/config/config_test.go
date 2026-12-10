@@ -150,3 +150,60 @@ func TestValuesTemplateStaysOnTheServerAndNamesOneRepository(t *testing.T) {
 		t.Fatalf("Load without branch and path = %v", err)
 	}
 }
+
+// The three keys of 0.0.40 are optional, so a ConfigMap made for 0.0.39
+// still starts the app; what they hold reaches a request, a log line or
+// every viewer's screen, so it is held to plain names.
+func TestNewKeysAreOptionalAndValidated(t *testing.T) {
+	setEnv(t, nil)
+	cfg, err := Load()
+	if err != nil || cfg.Serving.GPUFullName != "GPU" || cfg.Serving.GPUShownProfiles != nil || cfg.AzureValuesOtherBranches != nil || cfg.Serving.BatchMetricsNamespace != "" || !cfg.ManagerShowProblems {
+		t.Fatalf("without the new keys: %+v, %v", cfg.Serving, err)
+	}
+	server, _, _ := strings.Cut(strings.TrimPrefix(validEnv["AZURE_REPO_URL"], "https://"), "/")
+	values := map[string]string{"AZURE_VALUES_REPO_URL_TEMPLATE": "https://" + server + "/ORG/PROJECT/_git/{namespace}", "AZURE_VALUES_BRANCH": "UAT", "AZURE_VALUES_PATH": "/values.yaml"}
+	with := func(extra map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range values {
+			out[k] = v
+		}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+	setEnv(t, with(map[string]string{"AZURE_VALUES_OTHER_BRANCHES": " PROD, release/PROD2 ,", "GPU_FULL_NAME": "GH200", "GPU_SHOWN_PROFILES": "1g.20gb,2g.20gb,4g.40gb", "BATCH_METRICS_NAMESPACE": "mlops-metrics"}))
+	cfg, err = Load()
+	if err != nil || len(cfg.AzureValuesOtherBranches) != 2 || cfg.AzureValuesOtherBranches[1] != "release/PROD2" || cfg.Serving.GPUFullName != "GH200" || len(cfg.Serving.GPUShownProfiles) != 3 || cfg.Serving.BatchMetricsNamespace != "mlops-metrics" {
+		t.Fatalf("with the new keys: %+v %+v, %v", cfg.AzureValuesOtherBranches, cfg.Serving, err)
+	}
+	for name, bad := range map[string]map[string]string{
+		"branch with a space":         {"AZURE_VALUES_OTHER_BRANCHES": "PROD 2"},
+		"branch going up":             {"AZURE_VALUES_OTHER_BRANCHES": "a/../b"},
+		"branch with a query":         {"AZURE_VALUES_OTHER_BRANCHES": "PROD&x=1"},
+		"branch with a new line":      {"AZURE_VALUES_BRANCH": "UAT\nforged"},
+		"branch too long":             {"AZURE_VALUES_OTHER_BRANCHES": strings.Repeat("a", 101)},
+		"too many branches":           {"AZURE_VALUES_OTHER_BRANCHES": strings.Repeat("b,", maxBranches+1)},
+		"markup as the GPU name":      {"GPU_FULL_NAME": "<b>GH200</b>"},
+		"profile with a space":        {"GPU_SHOWN_PROFILES": "1g 20gb"},
+		"profile in capitals":         {"GPU_SHOWN_PROFILES": "1G.20GB"},
+		"namespace as a matcher":      {"BATCH_METRICS_NAMESPACE": `a",namespace=~".*`},
+		"namespace in capitals":       {"BATCH_METRICS_NAMESPACE": "Platform"},
+		"problems neither on nor off": {"MANAGER_SHOW_PROBLEMS": "yes"},
+		"profile as a regex":          {"GPU_SHOWN_PROFILES": ".*"},
+	} {
+		setEnv(t, with(bad))
+		if _, err := Load(); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestManagerProblemsAreShownUnlessTurnedOff(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "on": true, " off ": false} {
+		setEnv(t, map[string]string{"MANAGER_SHOW_PROBLEMS": value})
+		if cfg, err := Load(); err != nil || cfg.ManagerShowProblems != want {
+			t.Errorf("%q: %v, %v", value, cfg.ManagerShowProblems, err)
+		}
+	}
+}
