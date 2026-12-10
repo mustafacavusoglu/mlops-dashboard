@@ -362,7 +362,7 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.39` ve sonrası | Bu Template. Yetki, yetki dosyasındaki OpenShift gruplarıyla. Digest: `IMAGE_DIGEST_0_0_39` |
+| `0.0.39` ve sonrası | Bu Template. Yetki, yetki dosyasındaki OpenShift gruplarıyla. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:dc7a85a5800ff525a604a2b7719af86ef371685afb96095cdce1d31522e2d816` |
 | `0.0.38` ve öncesi | Bu Template ile çalışmaz: pod hazır olmaz. Bu bilerek böyledir; eski imaj yetki dosyasını tanımaz ve herkese açık kalırdı. |
 
 ### 1. Proje
