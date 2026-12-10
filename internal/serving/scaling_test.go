@@ -37,6 +37,16 @@ func TestAttachScalingFromKEDACron(t *testing.T) {
 		}
 	}
 
+	if s.Settling {
+		t.Fatal("settling 3.5 hours after the window started")
+	}
+	// 07:05 Istanbul: the target rose from 2 to 3 five minutes ago
+	early := []model.Model{{Namespace: "chat", Name: "llama-chat"}}
+	AttachScaling(early, testutil.LoadObjects(t, "testdata/scaledobjects.json"), time.Date(2026, 12, 9, 4, 5, 0, 0, time.UTC))
+	if !early[0].Scaling.Settling || early[0].Scaling.DesiredNow != 3 {
+		t.Fatalf("scaling 5 min after the window start = %+v, want settling at 3", early[0].Scaling)
+	}
+
 	// matched by label; a bad cron is reported, KEDA defaults apply
 	f := models[1].Scaling
 	if f == nil || f.MinReplicas != 0 || f.MaxReplicas != 100 || f.Error == "" || len(f.Windows) != 0 || f.DesiredNow != 0 {

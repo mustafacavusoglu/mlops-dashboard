@@ -75,6 +75,32 @@ func TestAnalyzeUnreachedScaleUpThatEnded(t *testing.T) {
 	}
 }
 
+// KEDA activates 0→1 before the HPA asks for 4, and the HPA may step further:
+// one scale-up from 0 to the final target, not unreached steps.
+func TestAnalyzeMergesStepsOfOneScaleEvent(t *testing.T) {
+	summary, events := analyze(minutes(
+		[3]int64{10, 0, 0},
+		[3]int64{1, 1, 0}, // activation
+		[3]int64{4, 4, 1}, // HPA target
+		[3]int64{20, 4, 4},
+		[3]int64{2, 2, 4}, // scale-down in two steps before pods are gone
+		[3]int64{3, 1, 3},
+		[3]int64{10, 1, 1},
+	), time.Minute)
+	if summary.ScaleUps != 1 || summary.Unreached != 0 || summary.AvgDelaySeconds != 5*60 || summary.Ongoing != nil {
+		t.Fatalf("summary = %+v, want one scale-up reached after 5 min", summary)
+	}
+	if len(events) != 2 {
+		t.Fatalf("events = %+v, want one up and one down", events)
+	}
+	if up := events[1]; up.Kind != "up" || up.From != 0 || up.To != 4 || up.ReachedAt == nil {
+		t.Fatalf("up = %+v, want 0→4 reached", up)
+	}
+	if down := events[0]; down.Kind != "down" || down.From != 4 || down.To != 1 || down.ReachedAt == nil || down.ReachedAt.Sub(down.At) != 5*time.Minute {
+		t.Fatalf("down = %+v, want 4→1 reached after 5 min", down)
+	}
+}
+
 // A target that never changed has no events; JSON must carry [] (the UI maps over it), not null.
 func TestAnalyzeSteadyTargetEventsNotNull(t *testing.T) {
 	samples := []sample{{0, 2, 2}, {60, 2, 2}, {120, 2, 2}}

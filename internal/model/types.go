@@ -53,6 +53,10 @@ type Pod struct {
 	// Unschedulable is the scheduler's message for a pod it cannot place
 	// (e.g. "0/6 nodes are available: 3 Insufficient nvidia.com/gpu").
 	Unschedulable string `json:"unschedulable,omitempty"`
+	// Component is set on a model pod that is not a replica of the model:
+	// "transformer", "explainer", or an LLMInferenceService's "workload-worker",
+	// "workload-prefill", "router-scheduler". Replicas leave it empty.
+	Component string `json:"component,omitempty"`
 }
 
 type RunSummary struct {
@@ -91,10 +95,25 @@ type Model struct {
 	Name      string `json:"name"`
 	Kind      string `json:"kind"`
 	Type      string `json:"type"`
-	Runtime   string `json:"runtime,omitempty"`
-	// RuntimeMissing means the named ServingRuntime does not exist in the namespace.
-	RuntimeMissing bool     `json:"runtimeMissing,omitempty"`
-	Images         []string `json:"images,omitempty"` // ServingRuntime (or LLMInferenceService) container images
+	// Runtime is the ServingRuntime the InferenceService names in its spec, or,
+	// when the spec names none, the one KServe selected (status).
+	Runtime string `json:"runtime,omitempty"`
+	// RuntimeAuto means the spec names no runtime: KServe selected Runtime.
+	RuntimeAuto bool `json:"runtimeAuto,omitempty"`
+	// RuntimeCluster means Runtime is a ClusterServingRuntime (per KServe's status).
+	RuntimeCluster bool `json:"runtimeCluster,omitempty"`
+	// RuntimeMissing means the spec names a ServingRuntime that exists neither
+	// in the namespace nor, per KServe's status, as a ClusterServingRuntime.
+	RuntimeMissing bool `json:"runtimeMissing,omitempty"`
+	// RuntimesAvailable lists the namespace's ServingRuntimes when RuntimeMissing.
+	RuntimesAvailable []string `json:"runtimesAvailable,omitempty"`
+	// Failure is KServe's own reason for a model it cannot apply or load
+	// (e.g. "RuntimeNotRecognized: Waiting for runtime to become available").
+	Failure string `json:"failure,omitempty"`
+	// Images are the images of a running replica pod when there is one
+	// (ImagesFromPods), else of the ServingRuntime or LLMInferenceService spec.
+	Images         []string `json:"images,omitempty"`
+	ImagesFromPods bool     `json:"imagesFromPods,omitempty"`
 	ModelFormat    string   `json:"modelFormat,omitempty"`
 	StorageURI     string   `json:"storageUri,omitempty"`
 	URL            string   `json:"url,omitempty"`
@@ -106,32 +125,53 @@ type Model struct {
 	GPU            int64    `json:"gpu"`
 	// MIG holds MIG slices per profile (e.g. "1g.5gb": 2), per replica.
 	MIG map[string]int64 `json:"mig,omitempty"`
-	// Pods of an InferenceService (label serving.kserve.io/inferenceservice).
-	Pods       []Pod      `json:"pods,omitempty"`
+	// Pods of the model. Nil (left out of the JSON) means the pods are not
+	// known yet; an empty list means the model has no pod (scaled to zero).
+	Pods       []Pod      `json:"pods,omitzero"`
 	CreatedAt  *time.Time `json:"createdAt,omitempty"`
 	StateSince *time.Time `json:"stateSince,omitempty"`
 	// Scaling is the KEDA ScaledObject that scales the model's workload, if any.
 	Scaling *Scaling `json:"scaling,omitempty"`
 	// History compares the scaled workload's target and available replicas (Thanos).
 	History *ScalingHistory `json:"history,omitempty"`
+	// HistoryEmpty means Thanos was asked and has no series for the Deployment.
+	HistoryEmpty bool `json:"historyEmpty,omitempty"`
 }
 
 // Scaling is a KEDA ScaledObject with its cron (time-based) triggers.
 type Scaling struct {
 	Name string `json:"name"`
-	// Target is the Deployment the ScaledObject scales.
+	// Target is the workload the ScaledObject scales. TargetKind is set when it
+	// is not a Deployment (e.g. LeaderWorkerSet): no Deployment metrics, no history.
 	Target      string `json:"target"`
+	TargetKind  string `json:"targetKind,omitempty"`
 	MinReplicas int64  `json:"minReplicas"`
 	MaxReplicas int64  `json:"maxReplicas"`
 	// Timezone of the first cron trigger; Week is laid out in it (UTC if none).
 	Timezone      string          `json:"timezone,omitempty"`
 	Windows       []ScalingWindow `json:"windows"`
 	OtherTriggers []string        `json:"otherTriggers,omitempty"` // types of non-cron triggers
-	// DesiredNow is the replica count the cron triggers ask for now.
+	// DesiredNow is the replica count the cron triggers ask for now (the paused
+	// replica count while the ScaledObject is paused at one).
 	DesiredNow int64 `json:"desiredNow"`
+	// Settling means the cron target changed within the last few minutes, so
+	// replicas may still be on their way to it.
+	Settling bool `json:"settling,omitempty"`
 	// Week[d][h] is that count at hour h of weekday d (0 = Monday) this week.
 	Week  [][]int64 `json:"week"`
 	Error string    `json:"error,omitempty"` // cron triggers that could not be read
+
+	// State KEDA reports in status.conditions; nil while it has reported none.
+	Ready  *bool `json:"ready,omitempty"`
+	Active *bool `json:"active,omitempty"` // a trigger is active now
+	// Fallback means a trigger fails and KEDA holds the fallback replica count.
+	Fallback bool `json:"fallback,omitempty"`
+	// Paused comes from the Paused condition or the autoscaling.keda.sh/paused*
+	// annotations; PausedReplicas is the count it is held at, when one is set.
+	Paused         bool   `json:"paused,omitempty"`
+	PausedReplicas *int64 `json:"pausedReplicas,omitempty"`
+	// Message is KEDA's reason for not Ready or fallback.
+	Message string `json:"message,omitempty"`
 }
 
 type ScalingWindow struct {

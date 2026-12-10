@@ -2,15 +2,12 @@
 package dashboard
 
 import (
-	"compress/gzip"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"monitor/internal/batch"
@@ -19,6 +16,7 @@ import (
 	"monitor/internal/model"
 	"monitor/internal/projects"
 	"monitor/internal/serving"
+	"monitor/internal/webui"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -33,14 +31,24 @@ type Sources struct {
 	Images   batch.ImageChecker
 	// History is nil when THANOS_URL is empty.
 	History interface {
-		Summary(namespace, deployment string) *model.ScalingHistory
+		// read is true once Thanos was asked for the workload.
+		Summary(namespace, deployment string) (summary *model.ScalingHistory, read bool)
 		Health() model.SourceHealth
 	}
 }
 
+// snapshotTTL is how long one computed snapshot answers every request. The data
+// is live from the informers either way; this only stops the cost of building
+// it from growing with the number of viewers and requests.
+const snapshotTTL = 2 * time.Second
+
 type Handler struct {
 	sources Sources
 	cfg     config.Config
+
+	mu       sync.Mutex
+	cached   model.DashboardResponse
+	cachedAt time.Time
 }
 
 func NewHandler(sources Sources, cfg config.Config) *Handler {
@@ -52,24 +60,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !webui.GetOnly(w, r) {
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Vary", "Accept-Encoding")
-	var out io.Writer = w
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		w.Header().Set("Content-Encoding", "gzip")
-		gz := gzip.NewWriter(w)
-		defer gz.Close()
-		out = gz
+	webui.WriteJSON(w, r, h.current(r.Context()))
+}
+
+// current returns the snapshot, building a new one when the last is older than
+// snapshotTTL. Requests that arrive while one is being built wait for it.
+func (h *Handler) current(ctx context.Context) model.DashboardResponse {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if now := time.Now().UTC(); now.Sub(h.cachedAt) >= snapshotTTL {
+		// not tied to the request that happened to trigger it
+		h.cached, h.cachedAt = h.snapshot(context.WithoutCancel(ctx), now), now
 	}
-	if err := json.NewEncoder(out).Encode(h.snapshot(r.Context(), time.Now().UTC())); err != nil {
-		log.Printf("dashboard response: %v", err)
-	}
+	return h.cached
 }
 
 func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardResponse {
@@ -88,14 +94,22 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 		pods,
 		h.cfg.Serving,
 	)
+	for i := range models {
+		// Pods of a namespace whose pod watch has not synced are unknown, not zero.
+		if !podSnapshot.SyncedNamespaces[models[i].Namespace] {
+			models[i].Pods = nil
+		}
+	}
 	serving.AttachScaling(models, objects[res.ScaledObjects], now)
 	var historyHealth *model.SourceHealth
 	if h.sources.History != nil {
 		health := h.sources.History.Health()
 		historyHealth = &health
 		for i := range models {
-			if s := models[i].Scaling; s != nil {
-				models[i].History = h.sources.History.Summary(models[i].Namespace, s.Target)
+			// Deployment metrics only: another target kind has no history.
+			if s := models[i].Scaling; s != nil && s.TargetKind == "" {
+				summary, read := h.sources.History.Summary(models[i].Namespace, s.Target)
+				attachHistory(&models[i], summary, read)
 			}
 		}
 	}
@@ -123,6 +137,23 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 		Projects:      coverage(projectSnapshot.Projects, objects, res, pods),
 		Models:        models,
 		CronWorkflows: cronWorkflows,
+	}
+}
+
+// attachHistory adds a workload's Thanos history to its model. Thanos is one
+// refresh behind the cluster: a scale-up or drop it still reports as short is
+// over when the live pods already meet that target.
+func attachHistory(m *model.Model, summary *model.ScalingHistory, read bool) {
+	m.History, m.HistoryEmpty = summary, read && summary == nil
+	if summary == nil || summary.Ongoing == nil || m.Pods == nil {
+		return
+	}
+	target := summary.Ongoing.To
+	if summary.Ongoing.Kind == "drop" {
+		target = summary.Ongoing.From
+	}
+	if serving.ReadyReplicas(m.Pods) >= target {
+		summary.Ongoing = nil
 	}
 }
 
@@ -166,14 +197,6 @@ func coverage(source []model.Project, objects map[schema.GroupVersionResource][]
 		result = append(result, project)
 	}
 	return result
-}
-
-func toSet(values []string) map[string]bool {
-	set := make(map[string]bool, len(values))
-	for _, value := range values {
-		set[value] = true
-	}
-	return set
 }
 
 // namespaces lists every namespace the UI can filter by: project namespaces

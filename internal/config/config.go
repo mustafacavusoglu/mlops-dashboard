@@ -18,9 +18,13 @@ type Config struct {
 	HTTPAddr string
 	WebDir   string
 
-	AzureRepoURL           string
-	AzureRepoBranch        string
-	AzureProjectsPath      string
+	AzureRepoURL      string
+	AzureRepoBranch   string
+	AzureProjectsPath string
+	// AzureScreensPath is the shared screens JSON in the same repository; empty turns shared screens off.
+	AzureScreensPath string
+	// CustomMetrics lets the screens file define PromQL queries (CUSTOM_METRICS=on). Off unless set.
+	CustomMetrics          bool
 	AzureToken             string // optional, from Secret
 	AzureTokenFile         string // optional, from Secret mount
 	ProjectRefreshInterval time.Duration
@@ -74,6 +78,8 @@ func Load() (Config, error) {
 		AzureRepoURL:             e.str("AZURE_REPO_URL"),
 		AzureRepoBranch:          e.str("AZURE_REPO_BRANCH"),
 		AzureProjectsPath:        e.str("AZURE_PROJECTS_PATH"),
+		AzureScreensPath:         strings.TrimSpace(os.Getenv("AZURE_SCREENS_PATH")),
+		CustomMetrics:            strings.EqualFold(strings.TrimSpace(os.Getenv("CUSTOM_METRICS")), "on"),
 		AzureToken:               strings.TrimSpace(os.Getenv("AZURE_TOKEN")),
 		AzureTokenFile:           strings.TrimSpace(os.Getenv("AZURE_TOKEN_FILE")),
 		ProjectRefreshInterval:   e.duration("PROJECT_REFRESH_INTERVAL"),
@@ -103,6 +109,18 @@ func Load() (Config, error) {
 	}
 	if (cfg.LiteLLMURL == "") != (cfg.LiteLLMMasterKey == "") {
 		e.fail("LITELLM_URL and LITELLM_MASTER_KEY must be set together")
+	}
+	// A shorter interval makes every open tab ask without pause.
+	if cfg.UIRefreshInterval > 0 && cfg.UIRefreshInterval < time.Second {
+		e.fail("UI_REFRESH_INTERVAL must be at least 1s")
+	}
+	// Resource links in the UI are built from it.
+	if cfg.ConsoleURL != "" && !strings.HasPrefix(cfg.ConsoleURL, "https://") {
+		e.fail("OPENSHIFT_CONSOLE_URL must start with https://")
+	}
+	// The ServiceAccount token is sent to Thanos, so never over cleartext.
+	if cfg.ThanosURL != "" && !strings.HasPrefix(cfg.ThanosURL, "https://") {
+		e.fail("THANOS_URL must start with https://")
 	}
 	for _, placeholder := range []string{"{namespace}", "{imageId}"} {
 		if cfg.NexusManifestURLTemplate != "" && !strings.Contains(cfg.NexusManifestURLTemplate, placeholder) {

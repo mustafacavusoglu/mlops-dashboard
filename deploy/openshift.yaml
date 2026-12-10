@@ -1,14 +1,20 @@
 # OpenShift Template: every environment-specific value is a parameter below.
 # Put one environment's values in a params file (see params.example.env) and run:
 #   oc process -f deploy/openshift.yaml --param-file=deploy/params.example.env | oc apply -f -
-# Secrets are not created here; they are referenced by name and key, so an
-# existing Secret (for example LiteLLM's own master key Secret) can be reused.
+#
+# Access: the app listens on 127.0.0.1 only. The oauth-proxy sidecar is the only
+# way in; it signs users in with OpenShift and lets through only those who may
+# "get" the app's Service, which the Role below gives to VIEWER_GROUP.
+#
+# The Azure and LiteLLM Secrets are not created here; they are referenced by
+# name and key, so an existing Secret (for example LiteLLM's own master key
+# Secret) can be reused. The only Secret created here is the proxy's cookie secret.
 apiVersion: template.openshift.io/v1
 kind: Template
 metadata:
   name: mlops-dashboard
   annotations:
-    description: MLOps Monitor (model dashboard + LiteLLM, read-only)
+    description: MLOps Monitor (model dashboard + LiteLLM, read-only, OpenShift login)
 parameters:
   # Where and what
   - name: NAMESPACE
@@ -18,8 +24,10 @@ parameters:
     description: Name of the Deployment, Service, Route, ServiceAccount and ConfigMap.
     value: mlops-dashboard
   - name: IMAGE
-    value: mustafa12/monitor:0.0.37
+    description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
+    value: mustafa12/monitor:0.0.38
   - name: IMAGE_PULL_POLICY
+    description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent
   - name: REPLICAS
     value: "1"
@@ -34,6 +42,21 @@ parameters:
     value: 128Mi
   - name: MEMORY_LIMIT
     value: 512Mi
+
+  # Access
+  - name: VIEWER_GROUP
+    description: OpenShift group (for example a synced directory group) whose members may open the dashboard.
+    required: true
+  - name: OAUTH_PROXY_IMAGE
+    description: OpenShift oauth-proxy. The default is the cluster's own ImageStream, so nothing new is mirrored; where registry.redhat.io is mirrored, a pinned openshift4/ose-oauth-proxy digest is better.
+    value: image-registry.openshift-image-registry.svc:5000/openshift/oauth-proxy:v4.4
+  - name: COOKIE_SECRET
+    description: Signs the login cookie. Generated anew by every "oc process" unless a value is given; a new value signs users out when the pod next restarts.
+    generate: expression
+    from: "[a-zA-Z0-9]{32}"
+  - name: SESSION_DURATION
+    description: How long a login lasts before OpenShift is asked again. The access check runs at login only, so a user removed from VIEWER_GROUP keeps access for at most this long. Shorter is stricter; an open dashboard must be reloaded when it ends.
+    value: 8h0m0s
 
   # Secrets (referenced, not created)
   - name: AZURE_SECRET_NAME
@@ -63,6 +86,12 @@ parameters:
   - name: AZURE_PROJECTS_PATH
     description: Path of the project JSON in the repo.
     required: true
+  - name: AZURE_SCREENS_PATH
+    description: Path of the shared screens JSON in the same repo and branch; empty turns shared screens off.
+    value: ""
+  - name: CUSTOM_METRICS
+    description: Set to "on" to let the shared screens file define PromQL queries. A query there can read any cluster metric and show it to every viewer, so turn it on only when changes to that file need a reviewed pull request.
+    value: "off"
   - name: PROJECT_REFRESH_INTERVAL
     value: 5m
   - name: NEXUS_MANIFEST_URL_TEMPLATE
@@ -94,7 +123,7 @@ parameters:
     description: KEDA ScaledObjects shown as time-based scaling on models; skipped when KEDA is not installed.
     value: keda.sh/v1alpha1/scaledobjects
   - name: THANOS_URL
-    description: Thanos querier for scaling history (plan vs actual replicas); empty turns it off. Needs the cluster-monitoring-view binding below.
+    description: Thanos querier for scaling history and the manager screens; empty turns them off. Must be https, because the ServiceAccount token is sent to it. Needs the cluster-monitoring-view binding below.
     value: https://thanos-querier.openshift-monitoring.svc:9091
   - name: LITELLM_URL
     description: LiteLLM proxy address; empty turns the LiteLLM pages off.
@@ -106,7 +135,8 @@ objects:
       name: ${APP_NAME}-config
       namespace: ${NAMESPACE}
     data:
-      HTTP_ADDR: ":8080"
+      # Loopback only: the oauth-proxy container in the same pod is the only client.
+      HTTP_ADDR: "127.0.0.1:8080"
       WEB_DIR: /app/web
       OPENSHIFT_CONSOLE_URL: ${OPENSHIFT_CONSOLE_URL}
       UI_REFRESH_INTERVAL: ${UI_REFRESH_INTERVAL}
@@ -114,6 +144,8 @@ objects:
       AZURE_REPO_URL: ${AZURE_REPO_URL}
       AZURE_REPO_BRANCH: ${AZURE_REPO_BRANCH}
       AZURE_PROJECTS_PATH: ${AZURE_PROJECTS_PATH}
+      AZURE_SCREENS_PATH: ${AZURE_SCREENS_PATH}
+      CUSTOM_METRICS: ${CUSTOM_METRICS}
       PROJECT_REFRESH_INTERVAL: ${PROJECT_REFRESH_INTERVAL}
       NEXUS_MANIFEST_URL_TEMPLATE: ${NEXUS_MANIFEST_URL_TEMPLATE}
       IMAGE_CACHE_TTL: ${IMAGE_CACHE_TTL}
@@ -132,13 +164,54 @@ objects:
       THANOS_URL: ${THANOS_URL}
 
   - apiVersion: v1
+    kind: Secret
+    metadata:
+      name: ${APP_NAME}-proxy
+      namespace: ${NAMESPACE}
+    type: Opaque
+    stringData:
+      session_secret: ${COOKIE_SECRET}
+
+  # The ServiceAccount is also the OAuth client of the proxy: after login,
+  # OpenShift redirects only to the Route named here.
+  - apiVersion: v1
     kind: ServiceAccount
     metadata:
       name: ${APP_NAME}
       namespace: ${NAMESPACE}
+      annotations:
+        serviceaccounts.openshift.io/oauth-redirectreference.primary: '{"kind":"OAuthRedirectReference","apiVersion":"v1","reference":{"kind":"Route","name":"${APP_NAME}"}}'
     automountServiceAccountToken: true
 
+  # Who may open the dashboard: the proxy asks OpenShift, with the user's own
+  # token, whether the user may "get" this one Service.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: ${APP_NAME}-viewer
+      namespace: ${NAMESPACE}
+    rules:
+      - apiGroups: [""]
+        resources: [services]
+        resourceNames: ["${APP_NAME}"]
+        verbs: [get]
+
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: ${APP_NAME}-viewer
+      namespace: ${NAMESPACE}
+    subjects:
+      - apiGroup: rbac.authorization.k8s.io
+        kind: Group
+        name: ${VIEWER_GROUP}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: ${APP_NAME}-viewer
+
   # Cluster-scoped, so the name includes the namespace to keep environments apart.
+  # list and watch only: the app reads through informers and never gets one object.
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
     metadata:
@@ -146,16 +219,16 @@ objects:
     rules:
       - apiGroups: [argoproj.io]
         resources: [cronworkflows, workflows]
-        verbs: [get, list, watch]
+        verbs: [list, watch]
       - apiGroups: [""]
         resources: [pods, namespaces]
-        verbs: [get, list, watch]
+        verbs: [list, watch]
       - apiGroups: [serving.kserve.io]
         resources: [inferenceservices, servingruntimes, llminferenceservices]
-        verbs: [get, list, watch]
+        verbs: [list, watch]
       - apiGroups: [keda.sh]
         resources: [scaledobjects]
-        verbs: [get, list, watch]
+        verbs: [list, watch]
 
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
@@ -170,7 +243,9 @@ objects:
       kind: ClusterRole
       name: ${APP_NAME}-${NAMESPACE}-reader
 
-  # Read-only metrics through thanos-querier (scaling history); OpenShift's own role.
+  # Read-only metrics through thanos-querier; OpenShift's own role. Kept
+  # cluster-wide because the questions are cluster-wide (GPU capacity, every
+  # scaled Deployment); the per-namespace port 9092 answers one namespace per query.
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
     metadata:
@@ -228,26 +303,24 @@ objects:
                       name: ${LITELLM_SECRET_NAME}
                       key: ${LITELLM_SECRET_KEY}
                       optional: true
-              ports:
-                - name: http
-                  containerPort: 8080
-                  protocol: TCP
+              # The app has no port on the pod network, so the kubelet cannot
+              # probe it over HTTP; the binary checks its own /healthz on loopback.
               startupProbe:
-                httpGet:
-                  path: /healthz
-                  port: http
+                exec:
+                  command: ["/monitor", "healthcheck"]
                 periodSeconds: 5
+                timeoutSeconds: 3
                 failureThreshold: 24
               readinessProbe:
-                httpGet:
-                  path: /healthz
-                  port: http
+                exec:
+                  command: ["/monitor", "healthcheck"]
                 periodSeconds: 10
+                timeoutSeconds: 3
               livenessProbe:
-                httpGet:
-                  path: /healthz
-                  port: http
+                exec:
+                  command: ["/monitor", "healthcheck"]
                 periodSeconds: 20
+                timeoutSeconds: 3
               resources:
                 requests:
                   cpu: ${CPU_REQUEST}
@@ -261,6 +334,74 @@ objects:
                 runAsNonRoot: true
                 capabilities:
                   drop: [ALL]
+
+            - name: oauth-proxy
+              image: ${OAUTH_PROXY_IMAGE}
+              imagePullPolicy: IfNotPresent
+              args:
+                - --provider=openshift
+                - --https-address=:8443
+                - --http-address=
+                - --upstream=http://127.0.0.1:8080
+                - --openshift-service-account=${APP_NAME}
+                - '--openshift-sar={"namespace":"${NAMESPACE}","resource":"services","resourceName":"${APP_NAME}","verb":"get"}'
+                - --tls-cert=/etc/tls/private/tls.crt
+                - --tls-key=/etc/tls/private/tls.key
+                - --cookie-secret-file=/etc/proxy/secrets/session_secret
+                - --cookie-expire=${SESSION_DURATION}
+                - --skip-provider-button=true
+                - --pass-basic-auth=false
+              ports:
+                - name: https
+                  containerPort: 8443
+                  protocol: TCP
+              startupProbe:
+                httpGet:
+                  path: /oauth/healthz
+                  port: https
+                  scheme: HTTPS
+                periodSeconds: 5
+                failureThreshold: 24
+              readinessProbe:
+                httpGet:
+                  path: /oauth/healthz
+                  port: https
+                  scheme: HTTPS
+                periodSeconds: 10
+              livenessProbe:
+                httpGet:
+                  path: /oauth/healthz
+                  port: https
+                  scheme: HTTPS
+                periodSeconds: 20
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              volumeMounts:
+                - name: proxy-tls
+                  mountPath: /etc/tls/private
+                  readOnly: true
+                - name: proxy-secret
+                  mountPath: /etc/proxy/secrets
+                  readOnly: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            # Created by OpenShift for the Service below (serving-cert annotation).
+            - name: proxy-tls
+              secret:
+                secretName: ${APP_NAME}-tls
+            - name: proxy-secret
+              secret:
+                secretName: ${APP_NAME}-proxy
           restartPolicy: Always
 
   - apiVersion: v1
@@ -268,27 +409,54 @@ objects:
     metadata:
       name: ${APP_NAME}
       namespace: ${NAMESPACE}
+      annotations:
+        service.beta.openshift.io/serving-cert-secret-name: ${APP_NAME}-tls
     spec:
       selector:
         app.kubernetes.io/name: ${APP_NAME}
       ports:
-        - name: http
-          port: 8080
-          targetPort: http
+        - name: https
+          port: 8443
+          targetPort: https
           protocol: TCP
 
+  # TLS from the browser to the router and again from the router to the proxy.
   - apiVersion: route.openshift.io/v1
     kind: Route
     metadata:
       name: ${APP_NAME}
       namespace: ${NAMESPACE}
+      annotations:
+        haproxy.router.openshift.io/hsts_header: max-age=31536000;includeSubDomains
     spec:
       host: ${ROUTE_HOST}
       to:
         kind: Service
         name: ${APP_NAME}
       port:
-        targetPort: http
+        targetPort: https
       tls:
-        termination: edge
+        termination: reencrypt
         insecureEdgeTerminationPolicy: Redirect
+
+  # Only the OpenShift router reaches the pod, and only on the proxy port.
+  # Egress is not restricted here: Azure Repos and Nexus are outside the cluster,
+  # and a NetworkPolicy cannot name them; an EgressFirewall can.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: ${APP_NAME}
+      namespace: ${NAMESPACE}
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: ${APP_NAME}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  policy-group.network.openshift.io/ingress: ""
+          ports:
+            - protocol: TCP
+              port: 8443

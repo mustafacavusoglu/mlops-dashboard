@@ -1,12 +1,16 @@
-package projects
+// Package azure reads single files from an Azure Repos Git repository
+// (read-only, one branch). The project list and the shared screen definitions
+// both live there.
+package azure
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -14,35 +18,36 @@ import (
 	"monitor/internal/config"
 )
 
-const maxProjectFileSize = 4 << 20
+const maxFileSize = 4 << 20
 
-type azureClient struct {
+type Client struct {
 	repoURL   string
 	branch    string
-	filePath  string
 	token     string
 	tokenFile string
 	timeout   time.Duration
 	http      *http.Client
 }
 
-func newAzureClient(cfg config.Config, client *http.Client) *azureClient {
-	if client == nil {
-		client = &http.Client{Timeout: cfg.UpstreamTimeout}
+// New returns a client for the configured repository. A nil httpClient gets a
+// default one with the upstream timeout.
+func New(cfg config.Config, httpClient *http.Client) *Client {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: cfg.UpstreamTimeout}
 	}
-	return &azureClient{
+	return &Client{
 		repoURL:   cfg.AzureRepoURL,
 		branch:    cfg.AzureRepoBranch,
-		filePath:  cfg.AzureProjectsPath,
 		token:     cfg.AzureToken,
 		tokenFile: cfg.AzureTokenFile,
 		timeout:   cfg.UpstreamTimeout,
-		http:      client,
+		http:      httpClient,
 	}
 }
 
-func (c *azureClient) projects(ctx context.Context) (map[string]json.RawMessage, error) {
-	requestURL, err := azureItemURL(c.repoURL, c.filePath, c.branch)
+// File returns the content of one file of the repository's branch.
+func (c *Client) File(ctx context.Context, filePath string) ([]byte, error) {
+	requestURL, err := itemURL(c.repoURL, filePath, c.branch)
 	if err != nil {
 		return nil, err
 	}
@@ -59,33 +64,25 @@ func (c *azureClient) projects(ctx context.Context) (map[string]json.RawMessage,
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch project JSON from Azure Repos: %w", err)
+		// the transport error names the full URL: log it, do not return it
+		log.Printf("azure repos %s: %v", filePath, err)
+		return nil, fmt.Errorf("fetch %s from Azure Repos: connection failed", filePath)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch project JSON from Azure Repos: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("fetch %s from Azure Repos: HTTP %d", filePath, resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProjectFileSize+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFileSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("read project JSON from Azure Repos: %w", err)
+		return nil, fmt.Errorf("read %s from Azure Repos: %w", filePath, err)
 	}
-	if len(body) > maxProjectFileSize {
-		return nil, fmt.Errorf("project JSON exceeds %d bytes", maxProjectFileSize)
+	if len(body) > maxFileSize {
+		return nil, fmt.Errorf("%s exceeds %d bytes", filePath, maxFileSize)
 	}
-	if len(strings.TrimSpace(string(body))) == 0 || strings.TrimSpace(string(body))[0] != '{' {
-		return nil, fmt.Errorf("project JSON must be a top-level object")
-	}
-	var projects map[string]json.RawMessage
-	if err := json.Unmarshal(body, &projects); err != nil {
-		return nil, fmt.Errorf("parse project JSON: %w", err)
-	}
-	if projects == nil {
-		return nil, fmt.Errorf("project JSON must be a top-level object")
-	}
-	return projects, nil
+	return body, nil
 }
 
-func (c *azureClient) authorize(req *http.Request) error {
+func (c *Client) authorize(req *http.Request) error {
 	if c.token == "" && c.tokenFile == "" {
 		return nil
 	}
@@ -101,7 +98,19 @@ func (c *azureClient) authorize(req *http.Request) error {
 	return nil
 }
 
-func azureItemURL(repoURL, filePath, branch string) (string, error) {
+func readSecretFile(file string) (string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("read Azure token file: %w", err)
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", fmt.Errorf("Azure token file is empty")
+	}
+	return token, nil
+}
+
+func itemURL(repoURL, filePath, branch string) (string, error) {
 	repo, err := url.Parse(repoURL)
 	if err != nil || repo.Scheme != "https" || repo.Host == "" || repo.RawQuery != "" || repo.Fragment != "" {
 		return "", fmt.Errorf("AZURE_REPO_URL must be an HTTPS Azure Repos repository URL")

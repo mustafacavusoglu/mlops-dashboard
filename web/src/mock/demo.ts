@@ -4,7 +4,7 @@
  * deterministic (seeded) and timestamps are relative to `now`.
  */
 import { demoHistory } from './history.ts'
-import type { CronWorkflow, DashboardResponse, Model, Pod, Project, RunSummary } from '../types.ts'
+import type { CronWorkflow, DashboardResponse, Model, Pod, Project, RunSummary, Scaling } from '../types.ts'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -204,8 +204,9 @@ const EMPTY_PROJECTS: Project[] = [
   { key: 'BELGE_SINIFLANDIRMA', namespace: 'belge-siniflandirma', namespaceExists: true, cronWorkflows: 0, inferenceServices: 0, pods: 0 },
 ]
 
+/** One pod per minimum replica (none for a model scaled to zero); a NotReady model's first pod crashes. */
 function customPods(model: Model, index: number, now: number): Pod[] {
-  return Array.from({ length: model.minReplicas || 1 }, (_, replica) => {
+  return Array.from({ length: model.minReplicas ?? 1 }, (_, replica) => {
     const crashing = model.state === 'NotReady' && replica === 0
     return {
       name: `${model.name}-predictor-${(index * 7 + replica).toString(36)}x${replica}`,
@@ -222,15 +223,40 @@ function customPods(model: Model, index: number, now: number): Pod[] {
   })
 }
 
-/** Weekday office-hours KEDA cron scaling on two LLMs; one runs a replica short. */
+/** States the cluster can be in, one per demo model: a renamed runtime, an auto-selected one, extra pods. */
+function withQuirks(model: Model, index: number, now: number): Model {
+  const pods = model.pods ?? customPods(model, index, now)
+  const extra = (name: string, component: string): Pod => ({ ...pods[0], name: `${model.name}-${name}`, component, ready: 1, containers: 1, restarts: 0, containerStates: [`${name}: Running`] })
+  switch (model.name) {
+    case 'mistral-7b-ozet': // the ServingRuntime was renamed; the InferenceService still names the old one and keeps serving
+      return { ...model, pods, runtime: 'vllm-runtime-eski', runtimeMissing: true, runtimesAvailable: ['vllm-runtime'], imagesFromPods: true,
+        failure: 'RuntimeNotRecognized: Waiting for runtime to become available' }
+    case 'whisper-large-v3': return { ...model, pods, runtimeAuto: true, imagesFromPods: true }
+    case 'kredi-skor-lgbm': return { ...model, pods: [...pods, extra('transformer-7c9d4', 'transformer')], imagesFromPods: true }
+    case 'granite-rag-llmd': return { ...model, pods: [...pods, extra('kserve-router-scheduler-5b6f8', 'router-scheduler')], imagesFromPods: true }
+    default: return { ...model, pods, imagesFromPods: pods.length > 0 }
+  }
+}
+
+/** KEDA cron scaling: [min, max, healthy now] and what differs from a healthy Deployment target with Thanos history. */
+const SCALED: Record<string, { plan: [number, number, number]; scaling?: Partial<Scaling>; historyEmpty?: boolean }> = {
+  'llama-3-1-8b-chat': { plan: [2, 3, 3], scaling: { ready: true, active: true } },
+  'qwen2-5-14b-instruct': { plan: [1, 2, 1], scaling: { ready: true, active: true } }, // runs a replica short
+  'bge-m3-embedding': { plan: [1, 4, 2], scaling: { ready: true, paused: true, pausedReplicas: 2 } },
+  'llama-3-1-70b-instruct': { plan: [1, 2, 2], scaling: { ready: true, targetKind: 'LeaderWorkerSet' } },
+  'metin-duzeltme-llm': { plan: [0, 2, 2], scaling: { ready: false, fallback: true, message: 'ScaledObjectCheckFailed: failed to ensure HPA is correctly created for ScaledObject' }, historyEmpty: true },
+}
+
+/** Weekday office-hours KEDA cron scaling on some LLMs. */
 function withScaling(model: Model, index: number, now: number): Model {
-  const plan = ({ 'llama-3-1-8b-chat': [2, 3, 3], 'qwen2-5-14b-instruct': [1, 2, 1] } as Record<string, number[]>)[model.name]
-  if (!plan) return model
-  const [min, max, healthy] = plan
+  const scaled = SCALED[model.name]
+  if (!scaled) return model
+  const [min, max, healthy] = scaled.plan
   const week = Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (_, h) => (d < 5 && h >= 7 && h < 19 ? max : min)))
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Istanbul', weekday: 'short', hour: 'numeric', hourCycle: 'h23' }).formatToParts(new Date(now))
   const day = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(parts.find((p) => p.type === 'weekday')!.value)
-  const desiredNow = week[day][Number(parts.find((p) => p.type === 'hour')!.value) % 24]
+  const planned = week[day][Number(parts.find((p) => p.type === 'hour')!.value) % 24]
+  const desiredNow = scaled.scaling?.pausedReplicas ?? planned
   const pods = Array.from({ length: Math.max(desiredNow, healthy) }, (_, replica): Pod => replica < healthy ? {
     name: `${model.name}-predictor-${replica}x${index}`, phase: 'Running', ready: 1, containers: 1,
     restarts: 0, node: `gpu-worker-${replica + 1}`, startedAt: iso(now - (replica + 2) * HOUR), containerStates: ['kserve-container: Running'],
@@ -238,11 +264,15 @@ function withScaling(model: Model, index: number, now: number): Model {
     name: `${model.name}-predictor-${replica}x${index}`, phase: 'Pending', ready: 0, containers: 1, restarts: 0,
     startedAt: iso(now - 3 * HOUR), unschedulable: '0/6 nodes are available: 3 Insufficient nvidia.com/gpu, 3 node(s) had untolerated taint.',
   })
+  const history = scaled.scaling?.targetKind || scaled.historyEmpty ? undefined : demoHistory(model.name, min, max, now)?.summary
+  // as the server does: Thanos still shows an event as short, the live pods already meet its target
+  if (history?.ongoing && healthy >= (history.ongoing.kind === 'drop' ? history.ongoing.from : history.ongoing.to)) history.ongoing = undefined
   return {
-    ...model, minReplicas: min, maxReplicas: max, pods, history: demoHistory(model.name, min, max, now)?.summary,
+    ...model, minReplicas: min, maxReplicas: max, pods, history, historyEmpty: scaled.historyEmpty,
     scaling: {
       name: `${model.name}-predictor`, target: `${model.name}-predictor`, minReplicas: min, maxReplicas: max, timezone: 'Europe/Istanbul', desiredNow, week,
       windows: [{ start: '0 7 * * 1-5', end: '0 19 * * 1-5', timezone: 'Europe/Istanbul', desiredReplicas: max }],
+      ...scaled.scaling,
     },
   }
 }
@@ -251,13 +281,10 @@ export function createDemoDashboard(date: Date): DashboardResponse {
   const now = date.getTime()
   const random = seeded(42)
   const models = [
-    ...LLM_SEEDS.map((seed, i) => withScaling(buildModel(seed, 'llm', i, now), i, now)),
-    ...LLMISVC_SEEDS.map((seed, i) => buildModel(seed, 'llm', i + LLM_SEEDS.length, now)),
-    ...ML_SEEDS.map((seed, i) => buildModel(seed, 'ml', i, now)),
-    ...CUSTOM_SEEDS.map((seed, i) => {
-      const model = { ...buildModel(seed, 'custom', i, now), images: [`nexus.example.com/mlops/${seed[2]}:1.${i}`] }
-      return { ...model, pods: customPods(model, i, now) }
-    }),
+    ...LLM_SEEDS.map((seed, i) => withQuirks(withScaling(buildModel(seed, 'llm', i, now), i, now), i, now)),
+    ...LLMISVC_SEEDS.map((seed, i) => withQuirks(buildModel(seed, 'llm', i + LLM_SEEDS.length, now), i, now)),
+    ...ML_SEEDS.map((seed, i) => withQuirks(buildModel(seed, 'ml', i, now), i, now)),
+    ...CUSTOM_SEEDS.map((seed, i) => withQuirks({ ...buildModel(seed, 'custom', i, now), images: [`nexus.example.com/mlops/${seed[2]}:1.${i}`] }, i, now)),
   ].sort((a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name))
   const cronWorkflows = BATCH_SEEDS.map((seed, i) => buildCronWorkflow(seed, i, random, now))
   const ok = { state: 'ready', lastSuccess: iso(now - 40_000) }
@@ -288,7 +315,7 @@ export function createDemoDashboard(date: Date): DashboardResponse {
       },
     },
     refreshIntervalSeconds: 30,
-    sources: { projects: ok, cluster: ok, pods: ok, registry: { ...ok, lastSuccess: iso(now - 13 * MINUTE) } },
+    sources: { projects: ok, cluster: ok, pods: ok, registry: { ...ok, lastSuccess: iso(now - 13 * MINUTE) }, history: ok },
     namespaces: [...new Set([...models, ...cronWorkflows, ...projects].map((item) => item.namespace))].sort(),
     projects,
     models,

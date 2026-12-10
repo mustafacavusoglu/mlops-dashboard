@@ -15,7 +15,7 @@ const deployment = (name: string, model: string, groups: string[], tags: string[
 export function createDemoLitellm(now: Date): LitellmResponse {
   const at = (days: number) => new Date(now.getTime() + days * DAY).toISOString()
   const key = (alias: string, extra: Partial<RawKey>): RawKey => ({
-    token: `hash-${alias}`, key_alias: alias, key_name: `sk-...${alias.slice(0, 4)}`, models: [], metadata: {}, spend: 0, created_at: at(-30), created_by: 'admin', ...extra,
+    token: `hash-${alias}`, key_alias: alias, models: [], metadata: {}, spend: 0, created_at: at(-30), created_by: 'admin', ...extra,
   })
   return {
     generatedAt: now.toISOString(),

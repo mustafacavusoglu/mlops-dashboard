@@ -5,6 +5,9 @@ import type { DashboardResponse } from '../types'
 // UI pacing only: the regular interval comes from the server (UI_REFRESH_INTERVAL).
 const RETRY_MS = 10_000
 const FAST_REFRESH_MS = 3_000
+// whatever the server says, a tab never asks more often than this, and falls back when it says nothing
+const MIN_REFRESH_S = 5
+const DEFAULT_REFRESH_S = 30
 
 /** Data that is still settling (informers syncing, images being checked) is polled faster. */
 const isSettling = (data: DashboardResponse) =>
@@ -41,7 +44,7 @@ export function useDashboard() {
       setData(response)
       loaded.current = true
       setError('')
-      next = isSettling(response) ? FAST_REFRESH_MS : response.refreshIntervalSeconds * 1000
+      next = isSettling(response) ? FAST_REFRESH_MS : Math.max(MIN_REFRESH_S, response.refreshIntervalSeconds || DEFAULT_REFRESH_S) * 1000
     } catch (cause) {
       if (current.signal.aborted) return
       setError(cause instanceof Error ? cause.message : 'Dashboard verisi alınamadı.')

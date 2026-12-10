@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "metrics": [
+    {
+      "id": "bekleyen-istek",
+      "title": "Bekleyen İstek (Namespace)",
+      "unit": "istek",
+      "view": "table",
+      "label": "namespace",
+      "query": "sum by (namespace) (vllm:num_requests_waiting)"
+    },
+    {
+      "id": "gpu-sicaklik",
+      "title": "En Yüksek GPU Sıcaklığı",
+      "unit": "°C",
+      "view": "trend",
+      "query": "max(DCGM_FI_DEV_GPU_TEMP)"
+    }
+  ],
+  "screens": [
+    {
+      "id": "kredi-ekibi",
+      "title": "Kredi Ekibi",
+      "description": "Kredi modellerinin durumu ve kullandığı kapasite",
+      "audience": "manager",
+      "namespaces": ["kredi-skor"],
+      "widgets": [
+        { "widget": "status-banner" },
+        { "widget": "kpi-models-serving" },
+        { "widget": "kpi-model-gpu" },
+        { "widget": "kpi-batch-success" },
+        { "widget": "kpi-open-problems" },
+        { "widget": "problems", "width": "full", "options": { "limit": 10 } },
+        { "widget": "models", "options": { "limit": 20 } },
+        { "widget": "batch" }
+      ]
+    },
+    {
+      "id": "llm-operasyon",
+      "title": "LLM Operasyon",
+      "description": "Dil modellerinin yükü, kuyruğu ve ölçek planı",
+      "audience": "mlops",
+      "widgets": [
+        { "widget": "kpi-models-serving", "options": { "type": "llm" } },
+        { "widget": "kpi-request-rate" },
+        { "widget": "kpi-waiting" },
+        { "widget": "metric", "options": { "metric": "gpu-sicaklik", "view": "kpi" } },
+        { "widget": "llm-engine" },
+        { "widget": "usage-models", "options": { "limit": 15 } },
+        { "widget": "metric", "options": { "metric": "bekleyen-istek" } },
+        { "widget": "metric", "options": { "metric": "gpu-sicaklik", "view": "trend" } },
+        { "widget": "scaling-fleet" }
+      ]
+    }
+  ]
+}

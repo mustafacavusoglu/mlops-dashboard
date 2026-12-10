@@ -12,8 +12,11 @@ import { StatusBadge } from '../components/StatusBadge'
 import { StackedBars } from '../components/charts/StackedBars'
 import { HEALTH_SERIES, TYPE_SERIES, groupRows, namespacePick, namespaceSelection } from '../lib/chart'
 import { ConsoleLink } from '../lib/console'
-import { formatDateTime, formatRelative, matchesQuery } from '../lib/format'
-import { acceleratorLabel, allocatedGpu, allocatedMig, healthyReplicas, modelTone, unhealthyPods, usesAccelerator } from '../lib/status'
+import { EngineStats, engineWarnings } from '../exec/Engine'
+import { usageOf } from '../exec/figures'
+import type { ModelUsage } from '../exec/types'
+import { formatDateTime, formatNumber, formatRelative, httpHref, matchesQuery } from '../lib/format'
+import { acceleratorLabel, allocatedGpu, allocatedMig, currentReplicas, healthyReplicas, modelTone, replicaPods, runtimeMissingText, unhealthyPods, usesAccelerator } from '../lib/status'
 import type { Navigate } from '../lib/useRoute'
 import type { Model, ModelType } from '../types'
 
@@ -34,11 +37,14 @@ const FILTERS: Record<string, { label: string; match: (model: Model) => boolean 
 const range = (min?: number, max?: number) =>
   min === undefined && max === undefined ? '—' : min === max ? String(min) : `${min ?? 1}–${max ?? '∞'}`
 
-/** KEDA's bounds and the replicas its cron triggers ask for now, else the InferenceService's own. */
+/** KEDA's bounds and the replicas its cron triggers ask for now, else the InferenceService's own; under them, what runs now. */
 const replicas = (model: Model) => {
   const s = model.scaling
-  if (!s) return range(model.minReplicas, model.maxReplicas)
   const healthy = healthyReplicas(model)
+  if (!s) return <div className="stack">
+    <span>{range(model.minReplicas, model.maxReplicas)}</span>
+    {healthy !== undefined ? <small className="muted">şimdi {healthy} sağlıklı</small> : null}
+  </div>
   return <div className="stack">
     <span>{range(s.minReplicas, s.maxReplicas)}</span>
     <small className={healthy !== undefined && healthy < s.desiredNow ? 'issue' : 'muted'}>
@@ -53,7 +59,7 @@ const podsColumn: Column<Model> = {
     const pods = m.pods ?? []
     const restarts = pods.reduce((sum, pod) => sum + pod.restarts, 0)
     const bad = unhealthyPods(m)
-    if (!pods.length) return <span className="muted">—</span>
+    if (!pods.length) return <span className="muted">{m.pods ? 'pod yok' : '—'}</span>
     return <div className="stack">
       <span className={`badge tone-${bad ? 'critical' : 'good'}`}>{pods.length - bad}/{pods.length} hazır</span>
       {restarts ? <small className="muted">{restarts} restart</small> : null}
@@ -70,47 +76,79 @@ const columns: Column<Model>[] = [
   {
     key: 'runtime', header: 'Runtime', sortValue: (m) => m.runtime || m.kind,
     render: (m) => !m.runtime ? m.kind : <div className="stack">
-      <span>{m.runtime}{m.runtimeMissing ? null : <ConsoleLink kind="ServingRuntime" namespace={m.namespace} name={m.runtime} />}</span>
-      {m.runtimeMissing ? <small className="issue">ServingRuntime bulunamadı</small> : null}
+      <span>{m.runtime}{m.runtimeMissing || m.runtimeCluster ? null : <ConsoleLink kind="ServingRuntime" namespace={m.namespace} name={m.runtime} />}</span>
+      {m.runtimeMissing ? <small className="issue" title={runtimeMissingText(m)}>InferenceService’in istediği runtime yok</small>
+        : m.runtimeCluster || m.runtimeAuto ? <small className="muted">{[m.runtimeCluster && 'ClusterServingRuntime', m.runtimeAuto && 'otomatik seçildi'].filter(Boolean).join(' · ')}</small> : null}
     </div>,
   },
   { key: 'format', header: 'Model', render: (m) => <div className="stack"><span>{m.modelFormat || '—'}</span><small className="muted truncate" title={m.storageUri}>{m.storageUri}</small></div>, secondary: true },
-  { key: 'replicas', header: 'Replika', render: replicas, sortValue: (m) => m.scaling?.desiredNow ?? m.minReplicas ?? 1, secondary: true },
+  { key: 'replicas', header: 'Replika', render: replicas, sortValue: (m) => healthyReplicas(m) ?? m.scaling?.desiredNow ?? m.minReplicas ?? 1, secondary: true },
   { key: 'gpu', header: 'GPU / MIG', render: (m) => acceleratorLabel(m) || '—', sortValue: (m) => m.gpu * 100 + Object.values(m.mig ?? {}).reduce((sum, n) => sum + n, 0) },
   { key: 'age', header: 'Yaş', render: (m) => formatRelative(m.createdAt), sortValue: (m) => m.createdAt ?? '', secondary: true },
 ]
 
-function ModelDetail({ model }: { model: Model }) {
+/** What the model's vLLM engine is doing now; shown only on pages that have engine figures. */
+const loadColumn = (usage: ModelUsage[]): Column<Model> => ({
+  key: 'load', header: 'Yük (vLLM)', sortValue: (m) => usageOf(m, usage)?.requestRate ?? -1,
+  render: (m) => {
+    const u = usageOf(m, usage)
+    if (!u) return <span className="muted">—</span>
+    const warnings = engineWarnings(u)
+    return <div className="stack">
+      <span>{u.requestRate === undefined ? '—' : `${formatNumber(Math.round(u.requestRate * 100) / 100)} istek/sn`}</span>
+      {warnings.length ? <small className="issue">{warnings.join(' · ')}</small>
+        : u.running !== undefined ? <small className="muted">{formatNumber(Math.round(u.running))} işleniyor</small> : null}
+    </div>
+  },
+})
+
+function ModelDetail({ model, usage }: { model: Model; usage?: ModelUsage }) {
   const details = <DetailList items={[
     ['Kaynak türü', model.kind],
-    ['ServingRuntime', model.runtime && <>{model.runtime}{model.runtimeMissing
-      ? <span className="issue"> — namespace’te bulunamadı</span>
-      : <ConsoleLink kind="ServingRuntime" namespace={model.namespace} name={model.runtime} />}</>],
-    ['Runtime image’ları', model.images?.length ? <div className="stack">{model.images.map((image) => <code key={image}>{image}</code>)}</div> : undefined],
+    ['ServingRuntime', model.runtime && <>{model.runtime}{model.runtimeMissing || model.runtimeCluster ? null
+      : <ConsoleLink kind="ServingRuntime" namespace={model.namespace} name={model.runtime} />}
+      {model.runtimeCluster ? <small className="muted"> · ClusterServingRuntime</small> : null}
+      {model.runtimeAuto ? <small className="muted"> · spec’te runtime yok, KServe seçti</small> : null}</>],
+    ['Runtime sorunu', model.runtimeMissing && <span className="issue">{runtimeMissingText(model)}</span>, 'wide'],
+    ['KServe hatası', model.failure && <span className="issue">{model.failure}</span>, 'wide'],
+    [model.imagesFromPods ? 'Çalışan image (pod’dan)' : 'Runtime image’ları', model.images?.length ? <div className="stack">{model.images.map((image) => <code key={image}>{image}</code>)}</div> : undefined],
     ['Model formatı', model.modelFormat],
     ['Storage URI', model.storageUri && <code>{model.storageUri}</code>],
-    ['Endpoint', model.url && <a href={model.url} target="_blank" rel="noreferrer"><code>{model.url}</code></a>],
+    ['Endpoint', model.url && (httpHref(model.url) ? <a href={httpHref(model.url)} target="_blank" rel="noreferrer"><code>{model.url}</code></a> : <code>{model.url}</code>)],
     ['GPU / MIG (replika başına)', acceleratorLabel(model)],
+    ['Şu an GPU tutan replika', usesAccelerator(model) ? `${currentReplicas(model)}${model.pods ? '' : ' (pod bilgisi yok, minimum replika)'}` : undefined],
     ['Oluşturulma', formatDateTime(model.createdAt)],
     ['Durum değişimi', model.stateSince && formatDateTime(model.stateSince)],
     ['Mesaj', model.message && <span className="issue">{model.message}</span>],
   ]} />
-  const scaling = model.scaling && <ErrorBoundary label="Ölçekleme bölümü"><ScalingSection model={model} scaling={model.scaling} /></ErrorBoundary>
+  const scaling = <>
+    {usage ? <ErrorBoundary label="Motor metrikleri"><section className="scaling-section">
+      <h3>Motor metrikleri (vLLM){usage.model !== model.name ? <small className="muted"> · sunulan ad: {usage.model}</small> : null}</h3>
+      {engineWarnings(usage).length ? <div className="alert-box" role="status"><b>Motor zorlanıyor:</b> {engineWarnings(usage).join(' · ')}.</div> : null}
+      <EngineStats usage={usage} />
+    </section></ErrorBoundary> : null}
+    {model.scaling && <ErrorBoundary label="Ölçekleme bölümü"><ScalingSection model={model} scaling={model.scaling} /></ErrorBoundary>}
+  </>
   if (!model.pods) return <>{scaling}{details}</>
   return <>
     {scaling}
     <div className="detail-grid detail-grid-2">
       <section><h3>Model</h3>{details}</section>
-      <section><h3>Pod’lar ({model.pods.length})</h3><PodList pods={model.pods} namespace={model.namespace} /></section>
+      <section><h3>Pod’lar ({model.pods.length}{replicaPods(model)!.length !== model.pods.length ? ` · ${replicaPods(model)!.length} replika` : ''})</h3><PodList pods={model.pods} namespace={model.namespace} /></section>
     </div>
   </>
 }
 
-export function Models({ type, models, namespace, filter, navigate }: {
+export function Models({ type, models, namespace, filter, navigate, usage }: {
   type: ModelType; models: Model[]; namespace: string; filter: string; navigate: Navigate
+  /** vLLM engine figures (Thanos); absent when Thanos is off or still loading. */
+  usage?: ModelUsage[]
 }) {
   const [query, setQuery] = useState('')
-  const active = FILTERS[filter] ?? FILTERS.all
+  // the load column appears only when some model of this page has engine figures
+  const tableColumns = useMemo(() => [...columns.slice(0, 3), podsColumn, ...(models.some((m) => usageOf(m, usage)) ? [loadColumn(usage ?? [])] : []), ...columns.slice(3)], [models, usage])
+  // the filter key comes from the URL: only an own key of FILTERS is a filter
+  const active = Object.hasOwn(FILTERS, filter) ? FILTERS[filter] : FILTERS.all
   const color = TYPE_SERIES.find((series) => series.key === type)!.color
 
   const ready = models.filter(FILTERS.Ready.match).length
@@ -123,7 +161,7 @@ export function Models({ type, models, namespace, filter, navigate }: {
     { key: 'NotReady', label: 'Hazır değil', value: models.length - ready, tone: 'critical' as const },
     type === 'custom'
       ? { key: 'pods', label: 'Sorunlu pod’u olan', value: models.filter(FILTERS.pods.match).length, sub: 'Hazır olmayan pod', tone: 'critical' }
-      : { key: 'gpu', label: 'Ayrılan GPU', value: gpus, sub: migTotal ? `+ ${migTotal} MIG dilimi` : 'min. replika × GPU' },
+      : { key: 'gpu', label: 'Ayrılan GPU', value: gpus, sub: migTotal ? `+ ${migTotal} MIG dilimi` : 'çalışan replika × GPU' },
   ]
 
   const healthRows = useMemo(() => groupRows(models, (m) => m.namespace, modelTone, NAMESPACE_ROWS), [models])
@@ -139,7 +177,7 @@ export function Models({ type, models, namespace, filter, navigate }: {
           selected={namespaceSelection(namespace, filter, HEALTH.map((s) => s.key))}
           onSelect={(pick) => navigate({ ...namespacePick(pick), filter: pick.series ?? 'all' })} />
       </Panel>
-      <Panel title="GPU / MIG dağılımı" subtitle="Minimum replikada ayrılan tam GPU ve MIG dilimleri · tıklayınca liste filtrelenir">
+      <Panel title="GPU / MIG dağılımı" subtitle="Şu an çalışan replikaların tuttuğu tam GPU ve MIG dilimleri · tıklayınca liste filtrelenir">
         <h3 className="chart-heading">Tam GPU · namespace bazında</h3>
         <StackedBars rows={gpuRows} series={[{ key: 'gpu', label: 'GPU', color }]} empty="Tam GPU kullanan model yok."
           selected={namespaceSelection(namespace, filter, ['gpu'])} onSelect={(pick) => navigate({ ...namespacePick(pick), filter: 'gpu' })} />
@@ -155,7 +193,7 @@ export function Models({ type, models, namespace, filter, navigate }: {
     <Panel title="Modeller" subtitle="Satırı açarak runtime, image, endpoint ve pod ayrıntılarını görün"
       actions={<SearchInput value={query} onChange={setQuery} placeholder="Model, namespace, runtime ara" />}>
       <FilterBar namespace={namespace} filter={filter} filterLabel={active.label} shown={visible.length} total={models.length} navigate={navigate} />
-      <DataTable rows={visible} columns={[...columns.slice(0, 3), podsColumn, ...columns.slice(3)]} rowKey={(m) => `${m.kind}/${m.namespace}/${m.name}`} detail={(m) => <ModelDetail model={m} />}
+      <DataTable rows={visible} columns={tableColumns} rowKey={(m) => `${m.kind}/${m.namespace}/${m.name}`} detail={(m) => <ModelDetail model={m} usage={usageOf(m, usage)} />}
         empty="Bu filtrelerle eşleşen model yok." initialSort={{ key: 'state', direction: 1 }} />
     </Panel>
   </div>

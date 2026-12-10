@@ -89,8 +89,17 @@ func (c *Checker) Lookup(ctx context.Context, urls []string) map[string]model.Im
 			results[manifestURL] = model.ImageResult{Reference: manifestURL, URL: manifestURL, Status: model.ImageChecking}
 		}
 	}
+	// an expired result of an image no CronWorkflow uses any more is dropped, so
+	// the cache holds the current images plus at most one TTL of old ones
+	for manifestURL, entry := range c.cache {
+		if _, used := results[manifestURL]; !used && now.After(entry.expiresAt) {
+			delete(c.cache, manifestURL)
+		}
+	}
 	c.mu.Unlock()
-	slog.Info("registry image check cycle", "references", len(results), "started", started, "cache_hits", cacheHits, "in_flight", inFlight)
+	if started > 0 {
+		slog.Info("registry image check cycle", "references", len(results), "started", started, "cache_hits", cacheHits, "in_flight", inFlight)
+	}
 	return results
 }
 

@@ -55,10 +55,28 @@ export function expand(list: string[] | undefined, groups: Map<string, Set<strin
  * in its model registry, i.e. when the public name is the registry key (gpt-4o, not "embed").
  */
 function wildcardAllows(pattern: string, d: RawDeployment): boolean {
-  let re: RegExp
-  try { re = new RegExp(`^${pattern.replaceAll('*', '.*')}$`) } catch { return false }
   const provider = d.model_info?.litellm_provider
-  return re.test(d.model_name) || (!!provider && d.model_info?.key === d.model_name && re.test(`${provider}/${d.model_name}`))
+  return globMatch(pattern, d.model_name) || (!!provider && d.model_info?.key === d.model_name && globMatch(pattern, `${provider}/${d.model_name}`))
+}
+
+/**
+ * Whether text matches a pattern in which only "*" is special (any run of characters).
+ * The pattern is written by whoever owns a key or team, so it is never compiled into a
+ * regular expression: a crafted one would freeze every viewer's tab.
+ */
+export function globMatch(pattern: string, text: string): boolean {
+  const parts = pattern.split('*')
+  const first = parts[0], last = parts[parts.length - 1]
+  if (parts.length === 1) return pattern === text
+  if (text.length < first.length + last.length || !text.startsWith(first) || !text.endsWith(last)) return false
+  let at = first.length
+  const end = text.length - last.length
+  for (const part of parts.slice(1, -1)) {
+    const found = text.indexOf(part, at)
+    if (found < 0 || found + part.length > end) return false
+    at = found + part.length
+  }
+  return true
 }
 
 export function intersect(a: Access, b: Access): Access {
@@ -123,7 +141,7 @@ export function prepare(raw: LitellmResponse, now = Date.now()): Litellm {
       access: mine === null ? parent : intersect(mine, parent),
       tags: uniq(k.metadata?.tags ?? []),
       status: keyStatus(k, now),
-      label: k.key_alias || k.key_name || k.token.slice(0, 10),
+      label: k.key_alias || k.token,
     }
   })
 

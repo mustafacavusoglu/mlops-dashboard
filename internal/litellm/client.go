@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -29,28 +30,34 @@ func (c *client) get(ctx context.Context, path string, query url.Values) ([]byte
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		// the transport error names the internal address and the query: log it, do not return it
+		log.Printf("litellm %s: %v", path, err)
+		return nil, fmt.Errorf("LiteLLM %s: connection failed", path)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("LiteLLM %s: read: %w", path, err)
 	}
 	if res.StatusCode >= 300 {
-		return nil, &httpError{path: path, status: res.StatusCode, body: truncate(body, 300)}
+		return nil, &httpError{path: path, status: res.StatusCode}
 	}
 	return body, nil
 }
 
+// httpError says which list failed and how. LiteLLM's error text is left out:
+// a 401 body quotes parts of the key that was sent.
 type httpError struct {
 	path   string
 	status int
-	body   string
 }
 
 func (e *httpError) Error() string {
-	return fmt.Sprintf("LiteLLM %s: HTTP %d: %s", e.path, e.status, e.body)
+	return fmt.Sprintf("LiteLLM %s: HTTP %d", e.path, e.status)
 }
+
+// maxBody bounds one response of LiteLLM held in memory.
+const maxBody = 16 << 20
 
 // pageSize is LiteLLM's maximum page size for its paged lists.
 const pageSize = 100
@@ -87,7 +94,7 @@ func (c *client) items(ctx context.Context, l list) ([]json.RawMessage, error) {
 			}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("LiteLLM %s: unexpected response: %w", l.path, err)
+			return nil, fmt.Errorf("LiteLLM %s: unexpected response", l.path)
 		}
 		all = append(all, items...)
 		if l.sizeParam == "" || page >= totalPages || len(items) == 0 {
@@ -95,11 +102,4 @@ func (c *client) items(ctx context.Context, l list) ([]json.RawMessage, error) {
 		}
 	}
 	return all, nil
-}
-
-func truncate(b []byte, n int) string {
-	if len(b) > n {
-		return string(b[:n]) + "…"
-	}
-	return string(b)
 }

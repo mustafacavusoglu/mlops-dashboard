@@ -1,8 +1,8 @@
 /** Fields of LiteLLM's own list responses that the UI reads (GET /api/litellm). */
 
 export type RawKey = {
+  /** A row id made by the server; LiteLLM's key hash and key suffix never leave it. */
   token: string
-  key_name?: string
   key_alias?: string | null
   user_id?: string | null
   team_id?: string | null

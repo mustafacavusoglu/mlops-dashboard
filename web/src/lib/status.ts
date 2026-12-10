@@ -29,7 +29,7 @@ const STATUS: Record<string, StatusInfo> = {
 
 export function statusInfo(value?: string): StatusInfo {
   const key = (value || 'unknown').toLowerCase()
-  return STATUS[key] ?? { label: value || 'Bilinmiyor', tone: 'neutral' }
+  return Object.hasOwn(STATUS, key) ? STATUS[key] : { label: value || 'Bilinmiyor', tone: 'neutral' }
 }
 
 export const TYPE_LABELS: Record<ModelType | 'batch', string> = { llm: 'LLM', ml: 'ML', batch: 'Batch', custom: 'Custom Serve' }
@@ -52,17 +52,58 @@ export function batchIssues(workflow: CronWorkflow): string[] {
 
 export const podHealthy = (pod: Pod) => pod.phase === 'Succeeded' || (pod.phase === 'Running' && pod.ready === pod.containers)
 
-/** Pods running with every container ready; undefined when the model reports no pods. */
-export const healthyReplicas = (model: Model) => model.pods ? model.pods.filter((pod) => pod.phase === 'Running' && pod.ready === pod.containers && pod.containers > 0).length : undefined
+/** The model's replica pods: a transformer, explainer, worker or scheduler pod is not one. */
+export const replicaPods = (model: Model) => model.pods?.filter((pod) => !pod.component)
+
+/** Replica pods running with every container ready; undefined while the model's pods are not known. */
+export const healthyReplicas = (model: Model) => replicaPods(model)?.filter((pod) => pod.phase === 'Running' && pod.ready === pod.containers && pod.containers > 0).length
 
 export const unhealthyPods = (model: Model) => (model.pods ?? []).filter((pod) => !podHealthy(pod)).length
 
+/** What to fix when the InferenceService names a ServingRuntime that is gone (renamed or deleted). */
+export function runtimeMissingText(model: Model) {
+  const available = model.runtimesAvailable?.length ? `Mevcut: ${model.runtimesAvailable.join(', ')}` : 'Bu namespace’te ServingRuntime yok'
+  return `InferenceService hâlâ “${model.runtime}” runtime’ını istiyor (spec.predictor.model.runtime); namespace’te yok. ${available}`
+}
+
+/** A scale event gets this long before replicas short of its target count as a problem (image pull, model load); the server's scaleGrace is the same for the cron plan. */
+const SCALE_GRACE_MS = 10 * 60_000
+
+/**
+ * Healthy replicas short of the KEDA target for longer than a scale-up takes.
+ * The target is the one of the ongoing scale event Thanos reports (already
+ * checked against the live pods by the server), else the cron plan's.
+ */
+export function scalingShortfall(model: Model, now = Date.now()): string | undefined {
+  const s = model.scaling
+  const healthy = healthyReplicas(model)
+  if (!s || s.paused || healthy === undefined) return undefined
+  const ongoing = model.history?.ongoing
+  const target = ongoing ? (ongoing.kind === 'drop' ? ongoing.from : ongoing.to) : s.desiredNow
+  const underWay = ongoing ? now - Date.parse(ongoing.at) < SCALE_GRACE_MS : s.settling
+  return healthy >= target || underWay ? undefined : `Ölçek hedefinin altında: ${healthy} / ${target} replika sağlıklı`
+}
+
+/** Problems KEDA reports on the model's ScaledObject. */
+export function scalingProblems(model: Model): string[] {
+  const s = model.scaling
+  if (!s) return []
+  const problems: string[] = []
+  if (s.ready === false) problems.push(`KEDA ScaledObject hazır değil${s.message ? `: ${s.message}` : ''}`)
+  if (s.fallback) problems.push(`KEDA fallback modunda (tetikleyici okunamıyor)${s.ready !== false && s.message ? `: ${s.message}` : ''}`)
+  if (s.paused) problems.push(s.pausedReplicas !== undefined ? `KEDA ölçekleme duraklatılmış: ${s.pausedReplicas} replikada tutuluyor` : 'KEDA ölçekleme duraklatılmış')
+  return problems
+}
+
 export function modelIssues(model: Model): string[] {
   const issues: string[] = []
-  if (model.runtimeMissing) issues.push(`ServingRuntime “${model.runtime}” bulunamadı`)
+  if (model.runtimeMissing) issues.push(runtimeMissingText(model))
   if (model.state === 'NotReady') issues.push([model.reason, model.message].filter(Boolean).join(': ') || 'Hazır değil')
   const pods = unhealthyPods(model)
   if (pods) issues.push(`${pods} pod hazır değil`)
+  issues.push(...scalingProblems(model))
+  const shortfall = scalingShortfall(model)
+  if (shortfall) issues.push(shortfall)
   return issues
 }
 
@@ -84,14 +125,20 @@ export function batchTone(workflow: CronWorkflow): Tone {
   return tone === 'warning' ? 'info' : tone
 }
 
-/** Replicas held at minimum scale; KServe keeps one unless minReplicas says otherwise. */
-const minScale = (model: Model) => model.minReplicas ?? 1
+/**
+ * Replicas that hold their GPUs now: replica pods placed on a node, running or
+ * starting. While the pods are not known, the minimum scale (KServe keeps one
+ * replica unless minReplicas says otherwise).
+ */
+export const currentReplicas = (model: Model) =>
+  replicaPods(model)?.filter((pod) => pod.node && (pod.phase === 'Running' || pod.phase === 'Pending')).length ?? model.minReplicas ?? 1
 
-export const allocatedGpu = (model: Model) => model.gpu * minScale(model)
+/** Full GPUs the model holds now. */
+export const allocatedGpu = (model: Model) => model.gpu * currentReplicas(model)
 
-/** MIG slices held at minimum scale, per profile. */
+/** MIG slices the model holds now, per profile. */
 export const allocatedMig = (model: Model) =>
-  Object.entries(model.mig ?? {}).map(([profile, count]) => ({ profile, count: count * minScale(model) }))
+  Object.entries(model.mig ?? {}).map(([profile, count]) => ({ profile, count: count * currentReplicas(model) }))
 
 export const usesAccelerator = (model: Model) => model.gpu > 0 || Object.keys(model.mig ?? {}).length > 0
 

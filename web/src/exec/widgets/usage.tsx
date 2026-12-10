@@ -1,0 +1,116 @@
+import { DataTable, type Column } from '../../components/DataTable'
+import { Panel } from '../../components/Panel'
+import { formatNumber } from '../../lib/format'
+import { HIGH_ERROR_RATE, SLOW_QUEUE_S } from '../Engine'
+import { KV_CACHE_FULL, usage } from '../figures'
+import { compact, DASH, KpiTile, latency, NoData, pct } from '../parts'
+import { TrendChart } from '../TrendChart'
+import type { ModelUsage, TrendPoint } from '../types'
+import { clusterWide, optLimit, optRange, rangeLabel, type Widget, type WidgetContext } from '../widget'
+import type { WidgetOptions } from '../validate'
+
+const count = (value?: number) => (value === undefined ? DASH : compact(value))
+const sortable = (value?: number) => value ?? -1
+/** Why a usage KPI has no figure. */
+const absent = (ctx: WidgetContext) => (ctx.insightOff ? 'Thanos bağlı değil' : ctx.insight ? 'modeller bu metriği yayınlamıyor' : 'yükleniyor…')
+
+const columns: Column<ModelUsage>[] = [
+  { key: 'model', header: 'Model', sortValue: (u) => u.model, render: (u) => <div className="name-cell"><strong>{u.model}</strong><small>{u.namespace}</small></div> },
+  { key: 'requests', header: 'İstek · 24 sa', render: (u) => count(u.requests24h), sortValue: (u) => sortable(u.requests24h) },
+  { key: 'rate', header: 'İstek / sn', render: (u) => (u.requestRate === undefined ? DASH : formatNumber(Math.round(u.requestRate * 100) / 100)), sortValue: (u) => sortable(u.requestRate), secondary: true },
+  { key: 'latency', header: 'Yanıt süresi (p95)', render: (u) => (u.latencyP95 === undefined ? DASH : latency(u.latencyP95)), sortValue: (u) => sortable(u.latencyP95) },
+  { key: 'ttft', header: 'İlk yanıt (p95)', render: (u) => (u.firstTokenP95 === undefined ? DASH : latency(u.firstTokenP95)), sortValue: (u) => sortable(u.firstTokenP95), secondary: true },
+  { key: 'waiting', header: 'Bekleyen', render: (u) => (u.waiting ? <span className="badge tone-warning">{formatNumber(Math.round(u.waiting))}</span> : count(u.waiting)), sortValue: (u) => sortable(u.waiting) },
+  { key: 'tokens', header: 'Token · 24 sa', render: (u) => count(u.tokens24h), sortValue: (u) => sortable(u.tokens24h) },
+]
+
+/** The engine's own state per served model: how busy, how fast, how full. */
+const engineColumns: Column<ModelUsage>[] = [
+  { key: 'model', header: 'Model', sortValue: (u) => u.model, render: (u) => <div className="name-cell"><strong>{u.model}</strong><small>{u.workload && u.workload !== u.model ? `${u.workload} · ${u.namespace}` : u.namespace}</small></div> },
+  { key: 'running', header: 'İşlenen', render: (u) => count(u.running), sortValue: (u) => sortable(u.running) },
+  { key: 'waiting', header: 'Kuyrukta', render: (u) => (u.waiting ? <span className="badge tone-warning">{formatNumber(Math.round(u.waiting))}</span> : count(u.waiting)), sortValue: (u) => sortable(u.waiting) },
+  { key: 'kv', header: 'KV cache', render: (u) => (u.kvCache === undefined ? DASH : <span className={u.kvCache >= KV_CACHE_FULL ? 'badge tone-critical' : undefined}>{pct(u.kvCache)}</span>), sortValue: (u) => sortable(u.kvCache) },
+  { key: 'output', header: 'Çıktı · token/sn', render: (u) => count(u.outputRate), sortValue: (u) => sortable(u.outputRate) },
+  { key: 'queue', header: 'Kuyrukta bekleme (p95)', render: (u) => (u.queueP95 === undefined ? DASH : <span className={u.queueP95 > SLOW_QUEUE_S ? 'issue' : undefined}>{latency(u.queueP95)}</span>), sortValue: (u) => sortable(u.queueP95), secondary: true },
+  { key: 'ttft', header: 'İlk token (p95)', render: (u) => (u.firstTokenP95 === undefined ? DASH : latency(u.firstTokenP95)), sortValue: (u) => sortable(u.firstTokenP95) },
+  { key: 'gap', header: 'Token arası (p95)', render: (u) => (u.tokenGapP95 === undefined ? DASH : latency(u.tokenGapP95)), sortValue: (u) => sortable(u.tokenGapP95), secondary: true },
+  { key: 'prefix', header: 'Önbellek isabeti', render: (u) => (u.prefixCacheHit === undefined ? DASH : pct(u.prefixCacheHit)), sortValue: (u) => sortable(u.prefixCacheHit), secondary: true },
+  { key: 'preempt', header: 'Kesilen · 24 sa', render: (u) => (u.preemptions24h ? <span className="badge tone-warning">{formatNumber(Math.round(u.preemptions24h))}</span> : count(u.preemptions24h)), sortValue: (u) => sortable(u.preemptions24h), secondary: true },
+  { key: 'errors', header: 'Hata oranı · 24 sa', render: (u) => (u.errorRate === undefined ? DASH : <span className={u.errorRate > HIGH_ERROR_RATE ? 'issue' : undefined}>{pct(u.errorRate)}</span>), sortValue: (u) => sortable(u.errorRate) },
+]
+
+const trendPanel = (ctx: WidgetContext, options: WidgetOptions, title: string, subtitle: string, label: string, points?: TrendPoint[]) =>
+  <Panel title={`${title} · ${rangeLabel(options)}`} subtitle={`${subtitle}${clusterWide(ctx)}`}>
+    {points ? <TrendChart label={title} format={compact} series={[{ key: label, label, color: 'var(--series-llm)', points: optRange(options, points) }]} />
+      : <NoData off={ctx.insightOff} pending={!ctx.insight} />}
+  </Panel>
+
+export const USAGE: Widget[] = [
+  {
+    id: 'kpi-requests', title: 'İstek · son 24 saat', group: 'Kullanım', source: 'thanos', width: 'kpi',
+    description: 'Dil modellerinin son 24 saatte yanıtladığı istek sayısı.',
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="İstek · son 24 saat" value={count(u.requests24h)} sub={u.requests24h === undefined ? absent(ctx) : `${u.rows.length} dil modeli`} /> },
+  },
+  {
+    id: 'kpi-tokens', title: 'Token · son 24 saat', group: 'Kullanım', source: 'thanos', width: 'kpi',
+    description: 'Son 24 saatte işlenen girdi ve çıktı token sayısı.',
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Token · son 24 saat" value={count(u.tokens24h)} sub={u.tokens24h === undefined ? absent(ctx) : 'girdi + çıktı'} /> },
+  },
+  {
+    id: 'kpi-request-rate', title: 'Şu anki yük', group: 'Kullanım', source: 'thanos', width: 'kpi',
+    description: 'Son 5 dakikada saniyede gelen ortalama istek sayısı.',
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Şu anki yük" value={u.requestRate === undefined ? DASH : `${formatNumber(Math.round(u.requestRate * 10) / 10)} / sn`} sub={u.requestRate === undefined ? absent(ctx) : 'son 5 dakikanın ortalaması'} /> },
+  },
+  {
+    id: 'kpi-waiting', title: 'Bekleyen istek', group: 'Kullanım', source: 'thanos', width: 'kpi',
+    description: 'Şu an kuyrukta sıra bekleyen istek sayısı.',
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Bekleyen istek" value={count(u.waiting)} sub={u.waiting === undefined ? absent(ctx) : u.waiting ? 'kuyrukta sıra bekliyor' : 'kuyruk yok'} tone={u.waiting === undefined ? undefined : u.waiting ? 'critical' : 'good'} /> },
+  },
+  {
+    id: 'kpi-running', title: 'İşlenen istek', group: 'Kullanım', source: 'thanos', width: 'kpi',
+    description: 'Dil modellerinin şu an yanıt ürettiği istek sayısı.',
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="İşlenen istek" value={count(u.running)} sub={u.running === undefined ? absent(ctx) : 'şu an yanıt üretiliyor'} /> },
+  },
+  {
+    id: 'kpi-output-rate', title: 'Çıktı hızı', group: 'Kullanım', source: 'thanos', width: 'kpi',
+    description: 'Tüm dil modellerinin saniyede ürettiği token sayısı (son 5 dakika).',
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Çıktı hızı" value={u.outputRate === undefined ? DASH : `${compact(u.outputRate)} token/sn`} sub={u.outputRate === undefined ? absent(ctx) : 'son 5 dakikanın ortalaması'} /> },
+  },
+  {
+    id: 'kpi-error-rate', title: 'Hata oranı', group: 'Kullanım', source: 'thanos', width: 'kpi',
+    description: 'Son 24 saatte iptal ya da hatayla biten isteklerin payı.',
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Hata oranı · 24 sa" value={u.errorRate === undefined ? DASH : pct(u.errorRate)} sub={u.errorRate === undefined ? absent(ctx) : 'iptal ya da hatayla biten istekler'} tone={u.errorRate === undefined ? undefined : u.errorRate > HIGH_ERROR_RATE ? 'critical' : 'good'} /> },
+  },
+  {
+    id: 'requests-trend', title: 'Saatlik istek', group: 'Kullanım', source: 'thanos', width: 'half', options: ['range'],
+    description: 'Tüm dil modellerine gelen isteklerin saatlik seyri.',
+    render: (ctx, options) => trendPanel(ctx, options, 'Saatlik istek', 'Tüm dil modelleri', 'İstek', ctx.insight?.trends.requests),
+  },
+  {
+    id: 'tokens-trend', title: 'Saatlik token', group: 'Kullanım', source: 'thanos', width: 'half', options: ['range'],
+    description: 'İşlenen girdi ve çıktı tokenlarının saatlik seyri.',
+    render: (ctx, options) => trendPanel(ctx, options, 'Saatlik token', 'Girdi + çıktı', 'Token', ctx.insight?.trends.tokens),
+  },
+  {
+    id: 'usage-models', title: 'Modellere göre kullanım', group: 'Kullanım', source: 'thanos', width: 'full', options: ['limit'],
+    description: 'Her dil modelinin istek sayısı, yanıt süresi, bekleyen isteği ve token sayısı.',
+    render: (ctx, options) => {
+      const rows = usage(ctx.insight, ctx.inScope).rows
+      return <Panel title="Modellere göre kullanım" subtitle="p95: isteklerin %95’i bu süreden kısa sürdü (son 1 saat) · başlığa tıklayarak sıralayın">
+        {rows.length ? <DataTable rows={rows.slice(0, optLimit(options, 300))} columns={columns} rowKey={(u) => `${u.namespace}/${u.workload ?? ''}/${u.model}`} empty="" initialSort={{ key: 'requests', direction: -1 }} />
+          : <NoData off={ctx.insightOff} pending={!ctx.insight}>Modeller kullanım metriği yayınlamıyor ya da metrik sistemi bunları toplamıyor.</NoData>}
+      </Panel>
+    },
+  },
+  {
+    id: 'llm-engine', title: 'Dil modeli motorları (vLLM)', group: 'Kullanım', source: 'thanos', width: 'full', options: ['limit'],
+    description: 'Her dil modelinin motor durumu: işlenen ve kuyruktaki istek, KV cache doluluğu, token hızı, bekleme süreleri, kesilen istekler ve hata oranı.',
+    render: (ctx, options) => {
+      const rows = usage(ctx.insight, ctx.inScope).rows
+      return <Panel title="Dil modeli motorları (vLLM)" subtitle="KV cache dolunca istekler kuyrukta bekler ve çalışanlar kesilir · p95 son 1 saat · başlığa tıklayarak sıralayın">
+        {rows.length ? <DataTable rows={rows.slice(0, optLimit(options, 300))} columns={engineColumns} rowKey={(u) => `${u.namespace}/${u.workload ?? ''}/${u.model}`} empty="" initialSort={{ key: 'waiting', direction: -1 }} />
+          : <NoData off={ctx.insightOff} pending={!ctx.insight}>Modeller motor metriği yayınlamıyor ya da metrik sistemi bunları toplamıyor.</NoData>}
+      </Panel>
+    },
+  },
+]

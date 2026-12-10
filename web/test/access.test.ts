@@ -75,6 +75,19 @@ assert.deepEqual(access('k3'), [])
 // team reach of a model comes from team access, not access_via_team_ids
 assert.deepEqual(mini.models.map((m) => [m.model_name, m.teams]), [['gpt-4o', ['t1']], ['embed', ['t1']], ['qwen', []]])
 
+// security review W-01: a wildcard is matched as a glob in linear time, never compiled into a regular expression
+{
+  const { globMatch } = await import('../src/litellm/access.ts')
+  for (const [pattern, text, want] of [
+    ['openai/*', 'openai/gpt-4o', true], ['openai/*', 'azure/gpt-4o', false], ['*', 'anything', true], ['gpt-*-mini', 'gpt-4o-mini', true],
+    ['gpt-*-mini', 'gpt-mini', false], ['a*b*c', 'a-b-b-c', true], ['a*b*c', 'acb', false], ['*-chat', 'llama-chat', true], ['ab*ab', 'ab', false],
+    ['exact', 'exact', true], ['exact', 'exact2', false], ['gpt-4.1*', 'gpt-4x1', false], ['(a|a?)+!*', '(a|a?)+!x', true],
+  ] as [string, string, boolean][]) assert.equal(globMatch(pattern, text), want, `${pattern} vs ${text}`)
+  const started = performance.now()
+  for (const pattern of ['(a|a?)+!*', '([a-z0-9-]|[a-z0-9-])+!*', '(.*)*!*', 'a*a*a*a*a*a*a*a*a*a*b']) globMatch(pattern, 'a'.repeat(5000))
+  assert.ok(performance.now() - started < 100, 'a crafted pattern must not be slow')
+}
+
 console.log('access.test: ok')
 
 // per-model limits from key metadata, merged by model

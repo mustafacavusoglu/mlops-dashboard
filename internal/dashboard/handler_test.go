@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -150,5 +151,96 @@ func TestDashboardEndpointCombinesBatchAndModels(t *testing.T) {
 	}
 	if !reflect.DeepEqual(response.Projects, want) {
 		t.Fatalf("projects = %+v, want %+v", response.Projects, want)
+	}
+}
+
+type noImages struct{}
+
+func (noImages) ManifestURL(string, string) string { return "" }
+func (noImages) Lookup(context.Context, []string) map[string]model.ImageResult {
+	return map[string]model.ImageResult{}
+}
+
+type fakeHistory map[string]*model.ScalingHistory
+
+func (f fakeHistory) Summary(namespace, deployment string) (*model.ScalingHistory, bool) {
+	summary, read := f[namespace+"/"+deployment]
+	if summary == nil {
+		return nil, read
+	}
+	out := *summary
+	return &out, true
+}
+
+func (fakeHistory) Health() model.SourceHealth { return model.SourceHealth{State: model.StateReady} }
+
+// Thanos is a refresh behind: it still reports the scale-up to 4 as short
+// while four pods are ready. The live pods win; a model that is really short
+// keeps its ongoing event, and pods of an unsynced namespace are unknown.
+func TestHistoryOngoingIsCheckedAgainstLivePods(t *testing.T) {
+	isvc := func(namespace, name string) *unstructured.Unstructured {
+		return object("serving.kserve.io/v1beta1", "InferenceService", namespace, name, map[string]any{"predictor": map[string]any{"model": map[string]any{}}})
+	}
+	scaled := func(namespace, name, kind string) *unstructured.Unstructured {
+		return object("keda.sh/v1alpha1", "ScaledObject", namespace, name, map[string]any{"scaleTargetRef": map[string]any{"name": name + "-predictor", "kind": kind}})
+	}
+	var pods []*unstructured.Unstructured
+	for _, p := range []struct {
+		namespace, owner string
+		ready            int
+	}{{"chat", "scaled-up", 4}, {"chat", "short", 2}, {"late", "unsynced", 4}} {
+		for i := 0; i < p.ready; i++ {
+			pods = append(pods, &unstructured.Unstructured{Object: map[string]any{
+				"metadata": map[string]any{"name": fmt.Sprintf("%s-predictor-%d", p.owner, i), "namespace": p.namespace, "labels": map[string]any{"serving.kserve.io/inferenceservice": p.owner}},
+				"status":   map[string]any{"phase": "Running", "containerStatuses": []any{map[string]any{"name": "kserve-container", "ready": true}}},
+			}})
+		}
+	}
+	ongoing := func() *model.ScalingHistory {
+		return &model.ScalingHistory{ScaleUps: 1, Ongoing: &model.ScalingEvent{Kind: "up", From: 1, To: 4, MaxAvailable: 1}}
+	}
+	api := NewHandler(Sources{
+		Projects: func() projects.Snapshot { return projects.Snapshot{} },
+		Cluster: func() cluster.Snapshot {
+			return cluster.Snapshot{Objects: map[schema.GroupVersionResource][]*unstructured.Unstructured{
+				resources.InferenceServices: {isvc("chat", "scaled-up"), isvc("chat", "short"), isvc("chat", "no-metrics"), isvc("chat", "lws"), isvc("late", "unsynced")},
+				resources.ScaledObjects:     {scaled("chat", "scaled-up", ""), scaled("chat", "short", "Deployment"), scaled("chat", "no-metrics", ""), scaled("chat", "lws", "LeaderWorkerSet"), scaled("late", "unsynced", "")},
+			}}
+		},
+		Pods: func() cluster.Snapshot {
+			return cluster.Snapshot{Objects: map[schema.GroupVersionResource][]*unstructured.Unstructured{cluster.Pods: pods}, SyncedNamespaces: map[string]bool{"chat": true, "late": false}}
+		},
+		Images: noImages{},
+		History: fakeHistory{
+			"chat/scaled-up-predictor": ongoing(), "chat/short-predictor": ongoing(), "late/unsynced-predictor": ongoing(),
+			"chat/no-metrics-predictor": nil, "chat/lws-predictor": ongoing(),
+		},
+	}, config.Config{Resources: resources})
+
+	got := map[string]model.Model{}
+	for _, m := range api.snapshot(context.Background(), time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)).Models {
+		got[m.Name] = m
+	}
+	if m := got["scaled-up"]; m.History == nil || m.History.Ongoing != nil || len(m.Pods) != 4 {
+		t.Fatalf("scaled-up = history %+v, %d pods; want no ongoing event with 4 ready pods", m.History, len(m.Pods))
+	}
+	if m := got["short"]; m.History == nil || m.History.Ongoing == nil {
+		t.Fatalf("short = %+v, want the ongoing scale-up kept with 2 of 4 ready", m.History)
+	}
+	if m := got["unsynced"]; m.Pods != nil || m.History == nil || m.History.Ongoing == nil {
+		t.Fatalf("unsynced = pods %v history %+v, want unknown pods and Thanos left as it is", m.Pods, m.History)
+	}
+	if m := got["no-metrics"]; m.History != nil || !m.HistoryEmpty || m.Pods == nil || len(m.Pods) != 0 {
+		t.Fatalf("no-metrics = %+v, want historyEmpty and a known, empty pod list", m)
+	}
+	if m := got["lws"]; m.History != nil || m.HistoryEmpty || m.Scaling.TargetKind != "LeaderWorkerSet" {
+		t.Fatalf("lws = %+v, want no Deployment history for a LeaderWorkerSet target", m)
+	}
+	// known-empty pods are "pods":[] in the JSON, unknown pods are left out
+	if empty, _ := json.Marshal(got["no-metrics"]); !bytes.Contains(empty, []byte(`"pods":[]`)) {
+		t.Fatalf("no-metrics JSON = %s, want \"pods\":[]", empty)
+	}
+	if unknown, _ := json.Marshal(got["unsynced"]); bytes.Contains(unknown, []byte(`"pods"`)) {
+		t.Fatalf("unsynced JSON = %s, want no pods key", unknown)
 	}
 }

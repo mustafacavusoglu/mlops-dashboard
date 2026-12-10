@@ -3,14 +3,15 @@
 package batch
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"monitor/internal/cluster"
 	"monitor/internal/model"
+	"monitor/internal/schedule"
 
-	"github.com/robfig/cron/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -20,7 +21,8 @@ const (
 	scheduledTimeAnno = "workflows.argoproj.io/scheduled-time"
 )
 
-var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+// imageID is a tag or a digest; "..", slashes and the like are not.
+var imageID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._:-]{0,127}$`)
 
 func BuildViews(cronWorkflows, workflows, pods []*unstructured.Unstructured, now time.Time) []model.CronWorkflow {
 	workflowsByCron := groupByLabel(workflows, cronWorkflowLabel)
@@ -96,6 +98,9 @@ func projectImages(spec any, namespace string) []model.ImageResult {
 				if image, ok := item.(string); ok && key == "image" {
 					image = strings.TrimSpace(image)
 					name, id := splitImage(image)
+					if !imageID.MatchString(id) {
+						id = "" // not a tag or digest: never put into a registry URL
+					}
 					if id != "" && !seen[image] && strings.Contains(strings.ToLower(name), namespace) {
 						seen[image] = true
 						results = append(results, model.ImageResult{Reference: image, ImageID: id, Status: model.ImageUnknown})
@@ -178,7 +183,7 @@ func cronSchedules(object map[string]any) []string {
 	if schedule, found, _ := unstructured.NestedString(object, "spec", "schedule"); found && schedule != "" {
 		return []string{schedule}
 	}
-	return nil
+	return []string{} // [] not null in JSON: the UI joins it
 }
 
 func nextScheduledTime(schedules []string, timezone string, now time.Time) (*time.Time, string) {
@@ -195,7 +200,7 @@ func nextScheduledTime(schedules []string, timezone string, now time.Time) (*tim
 	}
 	var earliest time.Time
 	for _, expression := range schedules {
-		parsed, err := cronParser.Parse(expression)
+		parsed, err := schedule.Parse(expression)
 		if err != nil {
 			return nil, "invalid cron expression"
 		}

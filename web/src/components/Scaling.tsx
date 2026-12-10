@@ -3,7 +3,7 @@ import { fetchHistory } from '../api'
 import { ConsoleLink } from '../lib/console'
 import { formatDateTime, formatNumber, formatSeconds } from '../lib/format'
 import { capacityHours, eventLabel, eventOutcome, eventSeconds, ON_PLAN, onPlan, percent, shortageCause } from '../lib/scaling'
-import { healthyReplicas } from '../lib/status'
+import { healthyReplicas, scalingProblems } from '../lib/status'
 import type { Model, Scaling, ScalingHistory, ScalingHistoryDetail } from '../types'
 import { PlanActual } from './charts/PlanActual'
 import { ReplicaSchedule, windowLabel } from './charts/ReplicaSchedule'
@@ -45,7 +45,10 @@ export function ScalingSection({ model, scaling: s }: { model: Model; scaling: S
   const h = model.history
   const ongoing = h?.ongoing
   const cause = ongoing || (healthy !== undefined && healthy < s.desiredNow) ? shortageCause(model) : undefined
-  const events = (detail?.events ?? []).filter((e) => e.kind !== 'down' || eventOutcome(e, now).tone !== 'good') ?? []
+  // Thanos is a refresh behind the pods: an event it still shows as short is over when the server found the live pods on target.
+  const settled = (detail?.events ?? []).map((e) => !ongoing && !e.end && !e.reachedAt && e.kind !== 'down' ? { ...e, reachedAt: new Date(now).toISOString() } : e)
+  const events = settled.filter((e) => e.kind !== 'down' || eventOutcome(e, now).tone !== 'good')
+  const problems = scalingProblems(model)
 
   return <section className="scaling-section">
     <h3>Zaman bazlı ölçekleme (KEDA)<ConsoleLink kind="ScaledObject" namespace={model.namespace} name={s.name} /></h3>
@@ -54,11 +57,13 @@ export function ScalingSection({ model, scaling: s }: { model: Model; scaling: S
       {ongoing.kind === 'up' ? `${ongoing.to} replika olmalı, en fazla ${ongoing.maxAvailable} oldu` : `${ongoing.from} replika olmalı, en düşük ${ongoing.to} oldu`} ({formatSeconds(eventSeconds(ongoing, now))}).
       {cause ? <> <span className="alert-cause">{cause}</span></> : null}
     </div> : null}
+    {problems.length ? <div className="alert-box" role="status">{problems.map((problem) => <div key={problem}>{problem}</div>)}</div> : null}
     <div className="scaling-summary">
-      <span className="badge tone-info">Şu an hedef: {s.desiredNow} replika</span>
+      <span className="badge tone-info">Şu an hedef: {s.desiredNow} replika{s.paused ? ' (duraklatılmış)' : ''}</span>
       {healthy !== undefined
         ? <span className={`badge tone-${healthy < s.desiredNow ? 'critical' : 'good'}`}>Sağlıklı çalışan: {healthy} / {s.desiredNow}</span>
         : <span className="badge">Pod bilgisi yok</span>}
+      {s.ready ? <span className="badge tone-good">KEDA hazır{s.active === undefined ? '' : s.active ? ' · tetikleyici aktif' : ' · tetikleyici pasif'}</span> : null}
       <span className="muted">Sınırlar: min {s.minReplicas} · max {s.maxReplicas}</span>
     </div>
 
@@ -72,7 +77,7 @@ export function ScalingSection({ model, scaling: s }: { model: Model; scaling: S
         <span><i className="lg-target" />Hedef (KEDA)</span><span><i className="lg-available" />Sağlıklı replika</span>
         <span><i className="lg-short" />Hedefin altında</span><span><i className="lg-extra" />Hedefin üstünde</span>
       </div>
-      {detail ? <PlanActual samples={detail.samples ?? []} events={detail.events ?? []} now={now}
+      {detail ? <PlanActual samples={detail.samples ?? []} events={settled} now={now}
         from={range === 'day' ? now - 86_400_000 : Date.parse(detail.summary.from)} to={now} />
         : <p className="chart-empty">{error ? `Geçmiş alınamadı: ${error}` : 'Geçmiş yükleniyor…'}</p>}
       {events.length ? <>
@@ -100,10 +105,13 @@ export function ScalingSection({ model, scaling: s }: { model: Model; scaling: S
         <strong>{windowLabel(w.start, w.end)}</strong> → {w.desiredReplicas} replika <small className="muted"><code>{w.start}</code> → <code>{w.end}</code>{w.timezone ? ` · ${w.timezone}` : ''}</small>
       </li>)}</ul> : 'Cron tetikleyicisi yok', 'wide'],
       ['Pencere dışında', `${s.minReplicas} replika (minReplicaCount)`],
-      ['ScaledObject → Deployment', `${s.name} → ${s.target}`],
+      [`ScaledObject → ${s.targetKind || 'Deployment'}`, `${s.name} → ${s.target}`],
       ['Diğer tetikleyiciler', s.otherTriggers?.length ? `${s.otherTriggers.join(', ')} — yük artınca hedefin üstüne çıkabilir` : undefined],
       ['Okunamayan tetikleyici', s.error && <span className="issue">{s.error}</span>, 'wide'],
-      ['Geçmiş', h ? undefined : 'Thanos geçmişi yok (THANOS_URL kapalı ya da bu iş yükü için metrik bulunamadı)'],
+      ['Geçmiş', h ? undefined
+        : s.targetKind ? `Hedef bir ${s.targetKind}: Deployment metriği (kube_deployment_*) olmadığı için plan/gerçek geçmişi çıkarılamıyor`
+        : model.historyEmpty ? `Thanos’ta bu deployment için metrik yok (kube_deployment_spec_replicas, namespace ${model.namespace}, deployment ${s.target})`
+        : 'Thanos geçmişi henüz yok (THANOS_URL kapalı ya da ilk okuma sürüyor)', 'wide'],
     ]} />
   </section>
 }

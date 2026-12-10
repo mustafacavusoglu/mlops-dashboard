@@ -1,11 +1,16 @@
 package webui
 
 import (
+	"compress/gzip"
+	"encoding/json"
+	"io"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 )
 
@@ -29,7 +34,38 @@ func New(api http.Handler, webDir string) http.Handler {
 		}
 		serveFile(w, r, webDir, name)
 	})
-	return mux
+	return secure(mux)
+}
+
+// contentSecurityPolicy: the app loads only its own script, style, font and
+// API, runs no inline script and may not be framed.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+	"connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+// secure adds the browser security headers to every response and turns a
+// panic in a handler into a logged 500, so one bad object cannot close the
+// connection of every viewer without a trace.
+func secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		defer func() {
+			if cause := recover(); cause != nil {
+				if cause == http.ErrAbortHandler {
+					panic(cause)
+				}
+				log.Printf("panic serving %s %q: %v\n%s", r.Method, r.URL.Path, cause, debug.Stack())
+				http.Error(w, "internal error", http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 func serveFile(w http.ResponseWriter, r *http.Request, webDir, name string) {
@@ -53,4 +89,33 @@ func serveFile(w http.ResponseWriter, r *http.Request, webDir, name string) {
 func isFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+// GetOnly answers every other method with 405 and reports whether the request
+// may go on. The API has no write operation.
+func GetOnly(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet {
+		return true
+	}
+	w.Header().Set("Allow", http.MethodGet)
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	return false
+}
+
+// WriteJSON sends v, gzipped when the client accepts it and never cached.
+// Build v before calling: a failure while building must not follow a 200.
+func WriteJSON(w http.ResponseWriter, r *http.Request, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Vary", "Accept-Encoding")
+	var out io.Writer = w
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		defer gz.Close()
+		out = gz
+	}
+	if err := json.NewEncoder(out).Encode(v); err != nil {
+		log.Printf("response %q: %v", r.URL.Path, err)
+	}
 }

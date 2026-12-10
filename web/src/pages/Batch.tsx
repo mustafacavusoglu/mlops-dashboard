@@ -49,7 +49,7 @@ const columns: Column<CronWorkflow>[] = [
     render: (w) => <div className="stack"><StatusBadge value={batchPhase(w)} />{w.suspended ? <StatusBadge value="suspended" /> : null}</div>,
   },
   { key: 'history', header: 'Son çalışmalar', render: (w) => <RunHistory runs={w.history} />, secondary: true },
-  { key: 'schedule', header: 'Zamanlama', render: (w) => <code className="cron">{w.schedules.join(' · ') || '—'}</code>, secondary: true },
+  { key: 'schedule', header: 'Zamanlama', render: (w) => <code className="cron">{(w.schedules ?? []).join(' · ') || '—'}</code>, secondary: true },
   {
     key: 'last', header: 'Son çalışma', sortValue: (w) => lastRunTime(w) ?? '',
     render: (w) => <div className="stack"><span>{formatRelative(lastRunTime(w))}</span>
@@ -65,7 +65,7 @@ function WorkflowDetail({ workflow }: { workflow: CronWorkflow }) {
     <section>
       <h3>Zamanlama</h3>
       <DetailList items={[
-        ['Schedule', <code>{workflow.schedules.join(' · ') || '—'}</code>],
+        ['Schedule', <code>{(workflow.schedules ?? []).join(' · ') || '—'}</code>],
         ['Saat dilimi', workflow.timezone],
         ['Son tetiklenme', formatDateTime(workflow.lastScheduledAt)],
         ['Sonraki', workflow.suspended ? 'Askıda' : formatDateTime(workflow.nextScheduledAt)],
@@ -103,7 +103,8 @@ export function Batch({ cronWorkflows, now, namespace, filter, navigate }: {
   cronWorkflows: CronWorkflow[]; now: number; namespace: string; filter: string; navigate: Navigate
 }) {
   const [query, setQuery] = useState('')
-  const active = FILTERS[filter] ?? FILTERS.all
+  // the filter key comes from the URL: only an own key of FILTERS is a filter
+  const active = Object.hasOwn(FILTERS, filter) ? FILTERS[filter] : FILTERS.all
 
   const count = (key: string) => cronWorkflows.filter(FILTERS[key].match).length
   const kpis = [

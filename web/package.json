@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --experimental-strip-types --no-warnings test/access.test.ts"
+    "test": "node --experimental-strip-types --no-warnings test/access.test.ts && node --experimental-strip-types --no-warnings test/exec.test.ts && node --experimental-strip-types --no-warnings test/screens.test.ts"
   },
   "dependencies": {
     "react": "^19.3.0",

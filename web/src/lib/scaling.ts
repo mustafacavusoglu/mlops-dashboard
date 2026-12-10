@@ -1,5 +1,6 @@
 import type { Model, ScalingEvent, ScalingHistory } from '../types'
 import { formatNumber, formatSeconds } from './format'
+import { replicaPods } from './status'
 
 /** Replica-hours become GPU-hours for a model with whole GPUs per replica. */
 export function capacityHours(model: Model, replicaHours: number) {
@@ -35,7 +36,7 @@ export function eventOutcome(e: ScalingEvent, now: number): { text: string; tone
 
 /** Why replicas are short now, from the live pods: the scheduler's message or a waiting container. */
 export function shortageCause(model: Model): string | undefined {
-  const pods = model.pods ?? []
+  const pods = replicaPods(model) ?? []
   const pending = pods.find((pod) => pod.unschedulable)
   if (pending) return `Pod yerleştirilemiyor: ${pending.unschedulable}`
   const waiting = pods.flatMap((pod) => pod.containerStates ?? []).find((state) => state.includes('Waiting'))

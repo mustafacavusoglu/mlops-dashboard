@@ -1,15 +1,13 @@
 // Package history reads from Thanos how many replicas each KEDA-scaled
 // workload was asked for and how many were available, and keeps the last week
 // in memory. A refresh asks only for what is new (two queries for all
-// workloads); a workload seen for the first time gets its week once.
+// workloads); a workload seen for the first time gets its week once, a day
+// per query.
 package history
 
 import (
-	"compress/gzip"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -19,13 +17,21 @@ import (
 	"time"
 
 	"monitor/internal/model"
+	"monitor/internal/thanos"
+	"monitor/internal/webui"
 )
 
 const (
 	Window   = 7 * 24 * time.Hour
 	Step     = time.Minute
-	Interval = 5 * time.Minute
+	Interval = time.Minute
 	overlap  = 10 * time.Minute // each refresh re-reads this much, so late scrapes land
+	// chunk is the longest range of one query: a slow Thanos has to answer a
+	// day, not a week, and a failed day is asked for again without the others.
+	chunk = 24 * time.Hour
+	// queryTimeout bounds one query. It is not UPSTREAM_TIMEOUT: a day of every
+	// workload takes longer than the registry and LiteLLM calls that one is set for.
+	queryTimeout = 30 * time.Second
 )
 
 // Workload is a Deployment KEDA scales.
@@ -35,24 +41,26 @@ func (w Workload) key() string { return w.Namespace + "/" + w.Deployment }
 
 type entry struct {
 	samples map[int64]sample
-	summary model.ScalingHistory
-	events  []model.ScalingEvent
-	sorted  []sample
+	// from..to (unix seconds) is the range read from Thanos so far. The week is
+	// read backwards from now, so from moves down to the window start.
+	from, to int64
+	summary  model.ScalingHistory
+	events   []model.ScalingEvent
+	sorted   []sample
 }
 
 type Source struct {
-	thanos    *thanos
+	thanos    *thanos.Client
 	workloads func() []Workload
 
-	mu        sync.RWMutex
-	entries   map[string]*entry
-	health    model.SourceHealth
-	lastFetch time.Time
+	mu      sync.RWMutex
+	entries map[string]*entry
+	health  model.SourceHealth
 }
 
-func NewSource(thanosURL string, timeout time.Duration, workloads func() []Workload) *Source {
+func NewSource(thanosURL string, workloads func() []Workload) *Source {
 	return &Source{
-		thanos:    newThanos(thanosURL, timeout),
+		thanos:    thanos.New(thanosURL, queryTimeout),
 		workloads: workloads,
 		entries:   make(map[string]*entry),
 		health:    model.SourceHealth{State: model.StateSyncing},
@@ -77,41 +85,55 @@ func (s *Source) Run(ctx context.Context) {
 
 func (s *Source) refresh(ctx context.Context, now time.Time) {
 	workloads := s.workloads()
-	s.mu.RLock()
-	var fresh, known []Workload
-	for _, w := range workloads {
-		if _, ok := s.entries[w.key()]; ok {
-			known = append(known, w)
-		} else {
-			fresh = append(fresh, w)
-		}
-	}
-	since := s.lastFetch
-	s.mu.RUnlock()
-
-	end := now.Truncate(Step)
-	updates := make(map[string]map[int64]sample)
+	end := now.Truncate(Step).Unix()
+	windowStart, day, late := end-int64(Window.Seconds()), int64(chunk.Seconds()), int64(overlap.Seconds())
 	var errs []string
-	fetch := func(group []Workload, start time.Time) {
-		if len(group) == 0 {
-			return
-		}
-		got, err := s.fetch(ctx, group, start, end)
+	// read asks for one range of a group; what it gets is kept even when a
+	// later range fails.
+	read := func(group []Workload, lo, hi int64) bool {
+		got, err := s.fetch(ctx, group, time.Unix(lo, 0), time.Unix(hi, 0))
 		if err != nil {
 			errs = append(errs, err.Error())
-			return
+			return false
 		}
-		// a workload Thanos has nothing for still counts as fetched, so it is
-		// not asked for its whole week again on every refresh
-		for _, w := range group {
-			updates[w.key()] = got[w.key()]
+		s.merge(group, got, lo, hi)
+		return true
+	}
+
+	// Head: what is new. Workloads read up to the same time share one pair of
+	// queries. A new workload, or one last read more than a chunk ago (Thanos
+	// was down), starts with the newest chunk.
+	heads := make(map[int64][]Workload)
+	s.mu.RLock()
+	for _, w := range workloads {
+		start := end - day
+		if e := s.entries[w.key()]; e != nil && e.to-late > start {
+			start = e.to - late
+		}
+		heads[start] = append(heads[start], w)
+	}
+	s.mu.RUnlock()
+	for start, group := range heads {
+		read(group, start, end)
+	}
+
+	// Tail: the rest of the week, backwards, a chunk per query. A group stops
+	// at its first failure and goes on from there at the next refresh.
+	tails := make(map[int64][]Workload)
+	s.mu.RLock()
+	for _, w := range workloads {
+		if e := s.entries[w.key()]; e != nil && e.from > windowStart {
+			tails[e.from] = append(tails[e.from], w)
 		}
 	}
-	fetch(fresh, end.Add(-Window))
-	if since.IsZero() || end.Sub(since) > Window {
-		since = end.Add(-Window)
+	s.mu.RUnlock()
+	for from, group := range tails {
+		for hi := from; hi > windowStart; hi = max(hi-day, windowStart) {
+			if !read(group, max(hi-day, windowStart), hi) {
+				break
+			}
+		}
 	}
-	fetch(known, since.Add(-overlap))
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -119,28 +141,17 @@ func (s *Source) refresh(ctx context.Context, now time.Time) {
 	for _, w := range workloads {
 		live[w.key()] = true
 	}
-	for key := range s.entries {
+	for key, e := range s.entries {
 		if !live[key] {
 			delete(s.entries, key)
-		}
-	}
-	cutoff := end.Add(-Window).Unix()
-	for key, samples := range updates {
-		e := s.entries[key]
-		if e == nil {
-			e = &entry{samples: make(map[int64]sample)}
-			s.entries[key] = e
-		}
-		for t, smp := range samples {
-			e.samples[t] = smp
-		}
-		for t := range e.samples {
-			if t < cutoff {
-				delete(e.samples, t)
-			}
+			continue
 		}
 		e.sorted = e.sorted[:0]
-		for _, smp := range e.samples {
+		for t, smp := range e.samples {
+			if t < windowStart {
+				delete(e.samples, t)
+				continue
+			}
 			e.sorted = append(e.sorted, smp)
 		}
 		sort.Slice(e.sorted, func(i, j int) bool { return e.sorted[i].t < e.sorted[j].t })
@@ -151,13 +162,54 @@ func (s *Source) refresh(ctx context.Context, now time.Time) {
 		log.Printf("history refresh failed: %s", s.health.Error)
 		return
 	}
-	s.lastFetch = end
 	s.health = model.SourceHealth{State: model.StateReady, LastSuccess: &now}
 }
 
-// fetch asks for target and available replicas of every workload in one
-// query each; the name regexes may match extra pairs, which are dropped.
+// merge stores what one query returned for lo..hi. A workload Thanos has
+// nothing for still gets its entry, so it is known as read (and empty).
+func (s *Source) merge(group []Workload, got map[string]map[int64]sample, lo, hi int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, w := range group {
+		e := s.entries[w.key()]
+		if e == nil {
+			e = &entry{samples: make(map[int64]sample), from: lo, to: hi}
+			s.entries[w.key()] = e
+		}
+		if lo > e.to || hi < e.from {
+			e.from, e.to = lo, hi // a gap: what is read so far starts over here
+		}
+		e.from, e.to = min(e.from, lo), max(e.to, hi)
+		for t, smp := range got[w.key()] {
+			e.samples[t] = smp
+		}
+	}
+}
+
+// maxBatch is how many workloads one query names, so the request line stays
+// small however many ScaledObjects the cluster holds.
+const maxBatch = 200
+
+// fetch reads the workloads in batches; one failing batch fails the read.
 func (s *Source) fetch(ctx context.Context, workloads []Workload, start, end time.Time) (map[string]map[int64]sample, error) {
+	out := make(map[string]map[int64]sample, len(workloads))
+	for len(workloads) > 0 {
+		n := min(len(workloads), maxBatch)
+		got, err := s.fetchBatch(ctx, workloads[:n], start, end)
+		if err != nil {
+			return nil, err
+		}
+		for key, samples := range got {
+			out[key] = samples
+		}
+		workloads = workloads[n:]
+	}
+	return out, nil
+}
+
+// fetchBatch asks for target and available replicas of a batch of workloads in
+// one query each; the name regexes may match extra pairs, which are dropped.
+func (s *Source) fetchBatch(ctx context.Context, workloads []Workload, start, end time.Time) (map[string]map[int64]sample, error) {
 	namespaces, deployments := make([]string, 0, len(workloads)), make([]string, 0, len(workloads))
 	wanted := make(map[string]bool, len(workloads))
 	for _, w := range workloads {
@@ -167,14 +219,18 @@ func (s *Source) fetch(ctx context.Context, workloads []Workload, start, end tim
 	}
 	selector := fmt.Sprintf(`{namespace=~%q,deployment=~%q}`, strings.Join(namespaces, "|"), strings.Join(deployments, "|"))
 	values := func(metric string) (map[string]map[int64]int64, error) {
-		result, err := s.thanos.queryRange(ctx, fmt.Sprintf("max by (namespace, deployment) (%s%s)", metric, selector), start, end, Step)
+		result, err := s.thanos.QueryRange(ctx, fmt.Sprintf("max by (namespace, deployment) (%s%s)", metric, selector), start, end, Step)
 		if err != nil {
 			return nil, err
 		}
 		out := make(map[string]map[int64]int64, len(result))
 		for _, r := range result {
-			if key := r.labels["namespace"] + "/" + r.labels["deployment"]; wanted[key] {
-				out[key] = r.values
+			if key := r.Labels["namespace"] + "/" + r.Labels["deployment"]; wanted[key] {
+				byTime := make(map[int64]int64, len(r.Points))
+				for _, p := range r.Points {
+					byTime[p.T] = int64(p.V + 0.5)
+				}
+				out[key] = byTime
 			}
 		}
 		return out, nil
@@ -207,23 +263,23 @@ func (s *Source) Health() model.SourceHealth {
 	return s.health
 }
 
-// Summary returns the analysis of one workload, if Thanos had data for it.
-func (s *Source) Summary(namespace, deployment string) *model.ScalingHistory {
+// Summary returns the analysis of one workload. read is true once Thanos was
+// asked for it: a nil summary then means Thanos has no series for it.
+func (s *Source) Summary(namespace, deployment string) (summary *model.ScalingHistory, read bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if e := s.entries[namespace+"/"+deployment]; e != nil && len(e.sorted) > 0 {
-		summary := e.summary
-		return &summary
+	e := s.entries[namespace+"/"+deployment]
+	if e == nil || len(e.sorted) == 0 {
+		return nil, e != nil
 	}
-	return nil
+	out := e.summary
+	return &out, true
 }
 
 // ServeHTTP answers GET /api/history?namespace=..&deployment=.. with one
 // workload's samples and events, from memory.
 func (s *Source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !webui.GetOnly(w, r) {
 		return
 	}
 	s.mu.RLock()
@@ -240,21 +296,5 @@ func (s *Source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no history for this workload", http.StatusNotFound)
 		return
 	}
-	writeJSON(w, r, detail)
-}
-
-func writeJSON(w http.ResponseWriter, r *http.Request, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Vary", "Accept-Encoding")
-	var out io.Writer = w
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		w.Header().Set("Content-Encoding", "gzip")
-		gz := gzip.NewWriter(w)
-		defer gz.Close()
-		out = gz
-	}
-	if err := json.NewEncoder(out).Encode(v); err != nil {
-		log.Printf("history response: %v", err)
-	}
+	webui.WriteJSON(w, r, detail)
 }

@@ -4,20 +4,26 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
 
+	"monitor/internal/azure"
 	"monitor/internal/cluster"
 	"monitor/internal/config"
 	"monitor/internal/dashboard"
 	"monitor/internal/history"
+	"monitor/internal/insight"
 	"monitor/internal/litellm"
 	"monitor/internal/projects"
 	"monitor/internal/registry"
+	"monitor/internal/screens"
+	"monitor/internal/thanos"
 	"monitor/internal/webui"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -25,9 +31,15 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck())
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal(err)
+	}
+	if strings.HasPrefix(cfg.LiteLLMURL, "http://") {
+		log.Printf("warning: LITELLM_URL is not https; the LiteLLM key is sent in clear text inside the cluster network")
 	}
 	clients, err := cluster.NewClients()
 	if err != nil {
@@ -35,6 +47,8 @@ func main() {
 	}
 
 	projectSource := projects.NewSource(cfg, nil)
+	// Shared screen definitions: a JSON file next to the project list (off when the path is empty).
+	screenSource := screens.NewSource(azure.New(cfg, nil).File, cfg.AzureScreensPath, cfg.ProjectRefreshInterval, cfg.CustomMetrics)
 	res := cfg.Resources
 	// Everything is watched cluster-wide with one informer per resource; only
 	// pods are watched per namespace, where CronWorkflows (last-run pods) and
@@ -59,16 +73,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go projectSource.Run(ctx)
+	go screenSource.Run(ctx)
 	go clusterWatcher.Run(ctx)
 	go podWatcher.Run(ctx)
 
 	// Scaling history from Thanos: the Deployments KEDA ScaledObjects scale.
 	var historySource *history.Source
 	if cfg.ThanosURL != "" {
-		historySource = history.NewSource(cfg.ThanosURL, cfg.UpstreamTimeout, func() []history.Workload {
+		historySource = history.NewSource(cfg.ThanosURL, func() []history.Workload {
 			var workloads []history.Workload
 			for _, so := range clusterWatcher.Snapshot().Objects[res.ScaledObjects] {
-				if target, _, _ := unstructured.NestedString(so.Object, "spec", "scaleTargetRef", "name"); target != "" {
+				target, _, _ := unstructured.NestedString(so.Object, "spec", "scaleTargetRef", "name")
+				// Only Deployments have kube_deployment_* metrics (kind "" is KEDA's default, a Deployment).
+				kind, _, _ := unstructured.NestedString(so.Object, "spec", "scaleTargetRef", "kind")
+				if target != "" && (kind == "" || kind == "Deployment") {
 					workloads = append(workloads, history.Workload{Namespace: so.GetNamespace(), Deployment: target})
 				}
 			}
@@ -90,6 +108,36 @@ func main() {
 	}
 	api.Handle("/api/dashboard", dashboard.NewHandler(sources, cfg))
 	api.Handle("/api/litellm", litellm.NewHandler(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout))
+	api.Handle("/api/screens", screenSource)
+	// Manager-view and custom-metric figures from Thanos, read on a fixed cadence
+	// and served from memory. Without THANOS_URL the route is absent (404), which
+	// the UI reads as "Thanos off".
+	if cfg.ThanosURL != "" {
+		insightSource := insight.NewSource(thanos.New(cfg.ThanosURL, cfg.UpstreamTimeout), cfg.Serving,
+			func() []insight.Workload {
+				// KServe names a model's Deployment "<name>-predictor", an LLMInferenceService's "<name>-kserve".
+				objects := clusterWatcher.Snapshot().Objects
+				var workloads []insight.Workload
+				for _, isvc := range objects[res.InferenceServices] {
+					workloads = append(workloads, insight.Workload{Namespace: isvc.GetNamespace(), Deployment: isvc.GetName() + "-predictor"})
+				}
+				for _, llmisvc := range objects[res.LLMInferenceServices] {
+					workloads = append(workloads, insight.Workload{Namespace: llmisvc.GetNamespace(), Deployment: llmisvc.GetName() + "-kserve"})
+				}
+				return workloads
+			},
+			func() []insight.CustomMetric {
+				// queries come only from the shared screens file, never from a request
+				metrics := screenSource.Snapshot().Metrics
+				custom := make([]insight.CustomMetric, 0, len(metrics))
+				for _, m := range metrics {
+					custom = append(custom, insight.CustomMetric{ID: m.ID, Query: m.Query, Label: m.Label, Trend: m.View == "trend"})
+				}
+				return custom
+			})
+		go insightSource.Run(ctx)
+		api.Handle("/api/insight", insightSource)
+	}
 	if historySource != nil {
 		api.Handle("/api/history", historySource)
 	}
@@ -97,6 +145,10 @@ func main() {
 		Addr:              cfg.HTTPAddr,
 		Handler:           webui.New(api, cfg.WebDir),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second, // requests have no body
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	go func() {
@@ -112,4 +164,27 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+}
+
+// healthcheck is the container probe ("/monitor healthcheck"): the server
+// listens on loopback only, behind the login proxy, so the kubelet cannot
+// reach /healthz itself and the image has no shell or curl.
+func healthcheck() int {
+	_, port, err := net.SplitHostPort(os.Getenv("HTTP_ADDR"))
+	if err != nil {
+		log.Printf("healthcheck: HTTP_ADDR: %v", err)
+		return 1
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://" + net.JoinHostPort("127.0.0.1", port) + "/healthz")
+	if err != nil {
+		log.Printf("healthcheck: %v", err)
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("healthcheck: HTTP %d", resp.StatusCode)
+		return 1
+	}
+	return 0
 }

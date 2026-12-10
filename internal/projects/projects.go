@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"monitor/internal/azure"
 	"monitor/internal/config"
 	"monitor/internal/model"
 )
@@ -36,7 +36,8 @@ func (s Snapshot) Namespaces() []string {
 }
 
 type Source struct {
-	client   *azureClient
+	client   *azure.Client
+	path     string
 	interval time.Duration
 
 	mu       sync.RWMutex
@@ -45,7 +46,8 @@ type Source struct {
 
 func NewSource(cfg config.Config, client *http.Client) *Source {
 	return &Source{
-		client:   newAzureClient(cfg, client),
+		client:   azure.New(cfg, client),
+		path:     cfg.AzureProjectsPath,
 		interval: cfg.ProjectRefreshInterval,
 		snapshot: Snapshot{Stale: true, Error: "waiting for first project refresh"},
 	}
@@ -72,7 +74,14 @@ func (s *Source) Snapshot() Snapshot {
 }
 
 func (s *Source) refresh(ctx context.Context) {
-	raw, err := s.client.projects(ctx)
+	var raw map[string]json.RawMessage
+	body, err := s.client.File(ctx, s.path)
+	if err == nil {
+		// "null" and arrays unmarshal into a nil map or fail: both are not a project list
+		if err = json.Unmarshal(body, &raw); err != nil || raw == nil {
+			err = fmt.Errorf("project JSON must be a top-level object")
+		}
+	}
 	if err != nil {
 		log.Printf("project source refresh failed: %v", err)
 		s.mu.Lock()
@@ -121,16 +130,4 @@ func parseProjects(raw map[string]json.RawMessage) ([]model.Project, []string) {
 		projects = append(projects, model.Project{Key: key, Namespace: namespace})
 	}
 	return projects, skipped
-}
-
-func readSecretFile(file string) (string, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return "", fmt.Errorf("read Azure token file: %w", err)
-	}
-	token := strings.TrimSpace(string(data))
-	if token == "" {
-		return "", fmt.Errorf("Azure token file is empty")
-	}
-	return token, nil
 }

@@ -1,16 +1,28 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createDemoDashboard, createDemoHistory } from './src/mock/demo.ts'
+import { createDemoInsight, createDemoScreens } from './src/mock/exec.ts'
 import { createDemoLitellm } from './src/mock/litellm.ts'
 
-/** Serves dummy data at /api/dashboard, /api/history and /api/litellm during `npm run dev` only. */
+/**
+ * `DEMO_THANOS=off npm run dev` shows the app as it is without THANOS_URL: no scaling history, no /api/insight.
+ * `DEMO_SCREENS=off` shows it without the central screens file.
+ */
+const thanosOff = process.env.DEMO_THANOS === 'off'
+
+/** Serves dummy data at /api/dashboard, /api/history, /api/insight, /api/screens and /api/litellm during `npm run dev` only. */
 const demoApi = (): Plugin => ({
   name: 'demo-api',
   apply: 'serve',
   configureServer(server) {
     server.middlewares.use('/api/dashboard', (_req, res) => {
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
-      res.end(JSON.stringify(createDemoDashboard(new Date())))
+      const dashboard = createDemoDashboard(new Date())
+      if (thanosOff) {
+        delete dashboard.sources.history
+        for (const model of dashboard.models) delete model.history
+      }
+      res.end(JSON.stringify(dashboard))
     })
     server.middlewares.use('/api/history', (req, res) => {
       const query = new URL(req.url ?? '', 'http://demo').searchParams
@@ -18,6 +30,15 @@ const demoApi = (): Plugin => ({
       res.statusCode = detail ? 200 : 404
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
       res.end(JSON.stringify(detail ?? { error: 'geçmiş yok' }))
+    })
+    server.middlewares.use('/api/insight', (_req, res) => {
+      res.statusCode = thanosOff ? 404 : 200
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.end(JSON.stringify(thanosOff ? { error: 'Thanos kapalı' } : createDemoInsight(new Date())))
+    })
+    server.middlewares.use('/api/screens', (_req, res) => {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.end(JSON.stringify(process.env.DEMO_SCREENS === 'off' ? { enabled: false, health: { state: 'ready' }, screens: [], metrics: [] } : createDemoScreens(new Date())))
     })
     server.middlewares.use('/api/litellm', (_req, res) => {
       res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -30,6 +51,5 @@ export default defineConfig({
   plugins: [react(), demoApi()],
   server: {
     port: 5173,
-    allowedHosts: true,
   },
 })

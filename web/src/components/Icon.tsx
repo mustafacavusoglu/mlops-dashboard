@@ -18,6 +18,11 @@ const PATHS = {
   users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7.5M22 21v-1a6 6 0 0 0-4-5.6',
   team: 'M12 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM5 22v-3a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v3M4 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM20 13a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   gateway: 'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M11 16v4',
+  gauge: 'M12 14l4-4M4.5 18a9 9 0 1 1 15 0',
+  activity: 'M3 12h4l3-8 4 16 3-8h4',
+  layout: 'M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5z',
+  plus: 'M12 5v14M5 12h14',
+  shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
 } as const
 
 export type IconName = keyof typeof PATHS

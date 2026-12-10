@@ -38,6 +38,9 @@ func AllNamespaces() []string { return []string{metav1.NamespaceAll} }
 type Snapshot struct {
 	Objects map[schema.GroupVersionResource][]*unstructured.Unstructured
 	Health  model.SourceHealth
+	// SyncedNamespaces holds the watched namespaces whose caches are filled:
+	// only there does "no object" mean there is none.
+	SyncedNamespaces map[string]bool
 }
 
 type namespaceWatch struct {
@@ -219,7 +222,7 @@ func (w *Watcher) newNamespaceWatch(parent context.Context, namespace string) *n
 			cache.Indexers{},
 		)
 		// Dropping bulky metadata keeps the cache small; the dashboard never reads it.
-		_ = informer.SetTransform(trimMetadata)
+		_ = informer.SetTransform(trim)
 		_ = informer.SetWatchErrorHandler(func(_ *cache.Reflector, err error) {
 			w.setWatchError(namespace, watch, gvr, err.Error())
 		})
@@ -234,12 +237,46 @@ func (w *Watcher) newNamespaceWatch(parent context.Context, namespace string) *n
 	return watch
 }
 
-func trimMetadata(obj any) (any, error) {
-	if object, ok := obj.(*unstructured.Unstructured); ok {
-		object.SetManagedFields(nil)
-		if annotations := object.GetAnnotations(); annotations[lastAppliedAnno] != "" {
-			delete(annotations, lastAppliedAnno)
-			object.SetAnnotations(annotations)
+// trim drops what the dashboard never reads before an object enters the
+// cache. That keeps memory flat on a large cluster and keeps data the
+// dashboard has no use for (container environment values, command lines, a
+// Workflow's templates and node tree) out of the process.
+func trim(obj any) (any, error) {
+	object, ok := obj.(*unstructured.Unstructured)
+	if !ok {
+		return obj, nil
+	}
+	object.SetManagedFields(nil)
+	if annotations := object.GetAnnotations(); annotations[lastAppliedAnno] != "" {
+		delete(annotations, lastAppliedAnno)
+		object.SetAnnotations(annotations)
+	}
+	switch object.GetKind() {
+	case "Workflow":
+		// a run is shown by its phase and times only
+		status, _ := object.Object["status"].(map[string]any)
+		kept := map[string]any{}
+		for _, field := range []string{"phase", "startedAt", "finishedAt"} {
+			if value, found := status[field]; found {
+				kept[field] = value
+			}
+		}
+		delete(object.Object, "spec")
+		object.Object["status"] = kept
+	case "Pod":
+		spec, _ := object.Object["spec"].(map[string]any)
+		for field := range spec {
+			switch field {
+			case "nodeName":
+			case "containers", "initContainers":
+				items, _ := spec[field].([]any)
+				for i, item := range items {
+					container, _ := item.(map[string]any)
+					items[i] = map[string]any{"name": container["name"], "image": container["image"], "resources": container["resources"]}
+				}
+			default:
+				delete(spec, field)
+			}
 		}
 	}
 	return obj, nil
@@ -277,8 +314,11 @@ func (w *Watcher) Snapshot() Snapshot {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	objects := make(map[schema.GroupVersionResource][]*unstructured.Unstructured, len(w.resources))
-	for _, watch := range w.watches {
+	syncedNamespaces := make(map[string]bool, len(w.watches))
+	for namespace, watch := range w.watches {
+		syncedNamespaces[namespace] = true
 		for gvr, informer := range watch.informers {
+			syncedNamespaces[namespace] = syncedNamespaces[namespace] && informer.HasSynced()
 			for _, item := range informer.GetStore().List() {
 				if object, ok := item.(*unstructured.Unstructured); ok {
 					objects[gvr] = append(objects[gvr], object)
@@ -301,7 +341,7 @@ func (w *Watcher) Snapshot() Snapshot {
 	case len(w.missing) > 0:
 		health.Error = "not served by the cluster, skipped: " + strings.Join(w.missing, ", ")
 	}
-	return Snapshot{Objects: objects, Health: health}
+	return Snapshot{Objects: objects, Health: health, SyncedNamespaces: syncedNamespaces}
 }
 
 // status must be called with w.mu held.

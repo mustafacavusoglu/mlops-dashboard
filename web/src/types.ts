@@ -18,6 +18,8 @@ export type Pod = {
   containerStates?: string[]
   /** Scheduler message for a pod it cannot place. */
   unschedulable?: string
+  /** Set on a pod that is not a replica of the model: "transformer", "explainer", "workload-worker", "router-scheduler"… */
+  component?: string
 }
 
 export type RunSummary = {
@@ -55,11 +57,21 @@ export type Model = {
   name: string
   kind: string
   type: ModelType
+  /** The ServingRuntime the spec names, else the one KServe selected (status). */
   runtime?: string
-  /** The named ServingRuntime does not exist in the namespace. */
+  /** The spec names no runtime: KServe selected it. */
+  runtimeAuto?: boolean
+  /** The runtime is a ClusterServingRuntime. */
+  runtimeCluster?: boolean
+  /** The spec names a ServingRuntime that does not exist. */
   runtimeMissing?: boolean
-  /** ServingRuntime (or LLMInferenceService) container images. */
+  /** The namespace's ServingRuntimes, when runtimeMissing. */
+  runtimesAvailable?: string[]
+  /** KServe's own reason for a model it cannot apply or load. */
+  failure?: string
+  /** Images of a running replica pod (imagesFromPods), else of the ServingRuntime / LLMInferenceService spec. */
   images?: string[]
+  imagesFromPods?: boolean
   modelFormat?: string
   storageUri?: string
   url?: string
@@ -71,7 +83,7 @@ export type Model = {
   gpu: number
   /** MIG slices per profile (e.g. "1g.5gb": 2), per replica. */
   mig?: Record<string, number>
-  /** InferenceService pods (label serving.kserve.io/inferenceservice). */
+  /** The model's pods. Absent: not known yet. Empty: the model has no pod (scaled to zero). */
   pods?: Pod[]
   createdAt?: string
   stateSince?: string
@@ -79,21 +91,35 @@ export type Model = {
   scaling?: Scaling
   /** Plan vs actual replicas of the scaled workload over the last week (Thanos). */
   history?: ScalingHistory
+  /** Thanos was asked and has no series for the Deployment. */
+  historyEmpty?: boolean
 }
 
 /** A KEDA ScaledObject; week[d][h] is the replica target at hour h of weekday d (0 = Monday). */
 export type Scaling = {
   name: string
-  /** The Deployment the ScaledObject scales. */
+  /** The workload the ScaledObject scales; targetKind is set when it is not a Deployment (no history then). */
   target: string
+  targetKind?: string
   minReplicas: number
   maxReplicas: number
   timezone?: string
   windows: { start: string; end: string; timezone?: string; desiredReplicas: number }[]
   otherTriggers?: string[]
   desiredNow: number
+  /** The cron target changed within the last few minutes: replicas may still be on their way. */
+  settling?: boolean
   week: number[][]
   error?: string
+  /** KEDA's status conditions; ready/active are absent while KEDA has reported none. */
+  ready?: boolean
+  active?: boolean
+  /** A trigger fails and KEDA holds the fallback replica count. */
+  fallback?: boolean
+  paused?: boolean
+  pausedReplicas?: number
+  /** KEDA's reason for not ready or fallback. */
+  message?: string
 }
 
 export type SourceHealth = {

@@ -47,11 +47,14 @@ export function analyze(rows: [number, number, number][]): { summary: ScalingHis
     ({ kind, at: iso(t), from, to, maxAvailable: 0, onTargetRatio: 0, missingReplicaHours: 0, extraReplicaHours: 0 })
   const closePeriod = () => { if (period) { if (periodTotal) period.onTargetRatio = periodOK / periodTotal; events.push(period) } }
   rows.forEach(([t, target, available], i) => {
-    if (i > 0 && target !== rows[i - 1][1]) {
+    const changed = i > 0 && target !== rows[i - 1][1]
+    const kind = changed && target < rows[i - 1][1] ? 'down' : 'up'
+    if (changed && period && !reached && period.kind === kind) period.to = target // a further step of the same scale event
+    else if (changed) {
       if (drop) { drop.end = iso(t); events.push(drop); drop = undefined }
       if (period) period.end = iso(t)
       closePeriod()
-      period = newEvent(target > rows[i - 1][1] ? 'up' : 'down', t, rows[i - 1][1], target)
+      period = newEvent(kind, t, rows[i - 1][1], target)
       reached = false; periodTotal = 0; periodOK = 0
     }
     const missing = Math.max(0, target - available) * hours, extra = Math.max(0, available - target) * hours

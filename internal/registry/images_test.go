@@ -90,10 +90,38 @@ func TestLookupChecksInBackgroundAndReusesCache(t *testing.T) {
 		`msg="registry image check cycle" references=2 started=2`,
 		`msg="registry image check request" method=GET url=` + absent,
 		`msg="registry image check result" url=` + absent + ` status=404 state=missing`,
-		`msg="registry image check cycle" references=2 started=0 cache_hits=2`,
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("logs missing %q:\n%s", want, output)
 		}
+	}
+	// a lookup served from the cache starts nothing and is not logged (one line per request otherwise)
+	if strings.Contains(output, "started=0") {
+		t.Errorf("a cache-only cycle was logged:\n%s", output)
+	}
+}
+
+// Security review F-13: an expired result of an image nobody uses any more leaves the cache.
+func TestCacheDropsExpiredUnusedImages(t *testing.T) {
+	checker := NewChecker(template, time.Millisecond, 8, time.Second)
+	var requests atomic.Int64
+	fakeRegistry(checker, &requests)
+	old := make([]string, 200)
+	for i := range old {
+		old[i] = checker.ManifestURL("tenant", "old-"+strings.Repeat("x", i%7)+string(rune('a'+i%26))+strings.Repeat("y", i/26))
+	}
+	checker.Lookup(context.Background(), old)
+	for _, url := range old {
+		waitForCache(t, checker, url)
+	}
+	time.Sleep(5 * time.Millisecond) // past the TTL
+	current := checker.ManifestURL("tenant", "exists")
+	checker.Lookup(context.Background(), []string{current})
+	waitForCache(t, checker, current)
+	checker.mu.Lock()
+	size := len(checker.cache)
+	checker.mu.Unlock()
+	if size != 1 {
+		t.Fatalf("cache holds %d entries, want only the image still in use", size)
 	}
 }

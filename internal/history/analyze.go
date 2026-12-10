@@ -15,6 +15,9 @@ type sample struct {
 // analyze walks samples (sorted, one per step) once. A target change opens a
 // scale-up or scale-down that is "reached" when available replicas meet it; a
 // later fall below an unchanged target is a drop. Gaps count as one step.
+// A target that moves again in the same direction before it was reached is
+// still the same scale event (KEDA activates 0→1 before the HPA asks for N,
+// and the HPA may step up): it runs from the first change to the final target.
 func analyze(samples []sample, step time.Duration) (model.ScalingHistory, []model.ScalingEvent) {
 	var summary model.ScalingHistory
 	if len(samples) == 0 {
@@ -36,7 +39,14 @@ func analyze(samples []sample, step time.Duration) (model.ScalingHistory, []mode
 		}
 	}
 	for i, s := range samples {
-		if i > 0 && s.target != samples[i-1].target {
+		changed := i > 0 && s.target != samples[i-1].target
+		kind := "up"
+		if changed && s.target < samples[i-1].target {
+			kind = "down"
+		}
+		if changed && period != nil && !reached && period.Kind == kind {
+			period.To = s.target // a further step of the scale event still under way
+		} else if changed {
 			end := at(s.t)
 			if drop != nil {
 				drop.End = &end
@@ -47,10 +57,6 @@ func analyze(samples []sample, step time.Duration) (model.ScalingHistory, []mode
 				period.End = &end
 			}
 			closePeriod()
-			kind := "up"
-			if s.target < samples[i-1].target {
-				kind = "down"
-			}
 			period = &model.ScalingEvent{Kind: kind, At: end, From: samples[i-1].target, To: s.target}
 			reached, periodTotal, periodOK = false, 0, 0
 		}

@@ -1,0 +1,69 @@
+import type { ReactNode } from 'react'
+import type { Navigate } from '../lib/useRoute'
+import type { Litellm } from '../litellm/access'
+import type { CronWorkflow, DashboardResponse, Model, ModelType, Project } from '../types'
+import type { Scope } from './figures'
+import type { Insight, TrendPoint } from './types'
+import type { WidgetOptions, Width } from './validate'
+
+export type WidgetGroup = 'Genel' | 'Kapasite' | 'Kullanım' | 'Güvenilirlik' | 'Batch' | 'LiteLLM' | 'Özel metrik'
+export const WIDGET_GROUPS: WidgetGroup[] = ['Genel', 'Kapasite', 'Kullanım', 'Güvenilirlik', 'Batch', 'LiteLLM', 'Özel metrik']
+
+/** Where a widget's data comes from: the cluster snapshot (always there), Thanos or LiteLLM (each may be off). */
+export type WidgetSource = 'cluster' | 'thanos' | 'litellm'
+export const SOURCE_LABEL: Record<WidgetSource, string> = { cluster: 'Küme', thanos: 'Thanos', litellm: 'LiteLLM' }
+
+export type OptionName = 'type' | 'limit' | 'range' | 'metric' | 'view'
+
+/** A custom metric defined centrally (GET /api/screens); its values arrive with /api/insight. */
+export type MetricDef = { id: string; title: string; unit?: string; view: 'kpi' | 'table' | 'trend' }
+
+/** Everything a widget may read. Lists are already narrowed to the screen's namespaces. */
+export type WidgetContext = {
+  models: Model[]; cronWorkflows: CronWorkflow[]; projects: Project[]
+  dashboard: DashboardResponse
+  inScope: Scope
+  /** The screen shows only some namespaces, so cluster-wide figures say they are cluster-wide. */
+  scoped: boolean
+  /** Thanos figures; undefined while loading or when Thanos is off. */
+  insight?: Insight
+  insightOff: boolean
+  lite: { data: Litellm | null; error: string }
+  /** LiteLLM is not configured on the server. */
+  liteOff: boolean
+  metrics: MetricDef[]
+  now: number
+  navigate: Navigate
+}
+
+export type Widget = {
+  /** Stable: screens refer to a widget by this id. */
+  id: string
+  title: string
+  /** One sentence: what it shows. */
+  description: string
+  group: WidgetGroup
+  source: WidgetSource
+  /** Natural width; a screen may override it. Consecutive `kpi` widgets share one row. */
+  width: Width
+  options?: OptionName[]
+  /** Natural width when it depends on the options (a custom metric shown as one value is a KPI). */
+  widthFor?: (ctx: WidgetContext, options: WidgetOptions) => Width
+  render: (ctx: WidgetContext, options: WidgetOptions) => ReactNode
+}
+
+const TYPES: ModelType[] = ['llm', 'ml', 'custom']
+
+/** Option `type`: one model type, or undefined for all. */
+export const optType = (options: WidgetOptions) => TYPES.find((type) => type === options.type)
+
+/** Option `limit`: rows to show, 1-100. */
+export const optLimit = (options: WidgetOptions, fallback: number) =>
+  typeof options.limit === 'number' && options.limit >= 1 ? Math.min(100, Math.floor(options.limit)) : fallback
+
+/** Option `range`: the last 24 hours of an hourly trend instead of the whole week. */
+export const optRange = (options: WidgetOptions, points: TrendPoint[] = []) => (options.range === 'day' ? points.slice(-25) : points)
+export const rangeLabel = (options: WidgetOptions) => (options.range === 'day' ? 'son 24 saat' : 'son 7 gün')
+
+/** " · küme geneli" on figures that do not follow the screen's namespaces. */
+export const clusterWide = (ctx: WidgetContext) => (ctx.scoped ? ' · küme geneli' : '')

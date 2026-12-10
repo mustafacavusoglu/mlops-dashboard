@@ -34,7 +34,7 @@ export function Keys({ lite, filter, navigate }: { lite: Litellm; filter: string
   ]
 
   const columns: Column<Key>[] = [
-    { key: 'name', header: 'Anahtar', sortValue: (k) => k.label, render: (k) => <div className="name-cell"><strong>{k.label}</strong><small>{k.key_name}</small></div> },
+    { key: 'name', header: 'Anahtar', sortValue: (k) => k.label, render: (k) => <div className="name-cell"><strong>{k.label}</strong></div> },
     { key: 'team', header: 'Takım', sortValue: (k) => teamName(k.team_id) ?? '', render: (k) => teamName(k.team_id) ?? <span className="muted">—</span> },
     { key: 'user', header: 'Kullanıcı', sortValue: (k) => userName(k.user_id) ?? '', render: (k) => userName(k.user_id) ?? <span className="muted">—</span>, secondary: true },
     { key: 'access', header: 'Model erişimi', sortValue: (k) => (k.access === 'all' ? 1e9 : k.access.size), render: (k) => <AccessCell access={k.access} /> },
@@ -46,7 +46,7 @@ export function Keys({ lite, filter, navigate }: { lite: Litellm; filter: string
 
   return <ListPage title="Anahtarlar" subtitle="Sanal anahtarlar, etkin model erişimleri ve etiketleri" rows={lite.keys} filters={filters} columns={columns}
     rowKey={(k) => k.token} filter={filter} navigate={navigate} empty="Bu filtrelerle eşleşen anahtar yok." initialSort={{ key: 'name', direction: 1 }}
-    search={(k) => [k.label, k.key_name, k.token, teamName(k.team_id), userName(k.user_id), ...k.tags]}
+    search={(k) => [k.label, teamName(k.team_id), userName(k.user_id), ...k.tags]}
     detail={(k) => <DetailList items={[
       ['Etkin model erişimi', <AccessCell key="a" access={k.access} layout="wrap" />, 'wide'],
       ['Anahtarın model listesi', <ModelList key="m" models={k.models} empty="Boş (takımdan / sahibinden gelir)" />, 'wide'],
@@ -60,6 +60,5 @@ export function Keys({ lite, filter, navigate }: { lite: Litellm; filter: string
       ['Son kullanım', formatDateTime(k.last_active ?? undefined)],
       ['Oluşturan', k.created_by],
       ['Oluşturulma', formatDateTime(k.created_at)],
-      ['Token hash', <code key="t">{k.token}</code>],
     ]} />} />
 }

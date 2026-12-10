@@ -2,6 +2,7 @@ package batch
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,5 +74,19 @@ func TestProjectImagesReadsEveryImageFieldWithTheNamespace(t *testing.T) {
 	// Parameter values are not image fields; an untagged image has no ID; busybox lacks the namespace.
 	if want := []string{"sha256:abc", "a1b2c3d"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("image IDs = %v, want %v", got, want)
+	}
+}
+
+// Security review F-14: only a tag or digest becomes part of a registry URL.
+func TestProjectImagesIgnoresIDsThatAreNotTagsOrDigests(t *testing.T) {
+	spec := map[string]any{"templates": []any{
+		map[string]any{"container": map[string]any{"image": "registry/mlops/app-proje:.."}},
+		map[string]any{"container": map[string]any{"image": "registry/mlops/app-proje:a b"}},
+		map[string]any{"container": map[string]any{"image": "registry/mlops/app-proje:v1.2-rc_3"}},
+		map[string]any{"container": map[string]any{"image": "registry/mlops/app-proje@sha256:" + strings.Repeat("a", 64)}},
+	}}
+	images := projectImages(spec, "proje")
+	if len(images) != 2 || images[0].ImageID != "v1.2-rc_3" || !strings.HasPrefix(images[1].ImageID, "sha256:") {
+		t.Fatalf("images = %+v", images)
 	}
 }

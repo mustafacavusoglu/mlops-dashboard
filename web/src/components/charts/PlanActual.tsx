@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { axisTicks } from '../../lib/format'
 import { eventOutcome } from '../../lib/scaling'
 import { useTip } from '../../lib/useTip'
 import type { ScalingEvent } from '../../types'
@@ -30,7 +31,7 @@ export function PlanActual({ samples, events, from, to, now }: { samples: Sample
 
   const shown = samples.filter(([t]) => t * 1000 >= from && t * 1000 <= to)
   if (!shown.length) return <p className="chart-empty">Bu aralıkta veri yok.</p>
-  const top = Math.max(1, ...shown.map(([, target, available]) => Math.max(target, available)))
+  const top = shown.reduce((highest, [, target, available]) => Math.max(highest, target, available), 1) // not Math.max(...array): a week of minutes is long
   const plotW = width - PAD.left - PAD.right
   const plotH = H - PAD.top - PAD.bottom
   const x = (ms: number) => PAD.left + ((ms - from) / (to - from)) * plotW
@@ -76,7 +77,7 @@ export function PlanActual({ samples, events, from, to, now }: { samples: Sample
 
   return <div ref={box} className="plan-actual">
     <svg width={width} height={H} role="img" aria-label="Hedef ve sağlıklı replika">
-      {Array.from({ length: top + 1 }, (_, v) => <g key={v}>
+      {axisTicks(top).map((v) => <g key={v}>
         <line x1={PAD.left} x2={width - PAD.right} y1={y(v)} y2={y(v)} className="pa-grid" />
         <text x={PAD.left - 8} y={y(v) + 4} textAnchor="end" className="pa-axis">{v}</text>
       </g>)}

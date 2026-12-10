@@ -31,7 +31,7 @@ func fakeLiteLLM(t *testing.T) (*httptest.Server, func() []string) {
 			n := map[int]int{1: 100, 2: 100, 3: 50}[page]
 			keys := make([]map[string]int, n)
 			for i := range keys {
-				keys[i] = map[string]int{"i": (page-1)*100 + i}
+				keys[i] = map[string]int{"spend": (page-1)*100 + i}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys, "total_pages": 3})
 		case "/v2/team/list":
@@ -73,14 +73,14 @@ func TestSnapshot(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Keys) != 250 || got.Keys[249]["i"] != 249 {
+	if len(got.Keys) != 250 || got.Keys[249]["spend"] != 249 {
 		t.Fatalf("pagination: %d keys", len(got.Keys))
 	}
 	if len(got.Teams) != 1 || len(got.Tags) != 1 || len(got.Models) != 1 {
 		t.Fatalf("lists: teams %d tags %d models %d", len(got.Teams), len(got.Tags), len(got.Models))
 	}
-	// one failing list is reported, not fatal
-	if len(got.Users) != 0 || !strings.Contains(got.Errors["users"], "Enterprise only") {
+	// one failing list is reported with its status, not fatal; LiteLLM's error text stays on the server
+	if len(got.Users) != 0 || !strings.Contains(got.Errors["users"], "HTTP 403") || strings.Contains(body, "Enterprise only") {
 		t.Fatalf("users error = %q", got.Errors["users"])
 	}
 	// an optional list this LiteLLM lacks (404) is empty, not an error

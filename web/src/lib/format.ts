@@ -56,3 +56,12 @@ export function matchesQuery(query: string, ...fields: (string | undefined)[]) {
   const needle = query.trim().toLocaleLowerCase(LOCALE)
   return !needle || fields.some((field) => field?.toLocaleLowerCase(LOCALE).includes(needle))
 }
+
+/** A link target only when it is a plain http(s) URL; cluster data is never trusted as an href. */
+export const httpHref = (url?: string) => (url && /^https?:\/\//i.test(url) ? url : undefined)
+
+/** At most about `max` whole-number axis ticks from 0 to top, whatever the replica count. */
+export function axisTicks(top: number, max = 8) {
+  const step = Math.max(1, Math.ceil(top / max))
+  return Array.from({ length: Math.floor(top / step) + 1 }, (_, i) => i * step)
+}

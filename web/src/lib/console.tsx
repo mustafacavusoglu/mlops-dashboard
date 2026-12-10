@@ -9,7 +9,8 @@ type CoreKind = 'Pod' | 'Project'
 
 /** OpenShift console URL of a resource, or undefined when it cannot be linked. */
 export function consoleHref(console: Console, kind: string, namespace: string, name = ''): string | undefined {
-  if (!console.url) return undefined
+  // the address is server configuration, still only an https one becomes a link
+  if (!/^https:\/\//i.test(console.url)) return undefined
   const ns = encodeURIComponent(namespace)
   if (kind === 'Project') return `${console.url}/k8s/cluster/projects/${ns}`
   const ref = kind === 'Pod' ? 'pods' : console.refs[kind]

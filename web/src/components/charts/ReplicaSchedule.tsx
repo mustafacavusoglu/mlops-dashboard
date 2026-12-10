@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { axisTicks } from '../../lib/format'
 import { useTip } from '../../lib/useTip'
 import type { Scaling } from '../../types'
 
@@ -26,7 +27,7 @@ export function ReplicaSchedule({ scaling, healthy }: { scaling: Scaling; health
   const [day, setDay] = useState(now.day)
   const tip = useTip()
   const hours = scaling.week[day] ?? []
-  const top = Math.max(1, ...scaling.week.flat(), healthy ?? 0)
+  const top = scaling.week.flat().reduce((highest, n) => Math.max(highest, n), Math.max(1, healthy ?? 0))
   const today = day === now.day
   const pct = (n: number) => `${(n / top) * 100}%`
 
@@ -36,9 +37,9 @@ export function ReplicaSchedule({ scaling, healthy }: { scaling: Scaling; health
         className={i === day ? 'active' : ''} onClick={() => setDay(i)}>{label}{i === now.day ? ' · bugün' : ''}</button>)}
     </div>
     <div className="replica-plot">
-      <div className="replica-axis">{Array.from({ length: top + 1 }, (_, n) => <span key={n} style={{ bottom: pct(n) }}>{n}</span>)}</div>
+      <div className="replica-axis">{axisTicks(top).map((n) => <span key={n} style={{ bottom: pct(n) }}>{n}</span>)}</div>
       <div className="replica-bars">
-        {Array.from({ length: top + 1 }, (_, n) => <span key={n} className="replica-grid" style={{ bottom: pct(n) }} />)}
+        {axisTicks(top).map((n) => <span key={n} className="replica-grid" style={{ bottom: pct(n) }} />)}
         {hours.map((n, h) => {
           const current = today && h === now.hour
           const label = `${DAYS[day]} ${String(h).padStart(2, '0')}:00–${String(h + 1).padStart(2, '0')}:00`

@@ -1,0 +1,197 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Litellm } from '../litellm/access'
+import type { DashboardResponse } from '../types'
+import type { Insight } from './types'
+import { ALL_NAMESPACES, NO_FILTER, type Navigate } from '../lib/useRoute'
+import { Catalog } from './Catalog'
+import { BUILTIN_SCREENS, KIND_LABEL, PERSONAL_PREFIX, type ScreenKind } from './screens'
+import { ScreenView } from './ScreenView'
+import type { Screens } from './useScreens'
+import { AUDIENCES, freeScreenId, LIMITS, validateScreen, type Audience, type Screen } from './validate'
+import type { WidgetContext } from './widget'
+
+export const AUDIENCE_LABEL: Record<Audience, string> = { manager: 'Yönetici', mlops: 'MLOps' }
+export const EDIT = 'edit'
+
+/** Whether any screen of any kind already uses the id. */
+export const idTaken = (screens: Screens) => (id: string) =>
+  [...BUILTIN_SCREENS, ...screens.shared.screens, ...screens.personal].some((screen) => screen.id === id)
+
+/** The screen's JSON, to copy into the central file or another browser. */
+function ExportDialog({ screen, onClose }: { screen: Screen; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [copied, setCopied] = useState(false)
+  const json = JSON.stringify(screen, null, 2)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(json); setCopied(true) } catch { /* no clipboard access: the text can be selected by hand */ }
+  }
+  return <dialog ref={dialog} className="dialog" aria-labelledby="export-title" onClose={onClose}>
+    <header className="dialog-header">
+      <div><h2 id="export-title">Dışa aktar</h2><p className="muted">Bu JSON “Yeni ekran → İçe aktar” ile başka bir tarayıcıya alınır. MLOps ekibi merkezi dosyaya eklerse ekran herkes için Ortak olur.</p></div>
+      <button type="button" className="text-button" onClick={onClose}>Kapat</button>
+    </header>
+    <textarea className="code-area" readOnly rows={16} value={json} aria-label="Ekran JSON’u" onFocus={(event) => event.currentTarget.select()} />
+    <button type="button" className="button" onClick={() => void copy()}>{copied ? 'Kopyalandı ✓' : 'Kopyala'}</button>
+  </dialog>
+}
+
+/** Title, description, audience and fixed namespaces of the screen being edited. */
+function ScreenForm({ draft, namespaces, onChange }: { draft: Screen; namespaces: string[]; onChange: (draft: Screen) => void }) {
+  const [pick, setPick] = useState('')
+  const fixed = draft.namespaces ?? []
+  const add = () => {
+    const name = pick.trim()
+    if (name && !fixed.includes(name) && fixed.length < LIMITS.namespaces) onChange({ ...draft, namespaces: [...fixed, name] })
+    setPick('')
+  }
+  return <div className="panel screen-form">
+    <label>Başlık<input className="select" maxLength={LIMITS.title} value={draft.title} onChange={(event) => onChange({ ...draft, title: event.target.value })} /></label>
+    <label>Kimin için
+      <select className="select" value={draft.audience} onChange={(event) => onChange({ ...draft, audience: event.target.value as Audience })}>
+        {AUDIENCES.map((audience) => <option key={audience} value={audience}>{AUDIENCE_LABEL[audience]} görünümü</option>)}
+      </select>
+    </label>
+    <label className="wide">Açıklama<input className="select" maxLength={LIMITS.description} value={draft.description ?? ''} placeholder="Bu ekran neyi gösteriyor?"
+      onChange={(event) => onChange({ ...draft, description: event.target.value || undefined })} /></label>
+    <div className="wide">
+      <label htmlFor="screen-ns">Sabit namespace’ler <small className="muted">(boşsa ekran üstteki namespace seçimini izler)</small></label>
+      <div className="chip-list wrap">
+        {fixed.map((name) => <button key={name} type="button" className="chip" aria-label={`${name} namespace’ini kaldır`}
+          onClick={() => onChange({ ...draft, namespaces: fixed.length > 1 ? fixed.filter((item) => item !== name) : undefined })}>{name} ✕</button>)}
+        <input id="screen-ns" className="select" list="screen-ns-list" placeholder="namespace ekle" value={pick} onChange={(event) => setPick(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
+        <datalist id="screen-ns-list">{namespaces.filter((name) => !fixed.includes(name)).map((name) => <option key={name} value={name} />)}</datalist>
+        <button type="button" className="text-button" onClick={add}>Ekle</button>
+      </div>
+    </div>
+  </div>
+}
+
+/** What the app hands a screen: the snapshot, the picked namespace and the optional sources. */
+export type ScreenData = {
+  dashboard: DashboardResponse; namespace: string
+  insight?: Insight; insightOff: boolean
+  lite: { data: Litellm | null; error: string }; liteOff: boolean
+}
+
+/**
+ * One screen with its bar: what kind it is, and what can be done with it.
+ * Hazır and Ortak screens are read-only and can be copied; a Kişisel screen
+ * can be edited, exported and deleted. `filter === 'edit'` in the route is edit mode.
+ */
+export function ScreenPage({ screen, kind, data, filter, screens, navigate }: {
+  screen: Screen; kind: ScreenKind; data: ScreenData; filter: string; screens: Screens; navigate: Navigate
+}) {
+  const editing = kind === 'personal' && filter === EDIT
+  const [draft, setDraft] = useState(screen)
+  const fixed = (editing ? draft : screen).namespaces
+  const ctx = useMemo<WidgetContext>(() => {
+    const { dashboard, namespace } = data
+    const inScope = fixed?.length ? (name: string) => fixed.includes(name) : (name: string) => namespace === ALL_NAMESPACES || name === namespace
+    const scoped = <T extends { namespace: string }>(items: T[]) => items.filter((item) => inScope(item.namespace))
+    return {
+      ...data, inScope, scoped: !!fixed?.length || namespace !== ALL_NAMESPACES, metrics: screens.shared.metrics, navigate,
+      models: scoped(dashboard.models), cronWorkflows: scoped(dashboard.cronWorkflows), projects: scoped(dashboard.projects),
+      now: Date.parse(dashboard.generatedAt),
+    }
+  }, [data, fixed, screens.shared.metrics, navigate])
+  const [dialog, setDialog] = useState<'catalog' | 'export' | null>(null)
+  const [errors, setErrors] = useState<string[]>([])
+  // entering edit mode (or opening another screen) starts from what is saved
+  useEffect(() => { setDraft(screen); setErrors([]) }, [screen.id, editing]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const open = (target: Screen, edit: boolean) => navigate({ page: 'screen', screen: PERSONAL_PREFIX + target.id, filter: edit ? EDIT : NO_FILTER })
+  const copy = () => {
+    const title = `${screen.title} (kopya)`.slice(0, LIMITS.title)
+    const mine: Screen = { ...screen, id: freeScreenId(title, idTaken(screens)), title }
+    if (screens.save(mine)) open(mine, true)
+  }
+  const save = () => {
+    const checked = validateScreen(draft)
+    if (!checked.screen) return setErrors(checked.errors)
+    if (screens.save(checked.screen)) open(checked.screen, false)
+  }
+  const remove = () => {
+    if (!window.confirm(`“${screen.title}” ekranı silinsin mi? Bu işlem geri alınamaz.`)) return
+    screens.remove(screen.id)
+    navigate({ page: screen.audience === 'manager' ? 'exec' : 'overview', namespace: ALL_NAMESPACES })
+  }
+  const shown = editing ? draft : screen
+
+  return <div className="page">
+    <div className="screen-bar">
+      <span className={`badge tone-${kind === 'personal' ? 'info' : 'neutral'}`}>{KIND_LABEL[kind]}</span>
+      <span className="muted screen-note">
+        {kind === 'builtin' ? 'Uygulamayla gelen ekran' : kind === 'shared' ? 'MLOps ekibinin herkesle paylaştığı ekran' : 'Yalnız bu tarayıcıda saklanır'}
+        {shown.namespaces?.length ? ` · sabit namespace: ${shown.namespaces.join(', ')}` : ''}
+      </span>
+      <span className="screen-actions">
+        {editing ? <>
+          <button type="button" className="button" onClick={() => setDialog('catalog')} disabled={draft.widgets.length >= LIMITS.widgets}>+ Kart ekle</button>
+          <button type="button" className="button primary" onClick={save}>Kaydet</button>
+          <button type="button" className="text-button" onClick={() => open(screen, false)}>Vazgeç</button>
+        </> : <>
+          {kind === 'personal'
+            ? <button type="button" className="button" onClick={() => open(screen, true)}>Düzenle</button>
+            : <button type="button" className="button" onClick={copy}>Kopyala ve düzenle</button>}
+          <button type="button" className="text-button" onClick={() => setDialog('export')}>Dışa aktar</button>
+          {kind === 'personal' ? <button type="button" className="text-button danger" onClick={remove}>Sil</button> : null}
+        </>}
+      </span>
+    </div>
+    {errors.length ? <div className="notice" role="alert">Kaydedilemedi: <ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul></div> : null}
+    {editing ? <ScreenForm draft={draft} namespaces={data.dashboard.namespaces} onChange={setDraft} /> : null}
+    <ScreenView widgets={shown.widgets} ctx={ctx} onChange={editing ? (widgets) => setDraft({ ...draft, widgets }) : undefined} />
+    {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
+      onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}
+    {dialog === 'export' ? <ExportDialog screen={screen} onClose={() => setDialog(null)} /> : null}
+  </div>
+}
+
+/** "+ Yeni ekran": start an empty personal screen, or bring one in as JSON. */
+export function NewScreen({ audience, screens, navigate }: { audience: Audience; screens: Screens; navigate: Navigate }) {
+  const [title, setTitle] = useState('')
+  const [target, setTarget] = useState(audience)
+  const [json, setJson] = useState('')
+  const [errors, setErrors] = useState<string[]>([])
+  const open = (screen: Screen, edit: boolean) => {
+    if (screens.save(screen)) navigate({ page: 'screen', screen: PERSONAL_PREFIX + screen.id, filter: edit ? EDIT : NO_FILTER })
+  }
+  const create = () => {
+    const name = title.trim() || 'Yeni ekran'
+    open({ id: freeScreenId(name, idTaken(screens)), title: name.slice(0, LIMITS.title), audience: target, widgets: [] }, true)
+  }
+  const load = () => {
+    let parsed: unknown
+    try { parsed = JSON.parse(json) } catch { return setErrors(['Metin geçerli bir JSON değil.']) }
+    const checked = validateScreen(parsed)
+    if (!checked.screen) return setErrors(checked.errors)
+    // an id already in use gets a free one, so nothing is overwritten
+    const taken = idTaken(screens)
+    open(taken(checked.screen.id) ? { ...checked.screen, id: freeScreenId(checked.screen.title, taken) } : checked.screen, false)
+  }
+  return <div className="page">
+    <div className="grid-2">
+      <section className="panel">
+        <header className="panel-header"><div><h2>Boş ekran</h2><p>Kartları kataloğdan seçerek kendi ekranınızı kurun. Ekran yalnız bu tarayıcıda saklanır.</p></div></header>
+        <div className="screen-form plain">
+          <label className="wide">Başlık<input className="select" maxLength={LIMITS.title} value={title} placeholder="Yeni ekran" onChange={(event) => setTitle(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') create() }} /></label>
+          <label>Kimin için
+            <select className="select" value={target} onChange={(event) => setTarget(event.target.value as Audience)}>
+              {AUDIENCES.map((item) => <option key={item} value={item}>{AUDIENCE_LABEL[item]} görünümü</option>)}
+            </select>
+          </label>
+        </div>
+        <button type="button" className="button primary" onClick={create}>Oluştur ve düzenle</button>
+      </section>
+      <section className="panel">
+        <header className="panel-header"><div><h2>İçe aktar</h2><p>Başka bir tarayıcıdan “Dışa aktar” ile alınan ekran JSON’unu yapıştırın. Yalnız kart kimlikleri ve ayarları okunur.</p></div></header>
+        <textarea className="code-area" rows={8} value={json} aria-label="Ekran JSON’u" placeholder='{ "id": "…", "title": "…", "audience": "mlops", "widgets": [] }' onChange={(event) => setJson(event.target.value)} />
+        {errors.length ? <div className="notice" role="alert">İçe aktarılamadı: <ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul></div> : null}
+        <button type="button" className="button" onClick={load} disabled={!json.trim()}>İçe aktar</button>
+      </section>
+    </div>
+  </div>
+}

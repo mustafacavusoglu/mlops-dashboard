@@ -33,7 +33,8 @@ const columns: Column<Project>[] = [
 /** Every project from the project JSON next to what the cluster holds, so gaps are visible. */
 export function Projects({ projects, namespace, filter, navigate }: { projects: Project[]; namespace: string; filter: string; navigate: Navigate }) {
   const [query, setQuery] = useState('')
-  const active = FILTERS[filter] ?? FILTERS.all
+  // the filter key comes from the URL: only an own key of FILTERS is a filter
+  const active = Object.hasOwn(FILTERS, filter) ? FILTERS[filter] : FILTERS.all
   const kpis = [
     { key: 'all', label: 'Proje', value: projects.length, sub: 'Proje JSON’undan' },
     { key: 'cron', label: 'CronWorkflow’u olan', value: projects.filter(FILTERS.cron.match).length },

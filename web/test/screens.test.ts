@@ -1,0 +1,95 @@
+// Run: npm test  (node strips the types; no test framework needed)
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { BUILTIN_SCREENS, resolveScreen } from '../src/exec/screens.ts'
+import { freeScreenId, validateScreen, validScreenId } from '../src/exec/validate.ts'
+import { createDemoScreens } from '../src/mock/exec.ts'
+
+const base = { id: 'gpu-ozeti', title: 'GPU özeti', audience: 'manager', widgets: [{ widget: 'kpi-gpu-total' }] }
+const ok = (input: unknown) => { const { screen, errors } = validateScreen(input); assert.deepEqual(errors, []); return screen! }
+const bad = (input: unknown, field: string) => {
+  const { screen, errors } = validateScreen(input)
+  assert.equal(screen, undefined, `${field}: must be rejected`)
+  assert.ok(errors.some((error) => error.startsWith(field)), `${field}: expected an error about it, got ${JSON.stringify(errors)}`)
+}
+
+assert.deepEqual(ok(base), base)
+
+// only the known fields survive: a screen cannot carry HTML, a URL or a query
+assert.deepEqual(ok({ ...base, html: '<script>alert(1)</script>', query: 'up', widgets: [{ widget: 'kpi-gpu-total', href: 'javascript:alert(1)', render: 'x' }] }), base)
+// an unknown widget id is kept (rendered as a placeholder), a malformed one is not
+assert.equal(ok({ ...base, widgets: [{ widget: 'card-from-the-future' }] }).widgets[0].widget, 'card-from-the-future')
+bad({ ...base, widgets: [{ widget: '<img src=x onerror=alert(1)>' }] }, 'widgets[0].widget')
+bad({ ...base, widgets: [{ widget: 'a'.repeat(41) }] }, 'widgets[0].widget')
+
+bad('[]', 'Ekran')
+bad([base], 'Ekran')
+for (const id of ['Exec', 'a b', '-x', '', 'a'.repeat(41), 'exec', 'overview', 'screen', '../etc', '__proto__', 7]) bad({ ...base, id }, 'id')
+assert.ok(validScreenId('a') && validScreenId('a'.repeat(40)) && validScreenId('exec-2'))
+bad({ ...base, title: '   ' }, 'title')
+bad({ ...base, title: 'x'.repeat(61) }, 'title')
+assert.equal(ok({ ...base, title: '  Başlık  ' }).title, 'Başlık')
+bad({ ...base, description: 'x'.repeat(201) }, 'description')
+bad({ ...base, description: 5 }, 'description')
+bad({ ...base, audience: 'admin' }, 'audience')
+
+assert.deepEqual(ok({ ...base, namespaces: ['rag-platform', 'rag-platform', 'a'] }).namespaces, ['rag-platform', 'a'])
+assert.equal(ok({ ...base, namespaces: [] }).namespaces, undefined)
+for (const namespaces of [['Bad_NS'], ['a/b'], ['-a'], [''], 'rag', Array.from({ length: 51 }, (_, i) => `ns-${i}`)]) bad({ ...base, namespaces }, 'namespaces')
+
+bad({ ...base, widgets: Array.from({ length: 41 }, () => ({ widget: 'problems' })) }, 'widgets')
+bad({ ...base, widgets: 'problems' }, 'widgets')
+bad({ ...base, widgets: [{ widget: 'problems', width: 'huge' }] }, 'widgets[0].width')
+assert.deepEqual(ok({ ...base, widgets: [{ widget: 'problems', width: 'full', options: { limit: 5, type: 'llm', view: 'kpi' } }] }).widgets[0],
+  { widget: 'problems', width: 'full', options: { limit: 5, type: 'llm', view: 'kpi' } })
+for (const options of [
+  { nested: { a: 1 } }, { list: [1] }, { text: 'x'.repeat(101) }, { n: Infinity }, { n: null }, { 'bad key': 1 }, { __proto__x: 1 }, [1],
+  Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`k${i}`, i])),
+]) bad({ ...base, widgets: [{ widget: 'problems', options }] }, 'widgets[0].options')
+// "__proto__" as an own key (as JSON.parse makes it) is refused, not merged into the object
+bad(JSON.parse('{"id":"x","title":"t","audience":"mlops","widgets":[{"widget":"problems","options":{"__proto__":{"polluted":true}}}]}'), 'widgets[0].options')
+assert.equal(({} as Record<string, unknown>).polluted, undefined)
+
+// ids: derived from the title, never a page name, never one in use
+assert.equal(freeScreenId('GPU Özeti (İç Ağ)', () => false), 'gpu-ozeti-ic-ag')
+assert.equal(freeScreenId('Exec', () => false), 'exec-2')
+assert.equal(freeScreenId('???', (id) => id === 'ekran'), 'ekran-2')
+
+// the built-in screens are valid screens (apart from their reserved ids) and name cards that exist
+const cards = new Set<string>()
+for (const file of readdirSync(new URL('../src/exec/widgets/', import.meta.url))) {
+  for (const [, id] of readFileSync(new URL(`../src/exec/widgets/${file}`, import.meta.url), 'utf8').matchAll(/^\s+id: '([a-z0-9-]+)'/gm)) {
+    assert.ok(!cards.has(id), `card id ${id} is defined twice`)
+    cards.add(id)
+  }
+}
+assert.ok(cards.size > 30, `expected the whole catalog, found ${cards.size} cards`)
+const shared = createDemoScreens(new Date('2026-12-09T09:30:00Z')).screens
+for (const screen of [...BUILTIN_SCREENS.map((s) => ({ ...s, id: `${s.id}-copy` })), ...shared]) {
+  ok(screen)
+  for (const item of screen.widgets) assert.ok(cards.has(item.widget) || item.widget === 'future-card', `${screen.id}: unknown card ${item.widget}`)
+}
+for (const screen of BUILTIN_SCREENS) assert.equal(validScreenId(screen.id), false, 'a built-in id stays reserved')
+
+// route → screen: a personal "~id" never resolves to a shared screen of the same id
+const mine = [{ ...shared[0], title: 'Benimki' }]
+assert.equal(resolveScreen('screen', 'llm-operasyon', shared, mine)?.kind, 'shared')
+assert.equal(resolveScreen('screen', '~llm-operasyon', shared, mine)?.screen.title, 'Benimki')
+assert.equal(resolveScreen('exec-capacity', '', shared, mine)?.kind, 'builtin')
+assert.equal(resolveScreen('screen', 'exec', shared, mine), undefined)
+assert.equal(resolveScreen('screen', '~nope', shared, mine), undefined)
+
+console.log('screens.test: ok')
+
+// security review: only the catalog's option names, no control or bidi characters in text, bounded key listing
+bad({ ...base, widgets: [{ widget: 'problems', options: { constructor: 1 } }] }, 'widgets[0].options')
+bad({ ...base, widgets: [{ widget: 'problems', options: { compact: true } }] }, 'widgets[0].options')
+bad({ ...base, title: 'Kapasite\u202Etxe.exe' }, 'title')
+bad({ ...base, title: 'iki\nsatır' }, 'title')
+{
+  const huge: Record<string, number> = {}
+  for (let i = 0; i < 200_000; i++) huge[`k${i}`] = i
+  const started = performance.now()
+  bad({ ...base, widgets: [{ widget: 'problems', options: huge }] }, 'widgets[0].options')
+  assert.ok(performance.now() - started < 200, 'a huge options object must be refused without listing it')
+}
