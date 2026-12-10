@@ -291,7 +291,7 @@ Nesne adları aynı olduğu için aynı `oc apply` mevcut kurulumu yerinde günc
 Geri dönüş (eski sürüme):
 
 ```sh
-git show e88256a:deploy/openshift.yaml > /tmp/openshift-0.0.37.yaml
+git show v0.0.37:deploy/openshift.yaml > /tmp/openshift-0.0.37.yaml
 oc process -f /tmp/openshift-0.0.37.yaml --param-file=deploy/params.prod.env --ignore-unknown-parameters=true \
   -p IMAGE=<registry>/monitor:0.0.37 | oc apply -f -
 oc delete networkpolicy/mlops-dashboard secret/mlops-dashboard-proxy -n mlops-apps

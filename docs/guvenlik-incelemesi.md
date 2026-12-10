@@ -8,7 +8,7 @@
 
 | Tur | Hedef | Sonuç |
 |---|---|---|
-| 1 | Yayındaki sürüm (0.0.37, `e88256a`) | 2 yüksek, 7 orta, 12 düşük/bilgi bulgu (F-01 … F-20). |
+| 1 | Yayındaki sürüm (0.0.37, `v0.0.37` etiketi) | 2 yüksek, 7 orta, 12 düşük/bilgi bulgu (F-01 … F-20). |
 | 2 | Düzeltmeler ve yeni kod (yönetici görünümü, ekranlar, özel metrikler) | Önceki bulguların durumu doğrulandı; 9 yeni bulgu (N-01 … N-09), en yükseği orta. |
 | 4 | Yetki yönetimi (viewer ve editör rolleri, yetki dosyası), üç tur | İlk tasarımda 1 yüksek, 1 orta bulgu (R-01, R-02); ikisi de giderildi. |
 | 5 | Batch tabloları: proje `values.yaml` dosyalarının okunması ve dosyadaki imaj kimliğinin Nexus kontrolü; ardından düzeltmelerin bağımsız doğrulaması | 1 yüksek, 3 orta, 11 düşük/bilgi bulgu (V-01 … V-15). Doğrulamada 11’i kapalı, 4’ü kısmen kapalı bulundu ve 5 ek madde çıktı; bunlar da giderildi, biri (V-06’nın bir kısmı) kabul edildi. |
