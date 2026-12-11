@@ -28,7 +28,7 @@ parameters:
     value: mlops-dashboard
   - name: IMAGE
     description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
-    value: mustafa12/monitor:0.0.41
+    value: mustafa12/monitor:0.0.42
   - name: IMAGE_PULL_POLICY
     description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent
@@ -132,11 +132,11 @@ parameters:
   - name: MIG_RESOURCE_PREFIX
     value: nvidia.com/mig-
   - name: GPU_FULL_NAME
-    description: How a whole GPU (GPU_RESOURCE_NAME) is called on screen, e.g. GH200.
-    value: GPU
+    description: How a whole GPU (GPU_RESOURCE_NAME) is called on screen.
+    value: GH200
   - name: GPU_SHOWN_PROFILES
-    description: Comma list of the MIG profiles shown, e.g. 1g.20gb,2g.20gb,4g.40gb. Empty shows all.
-    value: ""
+    description: Comma list of the MIG profiles shown. Empty shows all.
+    value: 1g.20gb,2g.20gb,4g.40gb
   - name: MANAGER_SHOW_PROBLEMS
     description: on or off. Off hides problems in the manager view (no problem list, no problem counts, no problem badge); the MLOps view is unchanged.
     value: "on"

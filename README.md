@@ -267,13 +267,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.41 docker://registry.example.com/mlops/monitor:0.0.41
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.41
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.42 docker://registry.example.com/mlops/monitor:0.0.42
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.42
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.41 registry.example.com/mlops/monitor:0.0.41 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.42 registry.example.com/mlops/monitor:0.0.42 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.41 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.42 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -446,7 +446,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.41` | Bu Template. Dönem raporu (haftalık, iki haftalık, aylık, yıllık; batch satırı, LLM isteği ve token, LiteLLM harcaması, GPU kullanımı), Öne Çıkanlar, sayfaların görsel ve PDF olarak indirilmesi. Template rapor için bir PVC (`<APP_NAME>-report`, varsayılan `10Gi`) oluşturur ve Deployment’ı `Recreate` ile günceller; yeni anahtarlar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) isteğe bağlıdır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:829ad04d9064564e493aadd980e108403f7386323ece3bc946fc46a35cdc568e` |
+| `0.0.42` | Bu Template. Sayılar (istek, token, satır, harcama) zaman içinde sütun grafikle, seviyeler (GPU kullanımı) çizgiyle gösterilir. `GPU_FULL_NAME` varsayılanı `GH200`, `GPU_SHOWN_PROFILES` varsayılanı `1g.20gb,2g.20gb,4g.40gb`. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0042` |
+| `0.0.41` | Bu Template ile çalışır (çizgi grafikler). Dönem raporu (haftalık, iki haftalık, aylık, yıllık; batch satırı, LLM isteği ve token, LiteLLM harcaması, GPU kullanımı), Öne Çıkanlar, sayfaların görsel ve PDF olarak indirilmesi. Template rapor için bir PVC (`<APP_NAME>-report`, varsayılan `10Gi`) oluşturur ve Deployment’ı `Recreate` ile günceller; yeni anahtarlar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) isteğe bağlıdır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:829ad04d9064564e493aadd980e108403f7386323ece3bc946fc46a35cdc568e` |
 | `0.0.40` | Bu Template ile çalışır (dönem raporunu göstermez, yeni anahtarları okumaz). Batch tabloları CronWorkflow spec’inden; ekip ve ortamlar `values.yaml` dallarından; batch metrikleri, GPU profilleri, gruplu ekranlar. Yeni anahtarlar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) isteğe bağlıdır; zorunlu `REGISTRY_CHECK_METHOD` 0.0.39’dan beri vardır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:f4c948352e95f5dc2bb4d21c7cfec31d4e4cb1ee21a09b28e9b61b0ddf973caa` |
 | `0.0.39` | Bu Template ile çalışır (yeni anahtarları okumaz). Yetki, yetki dosyasındaki OpenShift gruplarıyla. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:dc7a85a5800ff525a604a2b7719af86ef371685afb96095cdce1d31522e2d816` |
 | `0.0.38` ve öncesi | Bu Template ile çalışmaz: pod hazır olmaz. Bu bilerek böyledir; eski imaj yetki dosyasını tanımaz ve herkese açık kalırdı. |
@@ -547,7 +548,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.41` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.42` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |
@@ -555,8 +556,8 @@ Sık değiştirilen diğerleri:
 | `AZURE_VALUES_REPO_URL_TEMPLATE` | (boş) | Proje depoları (`…/_git/{namespace}`); projelerin ekibi ve ortamları. Boşsa kapalıdır. |
 | `AZURE_VALUES_BRANCH` | `main` | Bu cluster’ın ortamının dalı (ör. `UAT`). |
 | `AZURE_VALUES_OTHER_BRANCHES` | (boş) | Diğer ortamların dalları, virgülle (ör. `PROD,PROD2`). |
-| `GPU_FULL_NAME` | `GPU` | Tam GPU’nun ekrandaki adı (ör. `GH200`). |
-| `GPU_SHOWN_PROFILES` | (boş) | Gösterilen MIG profilleri (ör. `1g.20gb,2g.20gb,4g.40gb`); boşsa hepsi. |
+| `GPU_FULL_NAME` | `GH200` | Tam GPU’nun ekrandaki adı. |
+| `GPU_SHOWN_PROFILES` | `1g.20gb,2g.20gb,4g.40gb` | Gösterilen MIG profilleri; boşsa hepsi. |
 | `BATCH_METRICS_NAMESPACE` | (boş) | Batch metrik exporter’ının namespace’i; verilirse yalnızca oradaki seriler okunur. |
 | `REPORT_TIMEZONE` | `Europe/Istanbul` | Dönem raporunun günlerini sayan saat dilimi; boşsa UTC. |
 | `REPORT_STORAGE_SIZE` | `10Gi` | Dönem raporunun diskinin (`<APP_NAME>-report` PVC) boyutu. Gerekli, çünkü aylık rakamlar pod yeniden başlasa da kalmalıdır; Template diski her kurulumda oluşturur. Dosya en çok 16 MiB’tır, olağan boyutu çok daha küçüktür; 10Gi, kurumun storage class’larının verdiği olağan en küçük boyuttur ve bol pay bırakır. |

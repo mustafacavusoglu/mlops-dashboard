@@ -10,6 +10,8 @@ import { compact, DASH } from '../parts'
 import { METRIC_TEXT, PeriodTiles } from '../period'
 import { isAverage, localDay, modelName, periodView, readChoice, type Metric, type Named, type PeriodView } from '../report'
 import { TrendChart } from '../TrendChart'
+import { ColumnChart } from '../ColumnChart'
+import type { TrendPoint } from '../types'
 import { optLimit, type Widget, type WidgetContext } from '../widget'
 
 /** The period the route picks, from the report; undefined while it loads. */
@@ -36,7 +38,6 @@ function usePicked(view: PeriodView | undefined, metrics: Metric[]) {
   return { available, metric: available.includes(picked) ? picked : available[0], setPicked }
 }
 
-const monthLabel = new Intl.DateTimeFormat('tr-TR', { month: 'long' })
 
 /** Which models a period card is about: its metrics, name and colour. */
 type PeriodKind = { metrics: Metric[]; name: string; color: string; tag: Kind }
@@ -54,10 +55,16 @@ function PeriodTrend({ ctx, kind }: { ctx: WidgetContext; kind: PeriodKind }) {
     actions={<MetricPicker metrics={available} value={metric!} onChange={setPicked} />}>
     {!view || !metric || !text ? pending(ctx)
       : view.year
-        ? <StackedBars noun="" format={text.format} empty="Bu yıl için veri yok." series={[{ key: 'v', label: text.short, color: kind.color }]}
-            rows={view.months.filter((m) => m.totals[metric] !== undefined).map((m): BarRow => ({ key: m.month, label: monthLabel.format(localDay(`${m.month}-01`)) + (m.complete ? '' : ' (sürüyor)'), values: { v: m.totals[metric]! } }))} />
-        : <TrendChart daily height={300} label={text.label} format={text.format} max={average ? 100 : undefined}
-            series={[{ key: metric, label: text.short, color: kind.color, points: view.days.filter((d) => d[metric] !== undefined).map((d) => [localDay(d.date).getTime() / 1000, d[metric]!]) }]} />}
+        ? <ColumnChart bucket="month" label={text.label} format={text.format} color={kind.color} max={average ? 100 : undefined}
+            points={view.months.filter((m) => m.totals[metric] !== undefined).map((m): TrendPoint => [localDay(`${m.month}-01`).getTime() / 1000, m.totals[metric]!])}
+            note={(i) => (view.months.filter((m) => m.totals[metric] !== undefined)[i]?.complete ? undefined : 'ay sürüyor')} />
+        : average
+          // a level over time: a line, on a 0-100 axis
+          ? <TrendChart daily height={260} label={text.label} format={text.format} max={100}
+              series={[{ key: metric, label: text.short, color: kind.color, points: view.days.filter((d) => d[metric] !== undefined).map((d) => [localDay(d.date).getTime() / 1000, d[metric]!]) }]} />
+          // a count per day: one column a day
+          : <ColumnChart bucket="day" label={text.label} format={text.format} color={kind.color}
+              points={view.days.filter((d) => d[metric] !== undefined).map((d): TrendPoint => [localDay(d.date).getTime() / 1000, d[metric]!])} />}
   </Panel>
 }
 

@@ -8,7 +8,7 @@ import { formatNumber } from '../../lib/format'
 import { HIGH_ERROR_RATE, SLOW_QUEUE_S } from '../Engine'
 import { KV_CACHE_FULL, usage } from '../figures'
 import { compact, DASH, KpiTile, latency, NoData, pct } from '../parts'
-import { TrendChart } from '../TrendChart'
+import { ColumnChart } from '../ColumnChart'
 import type { ModelUsage, TrendPoint } from '../types'
 import { clusterWide, optLimit, optRange, rangeLabel, type Widget, type WidgetContext } from '../widget'
 import type { WidgetOptions } from '../validate'
@@ -45,7 +45,8 @@ const engineColumns: Column<ModelUsage>[] = [
 
 const trendPanel = (ctx: WidgetContext, options: WidgetOptions, title: string, subtitle: string, label: string, points?: TrendPoint[]) =>
   <Panel title={<><KindTag kind="llm" />{`${title} · ${rangeLabel(options)}`}</>} subtitle={`${subtitle}${clusterWide(ctx)}`}>
-    {points ? <TrendChart label={title} format={compact} series={[{ key: label, label, color: 'var(--series-llm)', points: optRange(options, points) }]} />
+    {/* a count per hour: one column an hour */}
+    {points ? <ColumnChart bucket="hour" label={label} format={compact} color="var(--series-llm)" points={optRange(options, points)} />
       : <NoData off={ctx.insightOff} pending={!ctx.insight} />}
   </Panel>
 
