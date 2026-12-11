@@ -3,7 +3,7 @@ import type { Litellm } from '../litellm/access'
 import type { DashboardResponse } from '../types'
 import type { Insight } from './types'
 import { periodView, readChoice, type ReportResponse } from './report'
-import { PeriodBlock } from './period'
+import { PeriodBlock, periodLabel } from './period'
 import { Download, NO_EXPORT } from './Download'
 import { ALL_NAMESPACES, NO_FILTER, type Navigate } from '../lib/useRoute'
 import { Catalog } from './Catalog'
@@ -191,7 +191,8 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate, canE
   const shown = editing ? draft : screen
   const pageRef = useRef<HTMLDivElement>(null)
   const hasReport = shownWidgets.some((item) => findWidget(item.widget)?.source === 'report') && !data.reportOff
-  const period = hasReport && data.report ? periodView(data.report, readChoice(filter))?.title : undefined
+  const view = hasReport && data.report ? periodView(data.report, readChoice(filter)) : undefined
+  const period = view ? periodLabel(view) : undefined
 
   return <div className="page" ref={pageRef}>
     <div className={`screen-bar ${NO_EXPORT}`}>
@@ -230,7 +231,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate, canE
       // the dates stay in an export, the buttons do not
       ? <PeriodBlock report={data.report} filter={filter} navigate={navigate} switchClass={NO_EXPORT} /> : null}
     {/* an export shows the filters only when some are chosen: they say what the figures cover */}
-    {bar.views.length ? <div className={Object.values(bar.sel).some((v) => v.length) ? undefined : NO_EXPORT}><MultiFilter views={bar.views} selection={bar.sel} onChange={(next) => navigate({ filter: encodeSelection(filter, PAGE_FILTERS, next) })} /></div> : null}
+    {bar.views.length ? <div {...(Object.values(bar.sel).some((v) => v.length) ? { 'data-export-head': '' } : { className: NO_EXPORT })}><MultiFilter views={bar.views} selection={bar.sel} onChange={(next) => navigate({ filter: encodeSelection(filter, PAGE_FILTERS, next) })} /></div> : null}
     <ScreenView widgets={shown.widgets} ctx={ctx} onChange={editing ? (widgets) => setDraft({ ...draft, widgets }) : undefined} />
     {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
       onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}

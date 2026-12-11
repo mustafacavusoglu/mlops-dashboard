@@ -54,11 +54,15 @@ const GPU_TILES: Metric[] = ['gpuUtilization', 'gpuAllocation']
 /** One tile per headline metric of the period, each with its change. */
 export function PeriodTiles({ view }: { view: PeriodView }) {
   return <div className="kpi-row">
-    {[...TILES, ...GPU_TILES.filter((metric) => view.current[metric] !== undefined)].map((metric) => {
+    {[...TILES, ...GPU_TILES.filter((metric) => view.known.includes(metric))].map((metric) => {
       const value = view.current[metric]
+      // the report has the metric on other days: nothing in this period (a monthly batch job in a week without its run)
+      const quiet = value === undefined && view.known.includes(metric)
       return <KpiTile key={metric} label={<><KindTag kind={METRIC_KIND[metric]} />{`${METRIC_TEXT[metric].label} · ${view.title.toLocaleLowerCase('tr-TR')}`}</>}
-        value={value === undefined ? DASH : METRIC_TEXT[metric].format(value)}
-        sub={value === undefined ? 'kaynak bağlı değil ya da veri yok' : <Change metric={metric} view={view} />} />
+        // an average has no zero to show: 0 % would claim idle GPUs
+        value={value !== undefined ? METRIC_TEXT[metric].format(value) : quiet && !isAverage(metric) ? METRIC_TEXT[metric].format(0) : DASH}
+        sub={quiet ? (metric === 'rows' ? 'bu dönemde tahmin yok' : 'bu dönemde veri yok')
+          : value === undefined ? 'kaynak bağlı değil' : <Change metric={metric} view={view} />} />
     })}
   </div>
 }
@@ -72,6 +76,14 @@ function span(from: string, to: string) {
   const start = a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear() ? String(a.getDate())
     : a.getFullYear() === b.getFullYear() ? dayMonth.format(a) : dayMonthYear.format(a)
   return `${start} – ${dayMonthYear.format(b)}`
+}
+
+/** The period and its dates in one line, for a downloaded page's header: "Son 7 gün · 5 – 11 Aralık 2026". */
+export function periodLabel(view: PeriodView): string {
+  if (view.range) return `${view.title} · ${span(view.range.from, view.range.to)}`
+  if (!view.months.length) return view.title
+  const first = monthName.format(localDay(`${view.months[0].month}-01`)), last = monthName.format(localDay(`${view.months.at(-1)!.month}-01`))
+  return `${view.title} · ${first === last ? first : `${first} – ${last}`}`
 }
 
 /**

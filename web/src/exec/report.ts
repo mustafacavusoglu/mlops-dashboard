@@ -84,6 +84,8 @@ export type PeriodView = {
   days: Day[]
   /** Year: its months, oldest first. */
   months: Month[]
+  /** The metrics the report has on any day, month or period: one of these absent from `current` had no data in this period (0), not no source. */
+  known: Metric[]
   /** Rolling: the dates the period and the one it is compared with cover (local, inclusive). */
   range?: { from: string; to: string; previousFrom: string; previousTo: string }
 }
@@ -115,6 +117,11 @@ export function mergeNamed(lists: Named[][]): Named[] {
   return [...sums].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
 }
 
+/** The metrics the report has anywhere: a source that is connected, whether or not the picked period has its data. */
+export const knownMetrics = (report: ReportResponse): Metric[] => METRICS.filter((metric) =>
+  report.periods.some((p) => p.current[metric] !== undefined || p.previous[metric] !== undefined)
+  || report.days.some((d) => d[metric] !== undefined) || report.months.some((m) => m.totals[metric] !== undefined))
+
 /** A month's weight for an average: the days its mean covers (its days with data when the server does not say). */
 const monthWeight = (months: Month[]) => (i: number, metric: Metric) => months[i].averageDays?.[metric] ?? months[i].days
 
@@ -134,7 +141,7 @@ export function yearView(report: ReportResponse, year: string): PeriodView {
   }
   return {
     choice: year, year: true, title: `${year} yılı`, prose: `${year} yılında`, against: `${Number(year) - 1} yılına göre`,
-    current: sumTotals(months.map((m) => m.totals), monthWeight(months)), previous, byModel, days: [], months,
+    current: sumTotals(months.map((m) => m.totals), monthWeight(months)), previous, byModel, days: [], months, known: knownMetrics(report),
   }
 }
 
@@ -157,7 +164,7 @@ export function periodView(report: ReportResponse, choice: string): PeriodView |
     choice: period.id, year: false, title: `Son ${n} gün`, prose: `Son ${n} günde`, against: `önceki ${n} güne göre`,
     range: { from: period.from, to: period.to, previousFrom: shift(period.from, -n), previousTo: shift(period.from, -1) },
     current: period.current, previous, byModel: period.byModel,
-    days: report.days.filter((d) => d.date >= period.from && d.date <= period.to), months: [],
+    days: report.days.filter((d) => d.date >= period.from && d.date <= period.to), months: [], known: knownMetrics(report),
   }
 }
 

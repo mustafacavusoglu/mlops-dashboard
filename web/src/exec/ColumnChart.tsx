@@ -50,10 +50,11 @@ export function ColumnChart({ points, bucket, format, label, color, height = 260
   }, [])
 
   if (!points.length) return <p className="chart-empty">Bu dönem için veri yok.</p>
-  const pad = { left: 44, right: 8, top: 10, bottom: 24 }
   let highest = 0
   for (const [, v] of points) highest = Math.max(highest, v)
   const top = max ?? niceMax(highest)
+  // room for the longest axis label ("1,5 milyon"), about 6.5 px a character at 11 px
+  const pad = { left: Math.max(44, 14 + Math.ceil(Math.max(...[0, top / 2, top].map((v) => format(v).length)) * 6.5)), right: 8, top: 10, bottom: 24 }
   const plotW = Math.max(10, width - pad.left - pad.right), plotH = height - pad.top - pad.bottom
   const step = plotW / points.length
   const gap = step > 6 ? Math.min(step * 0.3, 8) : 1

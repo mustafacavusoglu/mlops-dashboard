@@ -516,7 +516,8 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
 .notice ul { margin: 4px 0 0; padding-left: 18px; }
 @media (max-width: 860px) { .screen-form { grid-template-columns: 1fr; } .edit-actions { margin-left: 0; } }
 /* a half-width card with no neighbour takes the whole row */
-.screen-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+.screen-grid > :last-child:nth-child(odd), .screen-grid > .widget-slot:last-child:nth-child(odd) > * { grid-column: 1 / -1; }
+.widget-slot { display: contents; }
 
 /* A signed-in user who is in neither access group */
 .no-access { max-width: 520px; margin: 18vh auto 0; padding: 0 24px; text-align: center; }
@@ -743,6 +744,19 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .download-error { color: var(--critical-ink); }
 /* a page being drawn for "İndir": no scroll bars in the picture */
 .exporting, .exporting * { scrollbar-width: none; }
+/* one topic's cards, copied out of sight to be drawn (exportPage.ts); its width is set to the page's */
+.export-sheet { position: fixed; top: 0; left: -30000px; padding: 0; background: #fff; pointer-events: none; }
+/* controls are not part of a report: pickers, pagers, "Tümünü gör" */
+.export-sheet .no-export, .export-sheet .segmented, .export-sheet .pager .button, .export-sheet .more-button, .export-sheet .panel-actions > .text-button { display: none !important; }
+/* a KPI tile taken out of its row keeps a tile's width */
+.export-sheet .kpi-row { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.export-topics { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; padding: 0; border: 0; }
+.export-topics legend, .export-format legend { margin-bottom: 6px; font-weight: 600; font-size: 13px; }
+.export-topics label, .export-format label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.export-format { display: flex; gap: 18px; flex-wrap: wrap; margin: 0 0 16px; padding: 0; border: 0; }
+.export-format legend { width: 100%; }
+.export-dialog { width: min(440px, calc(100vw - 32px)); }
+.export-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 /* kinds (KindTag.tsx): a small square in the kind's colour and a muted label, like the inventory legend.
    Only LLM and batch are entities with a series colour; LiteLLM spend is LLM traffic; GPU and platform stay neutral. */

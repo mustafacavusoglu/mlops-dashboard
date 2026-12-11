@@ -21,8 +21,8 @@ const pending = (ctx: WidgetContext) => <p className="chart-empty">{ctx.report ?
 /** The report adds up the whole platform; a screen narrowed to some namespaces says so. */
 const platformWide = (ctx: WidgetContext) => (ctx.scoped ? ' · platform geneli' : '')
 
-/** The metrics the period has, among those a card can switch between. */
-const present = (view: PeriodView, metrics: Metric[]) => metrics.filter((m) => view.current[m] !== undefined)
+/** The metrics the report has (an empty period draws as "no data in this period"), among those a card can switch between. */
+const present = (view: PeriodView, metrics: Metric[]) => metrics.filter((m) => view.current[m] !== undefined || view.known.includes(m))
 
 /** Segmented buttons that pick one metric inside a card. */
 function MetricPicker({ metrics, value, onChange }: { metrics: Metric[]; value: Metric; onChange: (m: Metric) => void }) {
@@ -55,6 +55,7 @@ function PeriodTrend({ ctx, kind }: { ctx: WidgetContext; kind: PeriodKind }) {
     subtitle={`${text ? text.label : 'Dönem içinde'}${view?.year ? (average ? ', aylık ortalama' : ', ay ay') : (average ? ', günlük ortalama' : ', gün gün')}${platformWide(ctx)}`}
     actions={<MetricPicker metrics={available} value={metric!} onChange={setPicked} />}>
     {!view || !metric || !text ? pending(ctx)
+      : view.current[metric] === undefined ? <p className="chart-empty">{metric === 'rows' ? 'Bu dönemde tahmin yok.' : 'Bu dönemde veri yok.'}</p>
       : view.year
         ? <ColumnChart bucket="month" label={text.label} format={text.format} color={kind.color} max={average ? 100 : undefined}
             points={view.months.filter((m) => m.totals[metric] !== undefined).map((m): TrendPoint => [localDay(`${m.month}-01`).getTime() / 1000, m.totals[metric]!])}
@@ -82,7 +83,7 @@ function PeriodModels({ ctx, kind }: { ctx: WidgetContext; kind: PeriodKind }) {
   const list = (metric && view?.byModel[metric]) || []
   const text = metric && METRIC_TEXT[metric]
   return <Panel title={<><KindTag kind={kind.tag} />{`${kind.name} · model başına${view ? ` · ${view.title.toLocaleLowerCase('tr-TR')}` : ''}`}</>}
-    subtitle={view && metric && text ? `${text.label} · toplam ${text.format(view.current[metric]!)} · ${list.length} model${platformWide(ctx)}` : 'Model başına'}
+    subtitle={view && metric && text ? `${text.label} · toplam ${text.format(view.current[metric] ?? 0)} · ${list.length} model${platformWide(ctx)}` : 'Model başına'}
     actions={<MetricPicker metrics={available} value={metric!} onChange={setPicked} />}>
     {!view || !metric || !text ? pending(ctx)
       : <StackedBars noun="" format={text.format} empty="Bu dönemde model başına veri yok." rows={barRows(metric, list)}

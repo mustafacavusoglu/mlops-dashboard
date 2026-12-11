@@ -233,7 +233,26 @@ Dönem raporu kartları (`/api/report`, Thanos ya da LiteLLM ayarlıysa açılı
 
 ## Sayfayı İndirme
 
-Her yönetici sayfasının üst satırında **İndir: Görsel (PNG) · PDF** düğmeleri vardır. Sayfa tarayıcıda, açık temada ve iki kat çözünürlükte çizilir; üstüne sayfa adı, seçilen dönem, oluşturulma zamanı ve “MLOps Monitor” yazılır. PDF aynı görüntünün A4 dikey sayfalara bölünmüş halidir. Düğmeler ve dönem seçici görüntüye girmez; kaydırılan uzun listelerin yalnız görünen kısmı girer. Dosya adı `mlops-rapor-<sayfa>-<YYYY-MM-DD>.png` ya da `.pdf` olur. Dosya tarayıcıda oluşur, sunucuya bir şey gönderilmez.
+Her yönetici sayfasının üst satırında **İndir…** düğmesi vardır. Açılan pencerede sayfada bulunan **konular** (hepsi seçili gelir) ve biçim seçilir:
+
+| Konu | Kartlar |
+|---|---|
+| Özet | Öne Çıkanlar, dönem özeti, genel durum cümlesi |
+| Dil Modelleri (LLM) | dil modeli dönem seyri ve model başına, istek/token/hız/bekleyen/hata kartları, saatlik eğriler, dil modeli kullanımı, motor |
+| Batch Modeller | batch dönem seyri ve model başına, çalışma takvimi, ilerleme, hatalar, iş başarısı |
+| LiteLLM Harcaması | LiteLLM harcaması ve LiteLLM takım/anahtar/model/kullanıcı kartları |
+| GPU ve Kapasite | GPU türleri, doluluk, kullanım, boşta, MIG, plan sapması, GPU dönem seyri |
+| Genel Durum | envanter, takımlar, ortamlar, açık sorunlar, erişilebilirlik, plana uyum, model listesi |
+| Diğer | özel metrikler ve bu sürümün tanımadığı kartlar |
+
+Bölüm başlıkları ayrıca indirilmez; dönem ve tarihleri her sayfanın başlığına yazılır.
+
+- **PDF**: tek dosya, A4 yatay. Her konu yeni sayfadan başlar. Her sayfanın başında “MLOps Monitoring · konu · dönem ve tarihleri” (ör. “Son 7 gün · 5 – 11 Aralık 2026”), sayfanın adı, oluşturulma zamanı ve “Sayfa n / N” yazar. Sayfa sonları kart satırlarının arasına konur: bir sayfaya sığan kart hiçbir zaman ikiye bölünmez; yalnız bir sayfadan uzun kart (ör. uzun tablo) satır aralarından bölünür.
+- **PNG**: konu başına bir görsel, art arda iner; başlık aynıdır, sayfa numarası yoktur.
+
+Kartlar sayfadaki genişlikleriyle, açık temada ve iki kat çözünürlükte çizilir; seçili dönem, filtreler, ölçüm seçimi ve tablo sıralaması olduğu gibi girer. Düğmeler, dönem seçici, ölçüm seçiciler, sayfalama düğmeleri ve “Tümünü gör” girmez; kaydırılan uzun listelerin yalnız görünen kısmı girer. Dosya adı `mlops-rapor-<sayfa>-<YYYY-MM-DD>.pdf`, PNG’de `mlops-rapor-<sayfa>-<konu>-<YYYY-MM-DD>.png` olur. Dosya tarayıcıda oluşur, sunucuya bir şey gönderilmez.
+
+Dönem kartlarında: raporun başka günlerde verisi olan bir ölçümün seçilen dönemde hiç verisi yoksa (ör. ayda bir çalışan batch işi, haftalık dönemde) kart **0** ve “bu dönemde tahmin yok” / “bu dönemde veri yok” gösterir; “kaynak bağlı değil” yalnız ölçüm raporun hiçbir yerinde yoksa yazılır. Ortalama olan GPU kartları bu durumda 0 yerine “–” gösterir.
 
 ## Kart Kataloğu
 

@@ -1,16 +1,26 @@
 /**
- * "İndir": a page's content as a PNG image or an A4 PDF, drawn in the browser
- * (nothing leaves it). The page is drawn in the light theme at twice its size,
- * under a header line naming the page, the period and when it was made.
+ * "İndir": a page's cards by topic, as one A4 PDF (each topic from a new page)
+ * or one PNG per topic, drawn in the browser (nothing leaves it). A topic's
+ * cards are copied out of sight at the page's width, drawn in the light theme
+ * at twice their size, and cut into pages between rows of cards, never through one.
  */
 import { toSvg } from 'html-to-image'
-import { jpegPdf, slices, type JpegPage } from './pdf.ts'
+import { TOPICS, topicOf, type TopicId } from '../exec/exportTopics.ts'
+import { A4_LANDSCAPE, cutPoints, jpegPdf, pageBreaks, type JpegPage } from './pdf.ts'
 
-const HEADER = 72 // px at 1x
 const RATIO = 2
+/** CSS px at 1x: white edge around the cards, and the header band above them. */
+const MARGIN = 36
+const HEADER = 76
+const PAGE = A4_LANDSCAPE
 
 export type ExportInfo = {
-  title: string; period?: string; page: string
+  /** The page's name, e.g. "Yönetici özeti". */
+  title: string
+  /** The period and its dates, e.g. "Son 7 gün · 5 – 11 Aralık 2026". */
+  period?: string
+  /** The page id, for file names. */
+  page: string
   /** Elements with this class (buttons, switches) are left out of the picture. */
   skip: string
 }
@@ -22,85 +32,122 @@ const isoDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() +
 export const fileName = (page: string, ext: 'png' | 'pdf', date = new Date()) =>
   `mlops-rapor-${page.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'sayfa'}-${isoDay(date)}.${ext}`
 
+/** The cards of the page that have something drawn, with their topic. */
+const slots = (page: HTMLElement) => [...page.querySelectorAll<HTMLElement>('[data-widget]')]
+  .filter((slot) => slot.childElementCount && !slot.closest('.export-sheet'))
+  .map((slot) => ({ slot, topic: topicOf(slot.dataset.widget ?? '') }))
+
 /** What the charts' class rules set on SVG shapes and text. */
 const SVG_STYLES = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity',
   'font-family', 'font-size', 'font-weight', 'transform', 'transform-origin', 'display', 'visibility']
 
 /**
  * html-to-image copies the computed style of every element except the inside of an <svg>,
- * which it copies as is: the charts' class rules would be lost. They are written on the
- * shapes for the drawing and the earlier style attributes put back after.
+ * which it copies as is: the charts' class rules would be lost, so they are written on the shapes.
+ * Through the CSSOM only: a style attribute written with setAttribute is not applied under the CSP (style-src 'self').
  */
 function inlineSvgStyles(element: HTMLElement) {
-  // through the CSSOM only: a style attribute written with setAttribute is not applied under the CSP (style-src 'self')
-  const saved: [SVGElement, string, string, string][] = []
   for (const node of element.querySelectorAll<SVGElement>('svg *')) {
     const computed = getComputedStyle(node)
-    for (const name of SVG_STYLES) {
-      saved.push([node, name, node.style.getPropertyValue(name), node.style.getPropertyPriority(name)])
-      node.style.setProperty(name, computed.getPropertyValue(name))
-    }
-  }
-  return () => {
-    for (const [node, name, value, priority] of saved) if (value) node.style.setProperty(name, value, priority); else node.style.removeProperty(name)
+    for (const name of SVG_STYLES) node.style.setProperty(name, computed.getPropertyValue(name))
   }
 }
 
-/** The element drawn in the light theme, with the header line above it. */
-async function draw(element: HTMLElement, info: ExportInfo, now: Date): Promise<HTMLCanvasElement> {
-  const root = document.documentElement
-  const theme = root.dataset.theme
-  root.dataset.theme = 'light'
-  element.classList.add('exporting')
-  const restoreSvg = inlineSvgStyles(element)
-  let svg: string
-  try {
-    svg = await toSvg(element, {
-      backgroundColor: '#ffffff', cacheBust: false,
-      filter: (node) => !(node instanceof HTMLElement && node.classList.contains(info.skip)),
-    })
-  } finally {
-    restoreSvg()
-    element.classList.remove('exporting')
-    if (theme === undefined) delete root.dataset.theme
-    else root.dataset.theme = theme
+/** The topic's cards copied into an out-of-sight sheet inside the page: same styles, same grids, same width. */
+function sheetOf(page: HTMLElement, topic: TopicId): HTMLElement {
+  const sheet = document.createElement('div')
+  sheet.className = 'page export-sheet exporting'
+  sheet.style.width = `${page.clientWidth}px` // CSSOM, allowed by the CSP
+  // the chosen page filters say what the figures cover
+  for (const head of page.querySelectorAll('[data-export-head]')) sheet.append(head.cloneNode(true))
+  let group: { source: Element; into: HTMLElement } | undefined
+  for (const { slot, topic: of } of slots(page)) {
+    if (of !== topic) continue
+    const parent = slot.parentElement!
+    // a card in a KPI row or a two-column grid goes into a copy of that row with its topic's neighbours
+    if (parent.classList.contains('kpi-row') || parent.classList.contains('screen-grid')) {
+      if (group?.source !== parent) {
+        const into = document.createElement('div')
+        into.className = parent.className
+        sheet.append(into)
+        group = { source: parent, into }
+      }
+      group.into.append(slot.cloneNode(true))
+    } else {
+      group = undefined
+      sheet.append(slot.cloneNode(true))
+    }
   }
-  // loaded here rather than with toCanvas: that waits for an animation frame, which never comes in a hidden tab
-  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('Sayfa görüntüsü çizilemedi.'))
-    img.src = svg
-  })
-  const body = document.createElement('canvas')
-  body.width = element.offsetWidth * RATIO
-  body.height = element.offsetHeight * RATIO
-  const bodyCtx = body.getContext('2d')
-  if (!bodyCtx) throw new Error('Tarayıcı çizim alanı açamadı.')
-  bodyCtx.fillStyle = '#ffffff'
-  bodyCtx.fillRect(0, 0, body.width, body.height)
-  bodyCtx.drawImage(image, 0, 0, body.width, body.height)
-  const canvas = document.createElement('canvas')
-  canvas.width = body.width
-  canvas.height = body.height + HEADER * RATIO
-  const ctx = canvas.getContext('2d')
+  page.append(sheet)
+  return sheet
+}
+
+type Drawn = { topic: TopicId; title: string; body: HTMLCanvasElement; width: number; height: number; cuts: number[]; fine: number[] }
+
+/** One topic drawn at RATIO, with where it may be cut (CSS px from its top). */
+async function drawTopic(page: HTMLElement, topic: TopicId, skip: string): Promise<Drawn> {
+  const sheet = sheetOf(page, topic)
+  try {
+    const top = sheet.getBoundingClientRect().top
+    const spans = (selector: string) => [...sheet.querySelectorAll(selector)].map((el) => el.getBoundingClientRect())
+      .filter((r) => r.height > 0).map((r): [number, number] => [r.top - top, r.bottom - top])
+    // whole cards (and the filter line) are rows; table rows, bar rows and list items are lines inside a card
+    const cuts = cutPoints(spans(':scope > [data-export-head], [data-widget] > *'))
+    const fine = cutPoints(spans('tr, .stacked-row, li, .chart-heading'))
+    const width = sheet.offsetWidth, height = sheet.offsetHeight
+    inlineSvgStyles(sheet)
+    const svg = await toSvg(sheet, {
+      backgroundColor: '#ffffff', cacheBust: false, width, height,
+      style: { position: 'static', left: '0', top: '0' },
+      filter: (node) => !(node instanceof HTMLElement && node.classList.contains(skip)),
+    })
+    // loaded here rather than with toCanvas: that waits for an animation frame, which never comes in a hidden tab
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image()
+      img.onload = () => resolve(img)
+      img.onerror = () => reject(new Error('Sayfa görüntüsü çizilemedi.'))
+      img.src = svg
+    })
+    const body = canvas(width * RATIO, height * RATIO)
+    body.getContext('2d')!.drawImage(image, 0, 0, body.width, body.height)
+    return { topic, title: TOPICS.find((t) => t.id === topic)!.title, body, width, height, cuts, fine }
+  } finally {
+    sheet.remove()
+  }
+}
+
+/** A white canvas of the size. */
+function canvas(width: number, height: number) {
+  const out = document.createElement('canvas')
+  out.width = Math.round(width)
+  out.height = Math.round(height)
+  const ctx = out.getContext('2d')
   if (!ctx) throw new Error('Tarayıcı çizim alanı açamadı.')
   ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.fillRect(0, 0, out.width, out.height)
+  return out
+}
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif'
+
+/** The header band: what, which period, when, and the page number. */
+function header(ctx: CanvasRenderingContext2D, width: number, info: ExportInfo, topic: string, now: Date, pageNo?: string) {
+  ctx.save()
   ctx.scale(RATIO, RATIO)
-  const pad = 24
   ctx.textBaseline = 'alphabetic'
   ctx.fillStyle = '#101828'
-  ctx.font = '600 20px system-ui, -apple-system, "Segoe UI", sans-serif'
-  ctx.fillText(info.period ? `${info.title} · ${info.period}` : info.title, pad, 34)
+  ctx.font = `600 18px ${FONT}`
+  ctx.fillText(['MLOps Monitoring', topic, info.period].filter(Boolean).join(' · '), MARGIN, 38)
   ctx.fillStyle = '#5d6b82'
-  ctx.font = '13px system-ui, -apple-system, "Segoe UI", sans-serif'
-  ctx.fillText(`MLOps Monitoring · oluşturulma: ${stamp.format(now)}`, pad, 56)
+  ctx.font = `12.5px ${FONT}`
+  ctx.fillText(`${info.title} sayfasından · oluşturulma: ${stamp.format(now)}`, MARGIN, 58)
+  if (pageNo) {
+    ctx.textAlign = 'right'
+    ctx.fillText(pageNo, width - MARGIN, 38)
+  }
   ctx.fillStyle = '#e4e7ec'
-  ctx.fillRect(pad, HEADER - 4, canvas.width / RATIO - 2 * pad, 1)
-  ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.drawImage(body, 0, HEADER * RATIO)
-  return canvas
+  ctx.fillRect(MARGIN, HEADER - 8, width - 2 * MARGIN, 1)
+  ctx.restore()
 }
 
 const blobOf = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
@@ -122,23 +169,45 @@ async function save(blob: Blob, name: string) {
   link.remove()
 }
 
-export async function exportPng(element: HTMLElement, info: ExportInfo, now = new Date()) {
-  await save(await blobOf(await draw(element, info, now), 'image/png'), fileName(info.page, 'png', now))
-}
-
-/** The same picture cut into A4 portrait pages, one JPEG per page. */
-export async function exportPdf(element: HTMLElement, info: ExportInfo, now = new Date()) {
-  const whole = await draw(element, info, now)
-  const pages: JpegPage[] = []
-  for (const [top, height] of slices(whole.width, whole.height)) {
-    const part = document.createElement('canvas')
-    part.width = whole.width
-    part.height = height
-    const ctx = part.getContext('2d')
-    if (!ctx) throw new Error('Tarayıcı çizim alanı açamadı.')
-    ctx.drawImage(whole, 0, top, whole.width, height, 0, 0, whole.width, height)
-    const jpeg = new Uint8Array(await (await blobOf(part, 'image/jpeg', 0.92)).arrayBuffer())
-    pages.push({ jpeg, width: part.width, height })
+/** Draws the chosen topics of the page (in light theme) and saves them as one PDF or one PNG each. */
+export async function exportTopics(page: HTMLElement, topics: TopicId[], format: 'pdf' | 'png', info: ExportInfo, now = new Date()) {
+  const root = document.documentElement
+  const theme = root.dataset.theme
+  root.dataset.theme = 'light'
+  const drawn: Drawn[] = []
+  try {
+    for (const topic of TOPICS.map((t) => t.id).filter((id) => topics.includes(id))) drawn.push(await drawTopic(page, topic, info.skip))
+  } finally {
+    if (theme === undefined) delete root.dataset.theme
+    else root.dataset.theme = theme
   }
-  await save(new Blob([jpegPdf(pages) as BlobPart], { type: 'application/pdf' }), fileName(info.page, 'pdf', now))
+  if (!drawn.length) throw new Error('Seçilen konularda kart yok.')
+
+  if (format === 'png') {
+    for (const [i, d] of drawn.entries()) {
+      const out = canvas((d.width + 2 * MARGIN) * RATIO, (HEADER + d.height + MARGIN) * RATIO)
+      const ctx = out.getContext('2d')!
+      header(ctx, d.width + 2 * MARGIN, info, d.title, now)
+      ctx.drawImage(d.body, MARGIN * RATIO, HEADER * RATIO)
+      if (i) await new Promise((resolve) => setTimeout(resolve, 400)) // one download at a time
+      await save(await blobOf(out, 'image/png'), fileName(`${info.page}-${d.topic}`, 'png', now))
+    }
+    return
+  }
+
+  // every topic from a new page; a page holds as many rows of cards as fit under the header
+  const parts = drawn.flatMap((d) => {
+    const pageWidth = d.width + 2 * MARGIN
+    const pageHeight = (pageWidth * PAGE.height) / PAGE.width
+    return pageBreaks(d.height, pageHeight - HEADER - MARGIN, d.cuts, d.fine).map(([top, height]) => ({ d, top, height, pageWidth, pageHeight }))
+  })
+  const pages: JpegPage[] = []
+  for (const [i, { d, top, height, pageWidth, pageHeight }] of parts.entries()) {
+    const out = canvas(pageWidth * RATIO, pageHeight * RATIO)
+    const ctx = out.getContext('2d')!
+    header(ctx, pageWidth, info, d.title, now, `Sayfa ${i + 1} / ${parts.length}`)
+    ctx.drawImage(d.body, 0, top * RATIO, d.width * RATIO, height * RATIO, MARGIN * RATIO, HEADER * RATIO, d.width * RATIO, height * RATIO)
+    pages.push({ jpeg: new Uint8Array(await (await blobOf(out, 'image/jpeg', 0.9)).arrayBuffer()), width: out.width, height: out.height })
+  }
+  await save(new Blob([jpegPdf(pages, PAGE) as BlobPart], { type: 'application/pdf' }), fileName(info.page, 'pdf', now))
 }

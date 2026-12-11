@@ -46,6 +46,15 @@ assert.deepEqual(week.days.map((d) => d.date), ['2026-12-04', '2026-12-07', '202
 assert.equal(daysWith(week, 'requests'), 3)
 assert.equal(periodView(base, '30d'), undefined, 'a period the server did not send')
 
+// a metric the report has on some other day is "known": a period without it had none (0), not no source
+{
+  const monthly: ReportResponse = { ...base, periods: [{ ...base.periods[0], current: { requests: 5 }, previous: {} }], days: [...base.days, { date: '2026-11-01', rows: 9 }] }
+  const quiet = periodView(monthly, '7d')!
+  assert.equal(quiet.current.rows, undefined)
+  assert.ok(quiet.known.includes('rows') && quiet.known.includes('requests'))
+  assert.ok(!periodView({ ...monthly, days: [] }, '7d')!.known.includes('rows'), 'absent everywhere: no source')
+}
+
 // a year = the sum of its months; by-model lists merged; compared only when both years are whole
 const months = [
   ...Array.from({ length: 12 }, (_, i) => month(`2025-${String(i + 1).padStart(2, '0')}`, { rows: 10, spend: 1 })),

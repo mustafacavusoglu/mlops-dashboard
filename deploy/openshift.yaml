@@ -28,7 +28,7 @@ parameters:
     value: mlops-dashboard
   - name: IMAGE
     description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
-    value: mustafa12/monitor:0.0.43
+    value: mustafa12/monitor:0.0.44
   - name: IMAGE_PULL_POLICY
     description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent

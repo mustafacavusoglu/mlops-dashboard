@@ -1,6 +1,7 @@
 /**
- * A minimal PDF writer: one JPEG image per A4 portrait page, nothing else
- * (no fonts, no text), so no PDF library is needed. Pure, so the tests run it as is.
+ * A minimal PDF writer: one JPEG image per A4 page, nothing else (no fonts,
+ * no text), so no PDF library is needed. And where a long picture is cut into
+ * pages. Pure, so the tests run it as is.
  */
 
 /** One page: JPEG bytes and the image's size in pixels. */
@@ -8,15 +9,16 @@ export type JpegPage = { jpeg: Uint8Array; width: number; height: number }
 
 /** A4 in PDF points (1/72 inch). */
 export const A4 = { width: 595.28, height: 841.89 }
+export const A4_LANDSCAPE = { width: A4.height, height: A4.width }
 
 const encoder = new TextEncoder()
 const fixed = (n: number) => String(Math.round(n * 100) / 100)
 
 /**
- * The PDF of the pages. Each image fills the page width and starts at the top;
- * a shorter last slice leaves white below it.
+ * The PDF of the pages, each `size` points. Each image fills the page width and
+ * starts at the top; a shorter image leaves white below it.
  */
-export function jpegPdf(pages: JpegPage[]): Uint8Array {
+export function jpegPdf(pages: JpegPage[], size = A4): Uint8Array {
   if (!pages.length) throw new Error('PDF needs at least one page')
   const chunks: Uint8Array[] = []
   const offsets: number[] = []
@@ -32,9 +34,9 @@ export function jpegPdf(pages: JpegPage[]): Uint8Array {
   object(2, () => write(`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${pageId(i)} 0 R`).join(' ')}] >>`))
   pages.forEach((page, i) => {
     const id = pageId(i)
-    const drawnHeight = (page.height / page.width) * A4.width
-    const content = `q ${fixed(A4.width)} 0 0 ${fixed(drawnHeight)} 0 ${fixed(A4.height - drawnHeight)} cm /Im0 Do Q`
-    object(id, () => write(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fixed(A4.width)} ${fixed(A4.height)}] /Resources << /XObject << /Im0 ${id + 1} 0 R >> >> /Contents ${id + 2} 0 R >>`))
+    const drawnHeight = (page.height / page.width) * size.width
+    const content = `q ${fixed(size.width)} 0 0 ${fixed(drawnHeight)} 0 ${fixed(size.height - drawnHeight)} cm /Im0 Do Q`
+    object(id, () => write(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fixed(size.width)} ${fixed(size.height)}] /Resources << /XObject << /Im0 ${id + 1} 0 R >> >> /Contents ${id + 2} 0 R >>`))
     object(id + 1, () => {
       write(`<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${page.jpeg.length} >>\nstream\n`)
       write(page.jpeg)
@@ -54,13 +56,31 @@ export function jpegPdf(pages: JpegPage[]): Uint8Array {
   return out
 }
 
-/** How many pixel rows of an image `width` pixels wide fit on one A4 page. */
-export const pageRows = (width: number) => Math.floor((width * A4.height) / A4.width)
+/**
+ * Where rows of cards may be cut: the tops of the cells (cards, or lines inside
+ * one) that no other cell spans across. Cells are [top, bottom] in pixels.
+ */
+export function cutPoints(cells: [number, number][]): number[] {
+  const tops = [...new Set(cells.map(([top]) => Math.round(top)))].sort((a, b) => a - b)
+  return tops.filter((at) => !cells.some(([top, bottom]) => top < at - 1 && bottom > at + 1))
+}
 
-/** The [top, height] slices an image of `height` rows is cut into, one per page. */
-export function slices(width: number, height: number): [number, number][] {
-  const rows = pageRows(width)
+/**
+ * The [top, height] slices a picture `total` pixels tall is cut into, at most
+ * `page` each. A page ends at the last row start that fits (`cuts`), so a row
+ * that fits on a page is never split; only a row taller than a page is cut, at
+ * a line inside it (`fine`) when one fits, else at the page's end.
+ */
+export function pageBreaks(total: number, page: number, cuts: number[], fine: number[] = []): [number, number][] {
+  if (page <= 0) throw new Error('page height must be positive')
   const out: [number, number][] = []
-  for (let top = 0; top < height; top += rows) out.push([top, Math.min(rows, height - top)])
+  for (let top = 0; top < total;) {
+    const limit = top + page
+    if (total <= limit) { out.push([top, total - top]); break }
+    const last = (list: number[]) => Math.max(-1, ...list.filter((at) => at > top && at <= limit))
+    const cut = [last(cuts), last(fine), limit].find((at) => at > top)!
+    out.push([top, cut - top])
+    top = cut
+  }
   return out
 }

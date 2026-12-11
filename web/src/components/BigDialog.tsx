@@ -29,5 +29,6 @@ export function BigDialog({ title, subtitle, onClose, children, wide = false }: 
 /** "ve N … daha · Tümünü gör" under a summary that shows the first few: nothing is cut without saying so. */
 export function MoreLine({ hidden, what, onOpen }: { hidden: number; what: string; onOpen: () => void }) {
   if (hidden <= 0) return null
-  return <p className="chart-note more-line">ve {hidden} {what} daha · <button type="button" className="text-button more-button" onClick={onOpen}>Tümünü gör</button></p>
+  // "no-export" (exec/Download NO_EXPORT): an export keeps "ve N … daha", not the link
+  return <p className="chart-note more-line">ve {hidden} {what} daha<span className="no-export"> · <button type="button" className="text-button more-button" onClick={onOpen}>Tümünü gör</button></span></p>
 }

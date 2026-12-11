@@ -66,7 +66,8 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
     const body = widget
       ? <ErrorBoundary key={index} label={widget.title}>{widget.render(ctx, options)}</ErrorBoundary>
       : <div key={index} className="panel unknown-widget"><strong>Bilinmeyen kart</strong><span className="muted">“{item.widget}” bu sürümde yok; ekran daha yeni bir sürüm için yazılmış olabilir.</span></div>
-    if (!onChange) return body
+    // display: contents, so the grid sees the card; "İndir" finds the cards of a topic by data-widget
+    if (!onChange) return <div key={index} className="widget-slot" data-widget={item.widget}>{body}</div>
     const name = widget?.title ?? item.widget
     return <div key={index} className="edit-card">
       <div className="edit-bar" role="group" aria-label={`${name} kartı`}>
