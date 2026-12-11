@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
 import { StackedBars, type BarRow } from '../../components/charts/StackedBars'
@@ -7,7 +7,8 @@ import { highlights, money } from '../highlights'
 import { HighlightCards } from '../HighlightCards'
 import { KindTag, type Kind } from '../KindTag'
 import { compact, DASH } from '../parts'
-import { METRIC_TEXT, PeriodTiles } from '../period'
+import { METRIC_TEXT, PeriodBlock, PeriodTiles } from '../period'
+import { NO_EXPORT } from '../Download'
 import { isAverage, localDay, modelName, periodView, readChoice, type Metric, type Named, type PeriodView } from '../report'
 import { TrendChart } from '../TrendChart'
 import { ColumnChart } from '../ColumnChart'
@@ -99,7 +100,22 @@ const spendColumns: Column<SpendRow>[] = [
   { key: 'per1k', header: '1K istek başına', render: (r) => (r.requests ? money((r.spend / r.requests) * 1000) : DASH), sortValue: (r) => (r.requests ? r.spend / r.requests : -1) },
 ]
 
+/** A section heading across the grid: where the period figures start and where the live ones do. */
+const sectionHead = (title: string, text: string, extra?: ReactNode) =>
+  <section className="section-head"><div><h2>{title}</h2><p>{text}</p></div>{extra}</section>
+
 export const PERIOD: Widget[] = [
+  {
+    id: 'section-period', title: 'Bölüm başlığı · Dönemsel rapor', group: 'Dönem raporu', source: 'report', width: 'full',
+    description: 'Dönem kartlarının başladığı yeri gösteren başlık; dönem seçici ve kapsadığı tarihler içindedir.',
+    render: (ctx) => sectionHead('Dönemsel Rapor', 'Seçilen dönemin toplamları ve önceki dönemle karşılaştırması',
+      <PeriodBlock report={ctx.report} filter={ctx.filter} navigate={ctx.navigate} switchClass={NO_EXPORT} />),
+  },
+  {
+    id: 'section-general', title: 'Bölüm başlığı · Genel durum', group: 'Dönem raporu', source: 'cluster', width: 'full',
+    description: 'Dönemden bağımsız, şu anki durumu gösteren kartların başladığı yeri gösteren başlık.',
+    render: () => sectionHead('Genel Durum', 'Şu anki durum: modeller, takımlar, GPU ve son 24 saat · dönem seçiminden etkilenmez'),
+  },
   {
     id: 'highlights', title: 'Öne Çıkanlar', group: 'Dönem raporu', source: 'report', width: 'full',
     description: 'Seçilen dönemin sunuma hazır özeti: tahmin edilen satır, istek, harcama, en yoğun gün ve platformun durumu; her biri büyük rakam ve küçük grafikle.',

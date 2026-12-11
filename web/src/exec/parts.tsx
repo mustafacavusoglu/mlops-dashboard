@@ -7,10 +7,17 @@ import type { Navigate } from '../lib/useRoute'
 import type { Problem } from './figures'
 import { TrendChart, type TrendSeries } from './TrendChart'
 
-const compactNumber = new Intl.NumberFormat('tr-TR', { notation: 'compact', maximumFractionDigits: 1 })
 
 /** "1,2 Mn" for big counts; small ones stay exact. */
-export const compact = (value: number) => (Math.abs(value) < 10_000 ? formatNumber(Math.round(value * 10) / 10) : compactNumber.format(value))
+/** A count in Turkish words: "850", "48,2 bin", "12,4 milyon", "1,2 milyar" ("B" read as billion, so no letters). */
+export function compact(value: number) {
+  const a = Math.abs(value)
+  const one = (v: number) => formatNumber(Math.round(v * 10) / 10)
+  if (a < 10_000) return one(value)
+  if (a < 999_950) return `${one(value / 1e3)} bin`
+  if (a < 999_950_000) return `${one(value / 1e6)} milyon`
+  return `${one(value / 1e9)} milyar`
+}
 
 /** A share already in percent, e.g. 61.4 → "%61,4". */
 export const pct = (value: number, digits = 1) => `%${formatNumber(Math.round(value * 10 ** digits) / 10 ** digits)}`

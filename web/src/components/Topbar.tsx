@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { formatRelative } from '../lib/format'
 import type { Mode } from '../lib/useRoute'
@@ -31,8 +32,10 @@ function ModeSwitch({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => void
   </div>
 }
 
-export function Topbar({ title, subtitle, mode, onMode, namespaces, namespace, onNamespace, generatedAt, refreshing, onRefresh, theme, onTheme, onMenu }: {
+export function Topbar({ title, subtitle, alert, mode, onMode, namespaces, namespace, onNamespace, generatedAt, refreshing, onRefresh, theme, onTheme, onMenu }: {
   title: string; subtitle: string
+  /** Shown first among the actions (the manager view's open problems). */
+  alert?: ReactNode
   /** Without onMode the viewer has one view only and the switch is not shown. */
   mode: Mode; onMode?: (mode: Mode) => void
   /** Null hides the picker, on pages that have no namespaces (e.g. LiteLLM). */
@@ -44,6 +47,7 @@ export function Topbar({ title, subtitle, mode, onMode, namespaces, namespace, o
     <button type="button" className="icon-button menu-button" aria-label="Menüyü aç" onClick={onMenu}><Icon name="menu" /></button>
     <div className="topbar-title"><h1>{title}</h1><p>{subtitle}</p></div>
     <div className="topbar-actions">
+      {alert}
       {onMode ? <ModeSwitch mode={mode} onMode={onMode} /> : null}
       {namespaces ? <NamespaceSelect namespaces={namespaces} value={namespace} onChange={onNamespace} /> : null}
       <UpdatedAgo at={generatedAt} />

@@ -10,6 +10,7 @@ import { isManagerScreen, pageAllowed, screensFor } from './lib/roles'
 import { isDetailPage } from './lib/pages'
 import { DetailPageView, detailText } from './exec/Detail'
 import { managerProblemsOn } from './exec/figures'
+import { ProblemsAlert } from './exec/ProblemsAlert'
 import { SIGN_OUT, useMe } from './lib/useMe'
 import { ALL_NAMESPACES, knownNamespace, MODE_HOME, lastMode, pageMode, rememberMode, useRoute, type Page } from './lib/useRoute'
 import { EDIT, NewScreen, ScreenPage } from './exec/ScreenPage'
@@ -170,7 +171,7 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
   return <ConsoleContext.Provider value={data?.console ?? { url: '', refs: {} }}><div className="layout">
     <Sidebar items={navItems} page={page} screen={screen} sources={data?.sources} insight={usesInsight ? insight.data?.health : undefined} open={menuOpen} onNavigate={goTo} onClose={() => setMenuOpen(false)} />
     <div className="main">
-      <Topbar {...text} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
+      <Topbar {...text} alert={execMode && data && managerProblemsOn(data) ? <ProblemsAlert models={data.models} cronWorkflows={data.cronWorkflows} navigate={navigate} /> : undefined} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
         generatedAt={litellmPage ? lite.data?.generatedAt : data?.generatedAt} refreshing={litellmPage ? lite.loading : refreshing}
         onRefresh={() => void (litellmPage ? lite.refresh() : refresh())}
         theme={theme} onTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')} onMenu={() => setMenuOpen(true)} />

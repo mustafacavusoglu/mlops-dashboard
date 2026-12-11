@@ -19,8 +19,12 @@ type ByModel map[string][]Named
 
 type Period struct {
 	ID   string `json:"id"`   // "7d", "14d", "30d"
-	From string `json:"from"` // local dates, inclusive; To is yesterday
+	From string `json:"from"` // local dates, inclusive; To is today
 	To   string `json:"to"`
+	// Days is how much of the period has passed: its whole days plus the part
+	// of today gone by (6.5 for a week at noon). The UI scales the previous
+	// period to this length before comparing, so a part of today is not a fall.
+	Days float64 `json:"days"`
 	// Previous is the same length right before From, with only the metrics
 	// whose data reaches back that far.
 	Current  Totals  `json:"current"`
@@ -110,18 +114,19 @@ func build(s *state, now time.Time) Response {
 		return sum.finish()
 	}
 
-	// Periods are whole days ending yesterday: a part of today against whole
-	// earlier days would always look like a fall.
+	// Periods end today, so a fresh source shows at once; Days says how much
+	// of today is in them.
+	elapsed := now.Sub(today).Hours() / 24
 	for _, n := range []int{7, 14, 30} {
-		from, to := date(n), date(1)
+		from, to := date(n-1), date(0)
 		current := sumDays(from, to)
 		period := Period{ID: map[int]string{7: "7d", 14: "14d", 30: "30d"}[n], From: from, To: to,
-			Current: totals(current), Previous: Totals{}, ByModel: byModel(current)}
-		previousFrom := date(2 * n)
+			Days: float64(n-1) + elapsed, Current: totals(current), Previous: Totals{}, ByModel: byModel(current)}
+		previousFrom := date(2*n - 1)
 		// A metric whose data begins after the previous period's first day would
 		// compare a part with a whole. A quiet day inside it is not a gap: the
 		// sources are read again over the whole window on every refresh.
-		for metric, value := range totals(sumDays(previousFrom, date(n+1))) {
+		for metric, value := range totals(sumDays(previousFrom, date(n))) {
 			if first, ok := earliest[metric]; ok && first <= previousFrom {
 				period.Previous[metric] = value
 			}

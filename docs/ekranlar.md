@@ -242,6 +242,8 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | Kimlik | Başlık | Kaynak | Genişlik | Seçenekler |
 |---|---|---|---|---|
 | `status-banner` | Genel durum | Küme | full | |
+| `section-period` | Bölüm başlığı · Dönemsel rapor (dönem seçici ve tarihler içinde) | Dönem raporu | full | |
+| `section-general` | Bölüm başlığı · Genel durum | Dönem raporu | full | |
 | `highlights` | Öne Çıkanlar | Dönem raporu | full | |
 | `period-summary` | Dönem özeti | Dönem raporu | full | |
 | `period-trend` | Dil modelleri · dönem seyri | Dönem raporu | half | |

@@ -98,13 +98,13 @@ assert.ok(!yearly.some((l) => l.key === 'books'))
 const thisYear = highlights({ ...base, months: yearMonths }, yearView({ ...base, months: yearMonths }, '2026'))
 assert.equal(thisYear.find((l) => l.key === 'busiest')?.text, 'En yoğun ay Kasım oldu: 3 milyon istek.')
 
-// the demo report: 14 months, the oldest two only from LiteLLM, three periods of whole days ending yesterday
+// the demo report: 14 months, the oldest two only from LiteLLM, three periods ending today
 const demo = createDemoReport(new Date('2026-12-09T09:30:00Z'))
 assert.equal(demo.months.length, 14)
 assert.equal(demo.months[0].month, '2025-11')
 assert.deepEqual(Object.keys(demo.months[0].totals).sort(), ['gatewayRequests', 'gatewayTokens', 'spend'])
 assert.equal(demo.months.at(-1)!.complete, false)
-assert.deepEqual(demo.periods.map((p) => [p.id, p.to]), [['7d', '2026-12-08'], ['14d', '2026-12-08'], ['30d', '2026-12-08']])
+assert.deepEqual(demo.periods.map((p) => [p.id, p.to]), [['7d', '2026-12-09'], ['14d', '2026-12-09'], ['30d', '2026-12-09']])
 assert.equal(demo.days.length, 62)
 assert.ok(demo.months.at(-2)!.totals.requests! > demo.months[2].totals.requests!, 'use grows')
 assert.ok(demo.periods.every((p) => Object.values(p.byModel).every((list) => list!.length <= 50)))
@@ -124,3 +124,9 @@ assert.ok(demo.periods[0].current.gpuUtilization! > 0 && demo.periods[0].current
 assert.equal(demo.months[0].totals.gpuUtilization, undefined, 'backfilled months have no GPU figures')
 
 console.log('report: ok')
+
+// a period with part of today scales the earlier sums to the same span; averages stay
+const partial = periodView({ ...base, periods: [{ ...base.periods[0], days: 3.5, current: { requests: 50, gpuUtilization: 40 }, previous: { requests: 100, gpuUtilization: 30 } }] }, '7d')!
+assert.equal(partial.previous.requests, 50)
+assert.equal(partial.previous.gpuUtilization, 30)
+assert.equal(change(partial.current.requests, partial.previous.requests), 0)

@@ -76,7 +76,7 @@ Yönetici verisi sistemi yormaz: sunucu sabit bir sorgu listesini kendi zamanlam
 
 ## Dönem Raporu
 
-Yönetici görünümü ve MLOps özeti son 7, 14 ve 30 tamamlanmış günün (dün dahil, bugün hariç: yarım gün tam günlerle karşılaştırılınca hep düşüş gibi görünürdü), her takvim ayının ve her yılın rakamlarını gösterir; her rakam bir önceki aynı uzunluktaki dönemle karşılaştırılır. Veriler `GET /api/report` ile gelir; viewer’lar da alır, çünkü yanıtta yalnızca toplamlar ve model adları vardır (LiteLLM anahtarı, kullanıcısı ya da takımı yoktur).
+Yönetici görünümü ve MLOps özeti son 7, 14 ve 30 günün (bugün dahil, şu ana kadar; önceki dönemle karşılaştırırken önceki dönem geçen süreye göre ölçeklenir, böylece yarım gün düşüş gibi görünmez), her takvim ayının ve her yılın rakamlarını gösterir; her rakam bir önceki aynı uzunluktaki dönemle karşılaştırılır. Veriler `GET /api/report` ile gelir; viewer’lar da alır, çünkü yanıtta yalnızca toplamlar ve model adları vardır (LiteLLM anahtarı, kullanıcısı ya da takımı yoktur).
 
 | Rakam | Kaynak | Model adı |
 |---|---|---|
@@ -267,13 +267,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.42 docker://registry.example.com/mlops/monitor:0.0.42
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.42
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.43 docker://registry.example.com/mlops/monitor:0.0.43
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.43
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.42 registry.example.com/mlops/monitor:0.0.42 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.43 registry.example.com/mlops/monitor:0.0.43 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.42 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.43 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -446,7 +446,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.42` | Bu Template. Sayılar (istek, token, satır, harcama) zaman içinde sütun grafikle, seviyeler (GPU kullanımı) çizgiyle gösterilir. `GPU_FULL_NAME` varsayılanı `GH200`, `GPU_SHOWN_PROFILES` varsayılanı `1g.20gb,2g.20gb,4g.40gb`. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:18da84378df3e1c03306ac2e70b0216caed2e0f985f8dd9a0fb782171d862502` |
+| `0.0.43` | Bu Template. Dönemler bugünü de kapsar (önceki dönem geçen süreye ölçeklenerek karşılaştırılır); sayılar “bin, milyon, milyar” diye yazılır; dönem seçici kapsadığı tarihlerle bir blokta; yönetici özeti “Dönemsel Rapor” ve “Genel Durum” bölümlerine ayrıldı; açık sorunlar üst barda turuncu bir butonda (üzerine gelince özet, tıklayınca liste). Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0043` |
+| `0.0.42` | Bu Template ile çalışır. Sayılar (istek, token, satır, harcama) zaman içinde sütun grafikle, seviyeler (GPU kullanımı) çizgiyle gösterilir. `GPU_FULL_NAME` varsayılanı `GH200`, `GPU_SHOWN_PROFILES` varsayılanı `1g.20gb,2g.20gb,4g.40gb`. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:18da84378df3e1c03306ac2e70b0216caed2e0f985f8dd9a0fb782171d862502` |
 | `0.0.41` | Bu Template ile çalışır (çizgi grafikler). Dönem raporu (haftalık, iki haftalık, aylık, yıllık; batch satırı, LLM isteği ve token, LiteLLM harcaması, GPU kullanımı), Öne Çıkanlar, sayfaların görsel ve PDF olarak indirilmesi. Template rapor için bir PVC (`<APP_NAME>-report`, varsayılan `10Gi`) oluşturur ve Deployment’ı `Recreate` ile günceller; yeni anahtarlar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) isteğe bağlıdır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:829ad04d9064564e493aadd980e108403f7386323ece3bc946fc46a35cdc568e` |
 | `0.0.40` | Bu Template ile çalışır (dönem raporunu göstermez, yeni anahtarları okumaz). Batch tabloları CronWorkflow spec’inden; ekip ve ortamlar `values.yaml` dallarından; batch metrikleri, GPU profilleri, gruplu ekranlar. Yeni anahtarlar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) isteğe bağlıdır; zorunlu `REGISTRY_CHECK_METHOD` 0.0.39’dan beri vardır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:f4c948352e95f5dc2bb4d21c7cfec31d4e4cb1ee21a09b28e9b61b0ddf973caa` |
 | `0.0.39` | Bu Template ile çalışır (yeni anahtarları okumaz). Yetki, yetki dosyasındaki OpenShift gruplarıyla. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:dc7a85a5800ff525a604a2b7719af86ef371685afb96095cdce1d31522e2d816` |
@@ -548,7 +549,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.42` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.43` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |

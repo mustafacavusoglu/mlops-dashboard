@@ -17,7 +17,11 @@ export type Named = { name: string; value: number }
 /** Largest first. rows → batch namespace; requests/tokens → "namespace/workload/model"; spend and gateway* → LiteLLM model group. */
 export type ByModel = Partial<Record<Metric, Named[]>>
 
-export type Period = { id: '7d' | '14d' | '30d'; from: string; to: string; current: Totals; previous: Totals; byModel: ByModel }
+export type Period = {
+  id: '7d' | '14d' | '30d'; from: string; to: string; current: Totals; previous: Totals; byModel: ByModel
+  /** How much of the period has passed: its whole days plus the part of today (6.5 for a week at noon). */
+  days?: number
+}
 export type Day = { date: string } & Totals
 export type Month = {
   month: string; days: number; complete: boolean; totals: Totals; byModel: ByModel
@@ -80,6 +84,8 @@ export type PeriodView = {
   days: Day[]
   /** Year: its months, oldest first. */
   months: Month[]
+  /** Rolling: the dates the period and the one it is compared with cover (local, inclusive). */
+  range?: { from: string; to: string; previousFrom: string; previousTo: string }
 }
 
 /**
@@ -141,9 +147,16 @@ export function periodView(report: ReportResponse, choice: string): PeriodView |
   const period = report.periods.find((p) => p.id === choice)
   if (!period) return undefined
   const n = LENGTH[period.id]
+  // today is only partly in the period: the earlier period's sums are scaled to the same span,
+  // so half a day is not read as a fall (averages are compared as they are)
+  const share = period.days !== undefined && period.days > 0 && period.days < n ? period.days / n : 1
+  const previous: Totals = {}
+  for (const [metric, value] of Object.entries(period.previous) as [Metric, number][]) previous[metric] = isAverage(metric) ? value : value * share
+  const shift = (date: string, by: number) => { const d = localDay(date); d.setDate(d.getDate() + by); return isoDay(d) }
   return {
     choice: period.id, year: false, title: `Son ${n} gün`, prose: `Son ${n} günde`, against: `önceki ${n} güne göre`,
-    current: period.current, previous: period.previous, byModel: period.byModel,
+    range: { from: period.from, to: period.to, previousFrom: shift(period.from, -n), previousTo: shift(period.from, -1) },
+    current: period.current, previous, byModel: period.byModel,
     days: report.days.filter((d) => d.date >= period.from && d.date <= period.to), months: [],
   }
 }
@@ -174,3 +187,5 @@ export function modelName(metric: Metric, name: string): { label: string; sub?: 
 
 /** A "YYYY-MM-DD" day as a local date. */
 export const localDay = (date: string) => { const [y, m, d] = date.split('-').map(Number); return new Date(y, m - 1, d) }
+/** A local date as "YYYY-MM-DD". */
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

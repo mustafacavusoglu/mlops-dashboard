@@ -710,7 +710,6 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .mf-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* period report: the period switch and the "Öne Çıkanlar" lines */
-.period-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 12px; font-size: 12.5px; }
 .period-switch { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .period-switch .segmented, .panel-actions .segmented { margin-bottom: 0; }
 .hl-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -754,3 +753,32 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
   color: var(--muted); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
 .kt-chip::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--kind); }
 .hl-label .kt-chip { margin-right: 2px; }
+
+/* the period picker with the dates it covers (period.tsx PeriodBlock) */
+.period-block { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; padding: 12px 16px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); margin: 0 0 12px; }
+.period-block-head { display: flex; align-items: center; gap: 12px; }
+.period-block-label { color: var(--text-2); font-size: 12.5px; font-weight: 600; }
+.period-block-dates { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.period-block-dates strong { font-size: 14px; }
+.period-block-dates span { color: var(--muted); font-size: 12px; }
+.health-words .toned { color: var(--tone-ink); font-weight: 500; }
+.health-words .tone-neutral { color: var(--muted); }
+
+/* a section heading across the grid (Dönemsel Rapor, Genel Durum) */
+.section-head { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding-top: 18px; border-top: 1px solid var(--border); }
+.section-head h2 { margin: 0; font-size: 19px; letter-spacing: -.01em; }
+.section-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.section-head .period-block { margin: 0; }
+
+/* the manager view's open problems in the top bar (ProblemsAlert.tsx) */
+.problems-alert { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 0; border-radius: 8px;
+  background: #e2700c; color: #fff; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.problems-alert:hover, .problems-alert:focus-visible { background: #c95f05; }
+.problems-alert span { font-size: 14px; }
+.problems-alert-wrap { position: relative; display: inline-flex; }
+.problems-alert-detail { display: none; position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; flex-direction: column; gap: 4px; min-width: 260px;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / .12);
+  color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
+.problems-alert-detail strong { color: var(--text); font-size: 13px; }
+.problems-alert-wrap:hover .problems-alert-detail, .problems-alert-wrap:focus-within .problems-alert-detail { display: flex; }

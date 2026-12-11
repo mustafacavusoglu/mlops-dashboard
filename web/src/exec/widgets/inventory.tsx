@@ -1,8 +1,8 @@
+import { Fragment } from 'react'
 import { useMemo, useState } from 'react'
 import { useTip } from '../../lib/useTip'
 import { itemRef } from '../../lib/pages'
 import { DataTable, type Column } from '../../components/DataTable'
-import { KpiSub } from '../../components/Kpi'
 import { Panel } from '../../components/Panel'
 import { SearchInput } from '../../components/SearchInput'
 import { StackedBars } from '../../components/charts/StackedBars'
@@ -65,7 +65,10 @@ function KindTile({ count, problems }: { count: KindCount; problems: boolean }) 
         role="img" tabIndex={0} aria-label={`${TYPE_LABELS[kind]} · ${s.label}: ${part(s.count)}`} {...tip.on(<><strong>{TYPE_LABELS[kind]} · {s.label}</strong><span>{part(s.count)}</span></>)} />)}
     </span> : <span className="health-bar" aria-hidden="true" />}
     {tip.node}
-    {total ? <KpiSub text={words} tone={problems ? (count.critical ? 'critical' : 'good') : undefined} /> : <span className="kpi-sub">kayıt yok</span>}
+    {/* each count in its own colour: running green with a tick, broken red, unknown grey */}
+    {total ? <span className="kpi-sub health-words" aria-label={words}>
+      {segments.map((s, i) => <Fragment key={s.tone}>{i ? ' · ' : ''}<span className={`toned tone-${s.tone}`}>{s.tone === 'good' ? '✓ ' : ''}{formatNumber(s.count)} {s.label.toLocaleLowerCase('tr-TR')}</span></Fragment>)}
+    </span> : <span className="kpi-sub">kayıt yok</span>}
   </div>
 }
 

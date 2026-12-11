@@ -2,7 +2,7 @@ import type { Navigate } from '../lib/useRoute'
 import { money } from './highlights'
 import { KindTag, METRIC_KIND } from './KindTag'
 import { compact, DASH, KpiTile, pct } from './parts'
-import { change, CHOICE_LABEL, isAverage, pointChange, readChoice, ROLLING, writeChoice, yearsOf, type Metric, type PeriodView, type ReportResponse } from './report'
+import { change, CHOICE_LABEL, isAverage, localDay, periodView, pointChange, readChoice, ROLLING, writeChoice, yearsOf, type Metric, type PeriodView, type ReportResponse } from './report'
 
 /** How each metric is named and written on screen. */
 export const METRIC_TEXT: Record<Metric, { label: string; short: string; format: (v: number) => string; usage: boolean }> = {
@@ -60,5 +60,37 @@ export function PeriodTiles({ view }: { view: PeriodView }) {
         value={value === undefined ? DASH : METRIC_TEXT[metric].format(value)}
         sub={value === undefined ? 'kaynak bağlı değil ya da veri yok' : <Change metric={metric} view={view} />} />
     })}
+  </div>
+}
+
+const dayMonth = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long' })
+const dayMonthYear = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })
+const monthName = new Intl.DateTimeFormat('tr-TR', { month: 'long' })
+/** "5 – 11 Aralık 2026", "28 Kasım – 4 Aralık 2026". */
+function span(from: string, to: string) {
+  const a = localDay(from), b = localDay(to)
+  const start = a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear() ? String(a.getDate())
+    : a.getFullYear() === b.getFullYear() ? dayMonth.format(a) : dayMonthYear.format(a)
+  return `${start} – ${dayMonthYear.format(b)}`
+}
+
+/**
+ * The period picker in a block with the dates it covers, so a change of
+ * Haftalık · Aylık · Yıllık shows which days the figures below are about.
+ */
+export function PeriodBlock({ report, filter, navigate, switchClass }: { report?: ReportResponse; filter: string; navigate: Navigate; switchClass?: string }) {
+  const view = report ? periodView(report, readChoice(filter)) : undefined
+  let main = '', compare = ''
+  if (view?.range) {
+    main = `${span(view.range.from, view.range.to)} · bugün dahil, şu ana kadar`
+    compare = `Karşılaştırma: ${span(view.range.previousFrom, view.range.previousTo)} (aynı süreye ölçeklenir)`
+  } else if (view?.year && view.months.length) {
+    const first = view.months[0], last = view.months.at(-1)!
+    main = `${monthName.format(localDay(`${first.month}-01`))} – ${monthName.format(localDay(`${last.month}-01`))} ${view.choice} · ${view.months.length} ay${last.complete ? '' : `, ${monthName.format(localDay(`${last.month}-01`))} sürüyor`}`
+    compare = 'Ayların toplamı; ortalamalar gün sayısına göre ağırlıklı'
+  }
+  return <div className="period-block">
+    <div className="period-block-head"><span className="period-block-label">Dönem</span><span className={switchClass}><PeriodSwitch report={report} filter={filter} navigate={navigate} /></span></div>
+    {main ? <div className="period-block-dates"><strong>{main}</strong><span>{compare}</span></div> : null}
   </div>
 }

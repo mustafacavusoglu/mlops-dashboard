@@ -102,13 +102,13 @@ export function createDemoReport(date: Date, scale = 1): ReportResponse {
   const round = (t: Totals) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, Math.round(v * 10) / 10])) as Totals
 
   const period = (id: Period['id'], n: number): Period => {
-    // whole days ending yesterday, as the server counts them
-    const current = days.slice(-n - 1, -1), previous = days.slice(-2 * n - 1, -n - 1)
+    // ending today, as the server counts them; `days` says how much of today is in
+    const current = days.slice(-n), previous = days.slice(-2 * n, -n)
     const now = totalsOf(current)
     // only metrics every earlier day has count as a full earlier period
     const full = totalsOf(previous).totals
     for (const metric of METRICS) if (previous.some((d) => (AVERAGES.includes(metric) ? !d.gpu : !d.values[metric]))) delete full[metric]
-    return { id, from: current[0].date, to: current.at(-1)!.date, current: now.totals, previous: full, byModel: now.byModel }
+    return { id, from: current[0].date, to: current.at(-1)!.date, days: n - 1 + todayShare, current: now.totals, previous: full, byModel: now.byModel }
   }
 
   const monthKeys = [...new Set(days.map((d) => d.date.slice(0, 7)))]

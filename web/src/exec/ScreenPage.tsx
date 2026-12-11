@@ -3,7 +3,7 @@ import type { Litellm } from '../litellm/access'
 import type { DashboardResponse } from '../types'
 import type { Insight } from './types'
 import { periodView, readChoice, type ReportResponse } from './report'
-import { PeriodSwitch } from './period'
+import { PeriodBlock } from './period'
 import { Download, NO_EXPORT } from './Download'
 import { ALL_NAMESPACES, NO_FILTER, type Navigate } from '../lib/useRoute'
 import { Catalog } from './Catalog'
@@ -225,8 +225,10 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate, canE
     </div>
     {errors.length ? <div className="notice" role="alert">Kaydedilemedi: <ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul></div> : null}
     {editing ? <ScreenForm draft={draft} namespaces={data.dashboard.namespaces} onChange={setDraft} /> : null}
-    {!editing && hasReport
-      ? <div className={`period-bar ${NO_EXPORT}`}><span className="muted">Dönem raporu:</span><PeriodSwitch report={data.report} filter={filter} navigate={navigate} /></div> : null}
+    {/* a screen with its own period section shows the picker there */}
+    {!editing && hasReport && !shownWidgets.some((item) => item.widget === 'section-period')
+      // the dates stay in an export, the buttons do not
+      ? <PeriodBlock report={data.report} filter={filter} navigate={navigate} switchClass={NO_EXPORT} /> : null}
     {/* an export shows the filters only when some are chosen: they say what the figures cover */}
     {bar.views.length ? <div className={Object.values(bar.sel).some((v) => v.length) ? undefined : NO_EXPORT}><MultiFilter views={bar.views} selection={bar.sel} onChange={(next) => navigate({ filter: encodeSelection(filter, PAGE_FILTERS, next) })} /></div> : null}
     <ScreenView widgets={shown.widgets} ctx={ctx} onChange={editing ? (widgets) => setDraft({ ...draft, widgets }) : undefined} />

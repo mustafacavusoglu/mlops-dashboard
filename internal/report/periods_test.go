@@ -41,10 +41,10 @@ func TestPeriodsCompareOnlyWithFullData(t *testing.T) {
 		t.Fatalf("response = %+v", r)
 	}
 	week := r.Periods[0]
-	if week.ID != "7d" || week.From != "2026-12-04" || week.To != "2026-12-10" {
+	if week.ID != "7d" || week.From != "2026-12-05" || week.To != "2026-12-11" || week.Days != 6.4375 {
 		t.Fatalf("week = %+v", week)
 	}
-	if week.Current[Rows] != 21 || week.Current[Spend] != 3 || week.Previous[Rows] != 21 {
+	if week.Current[Rows] != 21 || week.Current[Spend] != 3.5 || week.Previous[Rows] != 21 {
 		t.Fatalf("week totals = %v / %v", week.Current, week.Previous)
 	}
 	if _, ok := week.Previous[Spend]; ok {
@@ -54,7 +54,7 @@ func TestPeriodsCompareOnlyWithFullData(t *testing.T) {
 		t.Fatalf("by model = %v", models)
 	}
 	month := r.Periods[2]
-	if month.From != "2026-11-11" || month.Current[Rows] != 90 || len(month.Previous) != 0 {
+	if month.From != "2026-11-12" || month.Current[Rows] != 90 || len(month.Previous) != 0 {
 		t.Fatalf("30 days = %+v", month)
 	}
 
@@ -168,7 +168,7 @@ func TestAveragesInPeriodsAndMonths(t *testing.T) {
 	s.Months["2026-09"] = monthRecord{Values: Values{GPUUtilization: {meanKey: 60, daysKey: 20}}, Days: 30}
 	r := build(s, now)
 	week := r.Periods[0]
-	if week.Current[GPUUtilization] != 50 || week.ByModel[GPUUtilization] != nil {
+	if week.Current[GPUUtilization] != 40 || week.ByModel[GPUUtilization] != nil {
 		t.Fatalf("week = %+v", week)
 	}
 	if prev, ok := week.Previous[GPUUtilization]; !ok || prev != 70 {
