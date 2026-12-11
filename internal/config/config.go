@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // REPORT_TIMEZONE does not depend on the image's zone files
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -66,6 +68,14 @@ type Config struct {
 
 	// ThanosURL turns on scaling history (plan vs actual replicas); empty turns it off.
 	ThanosURL string
+
+	// ReportTimezone is the zone whose calendar days the period report counts
+	// in (REPORT_TIMEZONE, optional, UTC when empty).
+	ReportTimezone *time.Location
+	// ReportDataDir is the directory of the app's own volume where the period
+	// report keeps its monthly figures (report.json). Empty: nothing is
+	// written, and the report covers only what Thanos and LiteLLM still hold.
+	ReportDataDir string
 
 	// ManagerShowProblems lets the manager view show problems (lists, counts,
 	// badges). The UI does the hiding; the server only reports the setting.
@@ -147,7 +157,20 @@ func Load() (Config, error) {
 		LiteLLMMasterKey:  strings.TrimSpace(os.Getenv("LITELLM_MASTER_KEY")),
 		ThanosURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("THANOS_URL")), "/"),
 	}
-	// optional: a ConfigMap made for an older Template does not have it
+	// optional: a ConfigMap made for an older Template does not have them
+	cfg.ReportTimezone = time.UTC
+	if zone := strings.TrimSpace(os.Getenv("REPORT_TIMEZONE")); zone != "" {
+		location, err := time.LoadLocation(zone)
+		if err != nil || zone == "Local" {
+			e.fail("REPORT_TIMEZONE must be an IANA time zone such as Europe/Istanbul, got %.50q", zone)
+		} else {
+			cfg.ReportTimezone = location
+		}
+	}
+	cfg.ReportDataDir = strings.TrimSpace(os.Getenv("REPORT_DATA_DIR"))
+	if dir := cfg.ReportDataDir; dir != "" && (!filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/" || strings.ContainsAny(dir, "*?[\\")) {
+		e.fail("REPORT_DATA_DIR must be a clean absolute directory path without * ? [ or \\, got %.110q", dir)
+	}
 	switch value := strings.TrimSpace(os.Getenv("MANAGER_SHOW_PROBLEMS")); value {
 	case "", "on":
 		cfg.ManagerShowProblems = true

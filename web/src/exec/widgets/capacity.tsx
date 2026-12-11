@@ -1,3 +1,4 @@
+import { KindTag } from '../KindTag'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
 import { StackedBars } from '../../components/charts/StackedBars'
@@ -37,7 +38,7 @@ export const CAPACITY: Widget[] = [
     description: 'Her GPU türü (tam GPU, örneğin GH200, ve MIG dilimleri) için toplamın ne kadarının ayrıldığı, çubuklarla.',
     render: (ctx) => {
       const profiles = profilesOf(ctx)
-      return <Panel title="GPU türlerine göre doluluk" subtitle={`Ayrılan / toplam, tür başına${clusterWide(ctx)}`}>
+      return <Panel title={<><KindTag kind="gpu" />GPU türlerine göre doluluk</>} subtitle={`Ayrılan / toplam, tür başına${clusterWide(ctx)}`}>
         {profiles.length ? <div className="meters">{profiles.map((p) => p.capacity
           ? <Meter key={p.profile} label={profileLabel(p)} ratio={(p.requested ?? 0) / p.capacity} text={`${num(p.requested ?? 0)} / ${num(p.capacity)} · ${pct(((p.requested ?? 0) / p.capacity) * 100, 0)}`} />
           : <div key={p.profile} className="meter-row"><span className="meter-label">{profileLabel(p)}</span><span className="muted">toplam ölçülmüyor</span><span className="meter-text">{num(p.requested)} ayrılmış</span></div>)}
@@ -61,7 +62,7 @@ export const CAPACITY: Widget[] = [
       const limit = optLimit(options, Infinity)
       const rows = groupRows(amounts, (a) => a.namespace, (a) => a.profile, limit, (a) => a.value)
       const all = new Set(amounts.filter((a) => a.value > 0).map((a) => a.namespace)).size
-      return <Panel title="GPU’ları tutan projeler" subtitle={profiles.length ? 'Projelerdeki tüm işlerin ayırdığı tam GPU ve MIG dilimleri, türüne göre · en çok tutan üstte'
+      return <Panel title={<><KindTag kind="gpu" />GPU’ları tutan projeler</>} subtitle={profiles.length ? 'Projelerdeki tüm işlerin ayırdığı tam GPU ve MIG dilimleri, türüne göre · en çok tutan üstte'
         : 'Modellerin şu an tuttuğu tam GPU ve MIG dilimleri, türüne göre (metrik sistemi bağlı değilse diğer işler görünmez) · en çok tutan üstte'}>
         <StackedBars rows={rows} series={series} noun="GPU / dilim" empty="Bu projelerde ayrılmış GPU yok." />
         <MoreLine hidden={all > limit ? all - limit + 1 : 0} what="proje (Diğer)" onOpen={() => ctx.navigate({ page: 'exec-capacity' })} />
@@ -74,21 +75,21 @@ export const CAPACITY: Widget[] = [
     render: (ctx) => {
       const gpu = ctx.insight?.gpu
       return gpu?.capacity && gpu.requested !== undefined
-        ? <KpiTile label="GPU doluluk" value={pct((gpu.requested / gpu.capacity) * 100, 0)} sub={`${num(gpu.requested)} / ${num(gpu.capacity)} ${word(ctx)} ayrılmış${clusterWide(ctx)}`} />
-        : <KpiTile label="Modellerin kullandığı GPU" value={gpuTotals(ctx.models, ctx.gpuName)} sub="toplam kapasite ölçümü yok" />
+        ? <KpiTile label={<><KindTag kind="gpu" />GPU doluluk</>} value={pct((gpu.requested / gpu.capacity) * 100, 0)} sub={`${num(gpu.requested)} / ${num(gpu.capacity)} ${word(ctx)} ayrılmış${clusterWide(ctx)}`} />
+        : <KpiTile label={<><KindTag kind="gpu" />Modellerin kullandığı GPU</>} value={gpuTotals(ctx.models, ctx.gpuName)} sub="toplam kapasite ölçümü yok" />
     },
   },
   {
     id: 'kpi-gpu-total', title: 'Toplam GPU', group: 'Kapasite', source: 'thanos', width: 'kpi',
     description: 'Kümede kullanılabilir GPU sayısı.',
-    render: (ctx) => <KpiTile label={`Toplam ${word(ctx)}`} value={num(ctx.insight?.gpu.capacity)} sub={ctx.insight?.gpu.capacity === undefined ? absent(ctx) : `kümede kullanılabilir${clusterWide(ctx)}`} />,
+    render: (ctx) => <KpiTile label={<><KindTag kind="gpu" />{`Toplam ${word(ctx)}`}</>} value={num(ctx.insight?.gpu.capacity)} sub={ctx.insight?.gpu.capacity === undefined ? absent(ctx) : `kümede kullanılabilir${clusterWide(ctx)}`} />,
   },
   {
     id: 'kpi-gpu-requested', title: 'Ayrılan GPU', group: 'Kapasite', source: 'thanos', width: 'kpi',
     description: 'Çalışan tüm işlerin ayırdığı GPU sayısı.',
     render: (ctx) => {
       const gpu = ctx.insight?.gpu
-      return <KpiTile label={`Ayrılan ${word(ctx)}`} value={num(gpu?.requested)}
+      return <KpiTile label={<><KindTag kind="gpu" />{`Ayrılan ${word(ctx)}`}</>} value={num(gpu?.requested)}
         sub={gpu?.requested === undefined ? absent(ctx) : gpu.capacity ? `toplam kapasiteye oranı ${pct((gpu.requested / gpu.capacity) * 100, 0)}${clusterWide(ctx)}` : `çalışan tüm işler${clusterWide(ctx)}`} />
     },
   },
@@ -98,7 +99,7 @@ export const CAPACITY: Widget[] = [
     render: (ctx) => {
       const gpu = ctx.insight?.gpu
       const known = gpu?.capacity !== undefined && gpu.requested !== undefined
-      return <KpiTile label={`Boş ${word(ctx)}`} value={known ? num(Math.max(0, gpu.capacity! - gpu.requested!)) : DASH} sub={known ? `yeni iş için hazır${clusterWide(ctx)}` : absent(ctx)} />
+      return <KpiTile label={<><KindTag kind="gpu" />{`Boş ${word(ctx)}`}</>} value={known ? num(Math.max(0, gpu.capacity! - gpu.requested!)) : DASH} sub={known ? `yeni iş için hazır${clusterWide(ctx)}` : absent(ctx)} />
     },
   },
   {
@@ -106,7 +107,7 @@ export const CAPACITY: Widget[] = [
     description: 'GPU kartlarının şu anki ortalama yükü.',
     render: (ctx) => {
       const value = ctx.insight?.gpu.utilization
-      return <KpiTile label="Kullanım oranı" value={value === undefined ? DASH : pct(value, 0)} sub={value === undefined ? (ctx.insight ? 'kart yükü ölçülmüyor' : absent(ctx)) : `kartların ortalama yükü${clusterWide(ctx)}`} />
+      return <KpiTile label={<><KindTag kind="gpu" />Kullanım oranı</>} value={value === undefined ? DASH : pct(value, 0)} sub={value === undefined ? (ctx.insight ? 'kart yükü ölçülmüyor' : absent(ctx)) : `kartların ortalama yükü${clusterWide(ctx)}`} />
     },
   },
   {
@@ -114,13 +115,13 @@ export const CAPACITY: Widget[] = [
     description: 'Son bir saatte yükü %5’in altında kalan GPU sayısı.',
     render: (ctx) => {
       const value = ctx.insight?.gpu.idle
-      return <KpiTile label={`Atıl ${word(ctx)}`} value={num(value)} sub={value === undefined ? (ctx.insight ? 'kart yükü ölçülmüyor' : absent(ctx)) : `son 1 saatte yükü %5’in altında${clusterWide(ctx)}`} />
+      return <KpiTile label={<><KindTag kind="gpu" />{`Atıl ${word(ctx)}`}</>} value={num(value)} sub={value === undefined ? (ctx.insight ? 'kart yükü ölçülmüyor' : absent(ctx)) : `son 1 saatte yükü %5’in altında${clusterWide(ctx)}`} />
     },
   },
   {
     id: 'kpi-model-gpu', title: 'Modellerin kullandığı GPU', group: 'Kapasite', source: 'cluster', width: 'kpi',
     description: 'Modellerin çalışan kopyalarının tuttuğu GPU sayısı.',
-    render: (ctx) => <KpiTile label="Modellerin kullandığı GPU" value={gpuTotals(ctx.models, ctx.gpuName)} sub={`${formatNumber(ctx.models.filter(usesAccelerator).length)} model · çalışan kopyalar`} />,
+    render: (ctx) => <KpiTile label={<><KindTag kind="gpu" />Modellerin kullandığı GPU</>} value={gpuTotals(ctx.models, ctx.gpuName)} sub={`${formatNumber(ctx.models.filter(usesAccelerator).length)} model · çalışan kopyalar`} />,
   },
   {
     id: 'gpu-meters', title: 'Kapasite kullanımı', group: 'Kapasite', source: 'thanos', width: 'full',
@@ -128,7 +129,7 @@ export const CAPACITY: Widget[] = [
     render: (ctx) => {
       const gpu = ctx.insight?.gpu
       const capacity = gpu?.capacity
-      return <Panel title="Kapasite kullanımı" subtitle={capacity ? `Toplam ${num(capacity)} GPU’nun ne kadarı ayrılmış ve ne kadar çalışıyor${clusterWide(ctx)}` : 'Toplam GPU’nun ne kadarı ayrılmış ve ne kadar çalışıyor'}>
+      return <Panel title={<><KindTag kind="gpu" />Kapasite kullanımı</>} subtitle={capacity ? `Toplam ${num(capacity)} GPU’nun ne kadarı ayrılmış ve ne kadar çalışıyor${clusterWide(ctx)}` : 'Toplam GPU’nun ne kadarı ayrılmış ve ne kadar çalışıyor'}>
         {gpu && capacity ? <>
           <div className="meters">
             {gpu.requested !== undefined ? <Meter label="Ayrılan" ratio={gpu.requested / capacity} text={`${num(gpu.requested)} / ${num(capacity)} ${word(ctx)}`} /> : null}
@@ -145,7 +146,7 @@ export const CAPACITY: Widget[] = [
     description: 'Toplam GPU ile ayrılan GPU’nun saatlik seyri.',
     render: (ctx, options) => {
       const t = ctx.insight?.trends ?? {}
-      return <Panel title={`GPU kapasitesi ve ayrılan · ${rangeLabel(options)}`} subtitle={`Saatlik${clusterWide(ctx)}`}>
+      return <Panel title={<><KindTag kind="gpu" />{`GPU kapasitesi ve ayrılan · ${rangeLabel(options)}`}</>} subtitle={`Saatlik${clusterWide(ctx)}`}>
         {t.gpuCapacity || t.gpuRequested ? <TrendChart label="GPU kapasitesi ve ayrılan" format={num} series={[
           { key: 'requested', label: `Ayrılan ${word(ctx)}`, color: 'var(--series-llm)', points: optRange(options, t.gpuRequested) },
           { key: 'capacity', label: `Toplam ${word(ctx)}`, color: 'var(--muted)', points: optRange(options, t.gpuCapacity), dashed: true },
@@ -158,7 +159,7 @@ export const CAPACITY: Widget[] = [
     description: 'GPU kartlarının ortalama yükünün saatlik seyri.',
     render: (ctx, options) => {
       const points = ctx.insight?.trends.gpuUtilization
-      return <Panel title={`GPU kullanım oranı · ${rangeLabel(options)}`} subtitle={`Kartların saatlik ortalama yükü${clusterWide(ctx)}`}>
+      return <Panel title={<><KindTag kind="gpu" />{`GPU kullanım oranı · ${rangeLabel(options)}`}</>} subtitle={`Kartların saatlik ortalama yükü${clusterWide(ctx)}`}>
         {points ? <TrendChart label="GPU kullanım oranı" format={(v) => pct(v, 0)} max={100}
           series={[{ key: 'util', label: 'Kullanım oranı', color: 'var(--series-llm)', points: optRange(options, points) }]} /> : <NoData off={ctx.insightOff} pending={!ctx.insight} />}
       </Panel>
@@ -180,7 +181,7 @@ export const CAPACITY: Widget[] = [
           render: (r: NamespaceRow) => { const share = (r.requested ?? r.modelGpu) / capacity; return <><span className="ratio-bar"><i className="share" style={{ width: `${Math.min(100, share * 100)}%` }} /></span>{pct(share * 100, 0)}</> },
         }] : []),
       ]
-      return <Panel title="Proje alanlarına göre GPU" subtitle={ctx.insight ? 'Modellerin tuttuğu GPU ve o alandaki tüm işlerin ayırdığı GPU' : 'Modellerin tuttuğu GPU (çalışan kopya × GPU)'}>
+      return <Panel title={<><KindTag kind="gpu" />Proje alanlarına göre GPU</>} subtitle={ctx.insight ? 'Modellerin tuttuğu GPU ve o alandaki tüm işlerin ayırdığı GPU' : 'Modellerin tuttuğu GPU (çalışan kopya × GPU)'}>
         <DataTable rows={rows} pageSize={optLimit(options, 25)} columns={columns} rowKey={(r) => r.namespace} empty="GPU kullanan proje alanı yok." />
       </Panel>
     },
@@ -188,7 +189,7 @@ export const CAPACITY: Widget[] = [
   {
     id: 'mig', title: 'Paylaşımlı GPU dilimleri (MIG)', group: 'Kapasite', source: 'cluster', width: 'full',
     description: 'Bölünmüş GPU dilimleri, tipine göre: modellerin kullandığı; Thanos varsa ayrılan ve toplam.',
-    render: (ctx) => <Panel title="Paylaşımlı GPU dilimleri (MIG)" subtitle="Bir kartın bölünmüş parçaları, tipine göre">
+    render: (ctx) => <Panel title={<><KindTag kind="gpu" />Paylaşımlı GPU dilimleri (MIG)</>} subtitle="Bir kartın bölünmüş parçaları, tipine göre">
       <DataTable rows={migRows(ctx.models, ctx.insight)} columns={ctx.insight ? migColumns : migColumns.slice(0, 2)} rowKey={(r) => r.profile} empty="MIG dilimi kullanan model yok." />
     </Panel>,
   },
@@ -197,7 +198,7 @@ export const CAPACITY: Widget[] = [
     description: 'Zamanlı ölçeklenen modellerde bir haftada planlanıp verilemeyen ve fazladan tutulan GPU-saat.',
     render: (ctx) => {
       const plan = planCompliance(ctx.models)
-      return <Panel title="Ölçek planından sapma · son 7 gün" subtitle={`Zamanlı ölçeklenen ${plan.models} modelde planlanan ile gerçekleşen kapasite farkı`}>
+      return <Panel title={<><KindTag kind="gpu" />Ölçek planından sapma · son 7 gün</>} subtitle={`Zamanlı ölçeklenen ${plan.models} modelde planlanan ile gerçekleşen kapasite farkı`}>
         {plan.models ? <div className="kpi-grid">
           <div className={`kpi-mini ${plan.missingGpuHours > 0.5 ? 'bad' : 'good'}`}><small>Eksik kalan</small><b>{num(plan.missingGpuHours)} GPU-saat</b><span>planlandı ama verilemedi</span></div>
           <div className={`kpi-mini ${plan.extraGpuHours > 0.5 ? 'warn' : 'good'}`}><small>Fazladan tutulan</small><b>{num(plan.extraGpuHours)} GPU-saat</b><span>plan bittikten sonra geç bırakıldı</span></div>

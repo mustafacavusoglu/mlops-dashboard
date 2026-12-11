@@ -45,6 +45,26 @@ const (
 // from Thanos and go to every viewer, so one that is not a name is dropped.
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+// IsNamespace reports whether a label value can be shown as a namespace name.
+func IsNamespace(value string) bool { return dnsLabel.MatchString(value) }
+
+// UsageKey names the model row a vLLM series (aggregated by ByModel) belongs
+// to: namespace, workload, model. Label values are written by whoever
+// publishes the series and reach every viewer: a series without a plain
+// namespace and model name is dropped (ok false), a workload that cannot be
+// shown as it is is left empty. Nothing is clipped, so two series never end
+// up under one cut-down name.
+func UsageKey(labels map[string]string) (key [3]string, ok bool) {
+	key = [3]string{labels["namespace"], labels["workload"], labels["model_name"]}
+	if !dnsLabel.MatchString(key[0]) || key[2] == "" || !display.Showable(key[2], maxLabelText) {
+		return key, false
+	}
+	if !display.Showable(key[1], maxLabelText) {
+		key[1] = ""
+	}
+	return key, true
+}
+
 // Workload is a model's Deployment.
 type Workload struct{ Namespace, Deployment string }
 
@@ -506,16 +526,9 @@ func (s *Source) Snapshot(now time.Time) Snapshot {
 		"failed24h":      nil, // becomes ErrorRate below
 	} {
 		for _, r := range s.instant[name] {
-			// Label values are written by whoever publishes the series and reach every
-			// viewer: a series without a plain namespace and model name is dropped, a
-			// workload that cannot be shown as it is is left empty. Nothing is clipped,
-			// so two series never end up under one cut-down name.
-			key := [3]string{r.Labels["namespace"], r.Labels["workload"], r.Labels["model_name"]}
-			if !dnsLabel.MatchString(key[0]) || key[2] == "" || !display.Showable(key[2], maxLabelText) {
+			key, ok := UsageKey(r.Labels)
+			if !ok {
 				continue
-			}
-			if !display.Showable(key[1], maxLabelText) {
-				key[1] = ""
 			}
 			v := r.Points[0].V
 			if field == nil {

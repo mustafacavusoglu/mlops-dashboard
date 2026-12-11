@@ -1,3 +1,4 @@
+import { KindTag } from '../KindTag'
 import type { ReactNode } from 'react'
 import { DataTable, OpenButton, openRow, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
@@ -124,7 +125,7 @@ function CalendarCard({ ctx, limit }: { ctx: WidgetContext; limit: number }) {
   const [all, setAll] = useState(false)
   const rows = calendarRows(ctx.cronWorkflows, ctx.now)
   const quiet = ctx.cronWorkflows.length - rows.length
-  return <Panel title="Çalışma takvimi · önümüzdeki 24 saat" subtitle={`Her çizgi bir çalışma · ilk çalışacak üstte · ${formatNumber(rows.length)} iş`}>
+  return <Panel title={<><KindTag kind="batch" />Çalışma takvimi · önümüzdeki 24 saat</>} subtitle={`Her çizgi bir çalışma · ilk çalışacak üstte · ${formatNumber(rows.length)} iş`}>
     {rows.length ? <RunCalendar now={ctx.now} hours={CALENDAR_HOURS} rows={rows.slice(0, limit).map(calendarRow(ctx))} /> : <p className="chart-empty">Önümüzdeki 24 saatte planlanan çalışma yok.</p>}
     <MoreLine hidden={rows.length - Math.min(rows.length, limit)} what="iş" onOpen={() => setAll(true)} />
     {rows.length ? <p className="chart-note"><RunLegend /></p> : null}
@@ -144,7 +145,7 @@ function ProgressCard({ ctx, limit }: { ctx: WidgetContext; limit: number }) {
       ? <button type="button" className="link-button" title={`${jobs[0].name} · ayrıntısını aç`} onClick={() => navigate({ page: 'exec-batch', item: itemRef(metrics.namespace, jobs[0].name) })}>{jobs[0].name} <small className="muted">({metrics.namespace})</small></button>
       : metrics.namespace} />
   </li>)}</ul>
-  return <Panel title="Batch ilerlemesi" subtitle="İşlerin kendi yayımladığı metrikler, proje bazında · ilerleme: işlenen kayıt no / girdi tablosunun son kayıt no · tam sayı ve metrik adı için hücrenin üzerine gelin">
+  return <Panel title={<><KindTag kind="batch" />Batch ilerlemesi</>} subtitle="İşlerin kendi yayımladığı metrikler, proje bazında · ilerleme: işlenen kayıt no / girdi tablosunun son kayıt no · tam sayı ve metrik adı için hücrenin üzerine gelin">
     {rows.length ? <TeamFiltered rows={rows} team={(row) => row.team}>{(shown, select) => <>
       {select ? <div className="filter-selects">{select}</div> : null}
       {strips(shown.slice(0, limit), ctx.navigate)}
@@ -162,7 +163,7 @@ export const BATCH: Widget[] = [
     description: 'Zamanlanmış işlerin son çalışmalarındaki başarı oranı.',
     render: (ctx) => {
       const batch = batchStats(ctx.cronWorkflows)
-      return <KpiTile label="Zamanlanmış iş başarısı" value={batch.ratio === undefined ? DASH : pct(batch.ratio * 100, 0)} tone={batch.runs && !batch.failed ? 'good' : undefined}
+      return <KpiTile label={<><KindTag kind="batch" />Zamanlanmış iş başarısı</>} value={batch.ratio === undefined ? DASH : pct(batch.ratio * 100, 0)} tone={batch.runs && !batch.failed ? 'good' : undefined}
         sub={batch.runs ? `son ${formatNumber(batch.runs)} çalışmadan ${formatNumber(batch.runs - batch.failed)} tanesi başarılı` : 'biten çalışma yok'} />
     },
   },
@@ -172,7 +173,7 @@ export const BATCH: Widget[] = [
     render: (ctx) => {
       const rows = calendarRows(ctx.cronWorkflows, ctx.now)
       const runs = rows.reduce((sum, row) => sum + row.runs.length, 0)
-      return <KpiTile label="Önümüzdeki 24 saat" value={`${formatNumber(runs)} çalışma`} sub={rows.length ? `${formatNumber(rows.length)} iş çalışacak` : 'planlanan çalışma yok'} />
+      return <KpiTile label={<><KindTag kind="batch" />Önümüzdeki 24 saat</>} value={`${formatNumber(runs)} çalışma`} sub={rows.length ? `${formatNumber(rows.length)} iş çalışacak` : 'planlanan çalışma yok'} />
     },
   },
   {
@@ -191,7 +192,7 @@ export const BATCH: Widget[] = [
     render: (ctx) => {
       const batch = batchStats(ctx.cronWorkflows)
       const jobs = batch.jobs.filter((job) => job.failed).sort((a, b) => b.failed - a.failed)
-      return <Panel title="Başarısız olan zamanlanmış işler" subtitle={batch.runs ? `Son ${formatNumber(batch.runs)} çalışma içinde · kutular eskiden yeniye` : 'Biten çalışma yok'}>
+      return <Panel title={<><KindTag kind="batch" />Başarısız olan zamanlanmış işler</>} subtitle={batch.runs ? `Son ${formatNumber(batch.runs)} çalışma içinde · kutular eskiden yeniye` : 'Biten çalışma yok'}>
         {jobs.length ? <table className="mini-table">
           <thead><tr><th scope="col">İş</th><th scope="col">Son çalışmalar</th><th scope="col">Başarısız</th><th><span className="visually-hidden">Detay</span></th></tr></thead>
           <tbody>{jobs.map(({ workflow: w, runs, failed }) => <tr key={`${w.namespace}/${w.name}`} {...openRow(() => ctx.navigate({ page: 'exec-batch', item: itemRef(w.namespace, w.name) }))}>
@@ -210,7 +211,7 @@ export const BATCH: Widget[] = [
     render: (ctx, options) => {
       const all = [...ctx.cronWorkflows].sort((a, b) => Number(batchTone(b) === 'critical') - Number(batchTone(a) === 'critical') || a.name.localeCompare(b.name))
       return <TeamFiltered rows={all} team={(w) => w.team}>{(rows, select) =>
-        <Panel title="Zamanlanmış işler" subtitle={`${rows.length} iş · sorunlular üstte · ada tıklayınca ayrıntısı açılır`} actions={select}>
+        <Panel title={<><KindTag kind="batch" />Zamanlanmış işler</>} subtitle={`${rows.length} iş · sorunlular üstte · ada tıklayınca ayrıntısı açılır`} actions={select}>
           <DataTable rows={rows} pageSize={optLimit(options, 15)} columns={batchColumns(ctx.navigate, !!select)}
             onRowClick={(w) => ctx.navigate({ page: 'exec-batch', item: itemRef(w.namespace, w.name) })} rowKey={(w) => `${w.namespace}/${w.name}`} empty="Zamanlanmış iş yok." />
         </Panel>}</TeamFiltered>

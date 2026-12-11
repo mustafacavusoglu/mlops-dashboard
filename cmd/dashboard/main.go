@@ -25,6 +25,7 @@ import (
 	"monitor/internal/projects"
 	"monitor/internal/readonly"
 	"monitor/internal/registry"
+	"monitor/internal/report"
 	"monitor/internal/screens"
 	"monitor/internal/thanos"
 	"monitor/internal/values"
@@ -167,6 +168,22 @@ func main() {
 		api.Handle("/api/insight", insightSource.Handler(roles.Editor, func(r *http.Request) map[string]bool {
 			return screenSource.ManagerMetrics(roles.Groups(r))
 		}))
+	}
+	// The period report (sums per day and month, viewers too), read every 15
+	// minutes and served from memory. Without either source the route is absent
+	// (404), which the UI reads as "report off".
+	if cfg.ThanosURL != "" || cfg.LiteLLMURL != "" {
+		var thanosClient *thanos.Client
+		var litellmClient *litellm.Client
+		if cfg.ThanosURL != "" {
+			thanosClient = thanos.New(cfg.ThanosURL, cfg.UpstreamTimeout)
+		}
+		if cfg.LiteLLMURL != "" {
+			litellmClient = litellm.NewClient(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout)
+		}
+		reportSource := report.NewSource(thanosClient, litellmClient, cfg.Serving, cfg.ReportTimezone, cfg.ReportDataDir)
+		go reportSource.Run(ctx)
+		api.Handle("/api/report", reportSource)
 	}
 	if historySource != nil {
 		// minute-by-minute replica history is part of the MLOps view

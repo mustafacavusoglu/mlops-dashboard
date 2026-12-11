@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --experimental-strip-types --no-warnings test/access.test.ts && node --experimental-strip-types --no-warnings test/exec.test.ts && node --experimental-strip-types --no-warnings test/screens.test.ts"
+    "test": "node --experimental-strip-types --no-warnings test/access.test.ts && node --experimental-strip-types --no-warnings test/exec.test.ts && node --experimental-strip-types --no-warnings test/screens.test.ts && node --experimental-strip-types --no-warnings test/report.test.ts && node --experimental-strip-types --no-warnings test/pdf.test.ts"
   },
   "dependencies": {
+    "html-to-image": "1.11.13",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },

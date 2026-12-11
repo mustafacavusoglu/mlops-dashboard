@@ -1,0 +1,64 @@
+import type { Navigate } from '../lib/useRoute'
+import { money } from './highlights'
+import { KindTag, METRIC_KIND } from './KindTag'
+import { compact, DASH, KpiTile, pct } from './parts'
+import { change, CHOICE_LABEL, isAverage, pointChange, readChoice, ROLLING, writeChoice, yearsOf, type Metric, type PeriodView, type ReportResponse } from './report'
+
+/** How each metric is named and written on screen. */
+export const METRIC_TEXT: Record<Metric, { label: string; short: string; format: (v: number) => string; usage: boolean }> = {
+  rows: { label: 'Tahmin edilen satır', short: 'Satır', format: compact, usage: true },
+  requests: { label: 'LLM isteği', short: 'İstek', format: compact, usage: true },
+  tokens: { label: 'LLM token', short: 'Token', format: compact, usage: true },
+  spend: { label: 'LiteLLM harcaması', short: 'Harcama', format: money, usage: false },
+  gatewayRequests: { label: 'Geçit isteği', short: 'Geçit isteği', format: compact, usage: true },
+  gatewayTokens: { label: 'Geçit tokenı', short: 'Geçit tokenı', format: compact, usage: true },
+  gpuUtilization: { label: 'GPU kullanımı ort.', short: 'GPU kullanımı', format: (v) => pct(v, 0), usage: true },
+  gpuAllocation: { label: 'GPU tahsisi ort.', short: 'GPU tahsisi', format: (v) => pct(v, 0), usage: true },
+}
+
+/** Haftalık · 2 Haftalık · Aylık · Yıllık, and with Yıllık the years the report holds. The choice lives in the route. */
+export function PeriodSwitch({ report, filter, navigate }: { report?: ReportResponse; filter: string; navigate: Navigate }) {
+  const choice = readChoice(filter)
+  const years = report ? yearsOf(report) : []
+  const year = /^\d{4}$/.test(choice)
+  const pick = (next: string) => navigate({ filter: writeChoice(filter, next) })
+  const button = (value: string, label: string, active: boolean) =>
+    <button key={value} type="button" role="radio" aria-checked={active} className={active ? 'active' : ''} onClick={() => pick(value)}>{label}</button>
+  return <span className="period-switch">
+    <span className="segmented" role="radiogroup" aria-label="Dönem">
+      {ROLLING.map((id) => button(id, CHOICE_LABEL[id], choice === id))}
+      {years.length ? button(year && years.includes(choice) ? choice : years.at(-1)!, 'Yıllık', year) : null}
+    </span>
+    {year && years.length > 1 ? <span className="segmented" role="radiogroup" aria-label="Yıl">
+      {years.map((y) => button(y, y, y === choice || (!years.includes(choice) && y === years.at(-1))))}
+    </span> : null}
+  </span>
+}
+
+/** The change against the earlier period: arrow and percent (an average: percentage points); a rise in usage is good, spend stays neutral. */
+function Change({ metric, view }: { metric: Metric; view: PeriodView }) {
+  const average = isAverage(metric)
+  const c = (average ? pointChange : change)(view.current[metric], view.previous[metric])
+  if (c === undefined) return <span className="kpi-sub">{view.year ? `${view.months.filter((m) => m.totals[metric] !== undefined).length} ayın ${average ? 'ortalaması' : 'toplamı'}` : 'önceki dönemin verisi yok'}</span>
+  const flat = Math.abs(c) < 0.5
+  const tone = flat || !METRIC_TEXT[metric].usage ? 'neutral' : c > 0 ? 'good' : 'warning'
+  const size = Math.abs(c) < 10 ? (Math.round(Math.abs(c) * 10) / 10).toLocaleString('tr-TR') : String(Math.round(Math.abs(c)))
+  const text = flat ? '→ aynı' : `${c > 0 ? '↑' : '↓'} ${average ? `${size} puan` : `%${size}`}`
+  return <span className={`kpi-sub toned tone-${tone}`}>{text} · {view.against}</span>
+}
+
+const TILES: Metric[] = ['rows', 'requests', 'tokens', 'spend']
+/** Shown only when the report has them (a cluster without GPUs has neither). */
+const GPU_TILES: Metric[] = ['gpuUtilization', 'gpuAllocation']
+
+/** One tile per headline metric of the period, each with its change. */
+export function PeriodTiles({ view }: { view: PeriodView }) {
+  return <div className="kpi-row">
+    {[...TILES, ...GPU_TILES.filter((metric) => view.current[metric] !== undefined)].map((metric) => {
+      const value = view.current[metric]
+      return <KpiTile key={metric} label={<><KindTag kind={METRIC_KIND[metric]} />{`${METRIC_TEXT[metric].label} · ${view.title.toLocaleLowerCase('tr-TR')}`}</>}
+        value={value === undefined ? DASH : METRIC_TEXT[metric].format(value)}
+        sub={value === undefined ? 'kaynak bağlı değil ya da veri yok' : <Change metric={metric} view={view} />} />
+    })}
+  </div>
+}

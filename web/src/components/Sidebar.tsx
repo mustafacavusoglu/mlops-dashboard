@@ -31,8 +31,11 @@ export function Sidebar({ items, page, screen, sources, insight, open, onNavigat
   return <>
     <aside className={`sidebar ${open ? 'open' : ''}`} aria-label="Ana menü">
       <div className="brand">
-        <span className="brand-mark" aria-hidden="true">◆</span>
-        <div><strong>MLOps Monitor</strong><small>OpenShift</small></div>
+        {/* the logo goes to the first page of the menu, the home page of the viewer's role */}
+        <button type="button" className="brand-home" aria-label="Ana ekrana git" onClick={() => items[0] && onNavigate(items[0])}>
+          <span className="brand-mark" aria-hidden="true">◆</span>
+          <span><strong>MLOps Monitoring</strong><small>OpenShift</small></span>
+        </button>
         <button type="button" className="icon-button sidebar-close" aria-label="Menüyü kapat" onClick={onClose}><Icon name="close" /></button>
       </div>
       <nav>
@@ -65,3 +68,4 @@ export function Sidebar({ items, page, screen, sources, insight, open, onNavigat
     {open ? <div className="scrim" onClick={onClose} aria-hidden="true" /> : null}
   </>
 }
+

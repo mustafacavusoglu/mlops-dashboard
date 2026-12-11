@@ -212,10 +212,13 @@ func TestInstallExampleMatchesTheTemplate(t *testing.T) {
 }
 
 // The app only reads: it changes nothing in the cluster or in any system it
-// talks to (Azure Repos, Nexus, Thanos, LiteLLM). Three things make that so,
+// talks to (Azure Repos, Nexus, Thanos, LiteLLM). Its one write is the period
+// report's file, report.json, on its own volume. Four things make that so,
 // and this test holds them in place:
 //
 //   - the ClusterRole grants nothing but list and watch;
+//   - every mount is read-only but the report volume, which only the
+//     dashboard container mounts, and only internal/report/store.go writes files;
 //   - every HTTP and Kubernetes client is built on readonly.Transport, which
 //     refuses any request other than GET and HEAD before it is sent (tested
 //     in internal/readonly) - this, not the search below, is the guarantee;
@@ -233,19 +236,45 @@ func TestTheAppOnlyReads(t *testing.T) {
 			Name, Value string
 		} `json:"parameters"`
 		Objects []struct {
-			Kind  string `json:"kind"`
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
 			Rules []struct {
 				Verbs []string `json:"verbs"`
 			} `json:"rules"`
 			RoleRef struct {
 				Name string `json:"name"`
 			} `json:"roleRef"`
+			Spec struct {
+				Strategy struct {
+					Type string `json:"type"`
+				} `json:"strategy"`
+				Template struct {
+					Spec struct {
+						Containers []struct {
+							Name         string `json:"name"`
+							VolumeMounts []struct {
+								Name      string `json:"name"`
+								MountPath string `json:"mountPath"`
+								ReadOnly  bool   `json:"readOnly"`
+							} `json:"volumeMounts"`
+						} `json:"containers"`
+						Volumes []struct {
+							Name                  string `json:"name"`
+							PersistentVolumeClaim *struct {
+								ClaimName string `json:"claimName"`
+							} `json:"persistentVolumeClaim"`
+						} `json:"volumes"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
 		} `json:"objects"`
 	}
 	if err := yaml.Unmarshal(template, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	roles, bound := 0, []string{}
+	roles, bound, claims := 0, []string{}, []string{}
 	for _, object := range parsed.Objects {
 		switch object.Kind {
 		case "ClusterRole", "Role":
@@ -259,11 +288,44 @@ func TestTheAppOnlyReads(t *testing.T) {
 			}
 		case "ClusterRoleBinding", "RoleBinding":
 			bound = append(bound, object.RoleRef.Name)
+		case "PersistentVolumeClaim":
+			claims = append(claims, object.Metadata.Name)
+		case "Deployment":
+			pod := object.Spec.Template.Spec
+			if object.Spec.Strategy.Type != "Recreate" {
+				t.Errorf("Deployment strategy %q: the report volume has one writer, so Recreate", object.Spec.Strategy.Type)
+			}
+			for _, volume := range pod.Volumes {
+				if volume.PersistentVolumeClaim != nil && (volume.Name != "report" || volume.PersistentVolumeClaim.ClaimName != "${APP_NAME}-report") {
+					t.Errorf("volume %s mounts claim %q: only the report volume is a claim", volume.Name, volume.PersistentVolumeClaim.ClaimName)
+				}
+			}
+			for _, container := range pod.Containers {
+				for _, mount := range container.VolumeMounts {
+					report := container.Name == "dashboard" && mount.Name == "report" && mount.MountPath == "/var/lib/mlops-monitor/report"
+					if !mount.ReadOnly && !report {
+						t.Errorf("%s mounts %s writable; only the dashboard's report volume may be", container.Name, mount.Name)
+					}
+					if mount.Name == "report" && !report {
+						t.Errorf("%s mounts the report volume at %s", container.Name, mount.MountPath)
+					}
+				}
+			}
 		}
+	}
+	if len(claims) != 1 || claims[0] != "${APP_NAME}-report" {
+		t.Errorf("claims = %q: the report volume is the only one", claims)
+	}
+	if !strings.Contains(string(template), "REPORT_DATA_DIR: /var/lib/mlops-monitor/report\n") {
+		t.Error("REPORT_DATA_DIR is not the report volume's mount path")
 	}
 	defaults := map[string]string{}
 	for _, p := range parsed.Parameters {
 		defaults[p.Name] = p.Value
+	}
+	// the report volume is ReadWriteOnce: one writer
+	if defaults["REPLICAS"] != "1" {
+		t.Errorf("REPLICAS = %q, want 1", defaults["REPLICAS"])
 	}
 	// user:info reads the user's name and groups and nothing else; the registry is asked without transferring the manifest
 	if defaults["OAUTH_SCOPE"] != "user:info" || defaults["REGISTRY_CHECK_METHOD"] != "HEAD" {
@@ -280,7 +342,11 @@ func TestTheAppOnlyReads(t *testing.T) {
 	writes := regexp.MustCompile(`http\.Method(Post|Put|Patch|Delete)|"(POST|PUT|PATCH|DELETE)"|http\.Post|\.PostForm\(|` +
 		`\.(Create|Update|UpdateStatus|Patch|Delete|DeleteCollection|Apply|Evict)\(|` +
 		`\.(UpdateScale|ApplyScale|ApplyStatus|CreateToken|Verb|Post|Put)\(|` +
-		`os\.(WriteFile|Create|OpenFile|Remove|RemoveAll|Mkdir|MkdirAll|Rename|Chmod|Chown|Symlink|Link|Truncate)\(|"os/exec"|ioutil\.WriteFile`)
+		`os\.(WriteFile|Create|CreateTemp|OpenFile|Remove|RemoveAll|Mkdir|MkdirAll|MkdirTemp|Rename|Chmod|Chown|Symlink|Link|Truncate)\(|"os/exec"|ioutil\.WriteFile`)
+	// the report's file is written here and nowhere else
+	const reportStore = "../internal/report/store.go"
+	fileWrite := regexp.MustCompile(`^os\.(CreateTemp|Rename|Remove)\($`)
+	storeWrites := 0
 	// whoever makes a client makes it on the read-only transport
 	makesClient := regexp.MustCompile(`http\.Client\{|rest\.InClusterConfig\(|rest\.TransportFor\(|http\.DefaultClient|http\.Get\(|http\.Head\(`)
 	checked, clients := 0, 0
@@ -302,6 +368,10 @@ func TestTheAppOnlyReads(t *testing.T) {
 			}
 			for number, line := range strings.Split(string(source), "\n") {
 				if found := writes.FindString(line); found != "" && !strings.HasPrefix(strings.TrimSpace(line), "//") {
+					if filepath.ToSlash(path) == reportStore && fileWrite.MatchString(found) {
+						storeWrites++
+						continue
+					}
 					t.Errorf("%s:%d has %q: the app must not change anything, here or elsewhere", path, number+1, found)
 				}
 			}
@@ -310,6 +380,9 @@ func TestTheAppOnlyReads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if storeWrites == 0 {
+		t.Errorf("%s writes nothing: the allowance for it is stale", reportStore)
 	}
 	if checked < 20 || clients < 6 {
 		t.Fatalf("%d source files read, %d of them make a client: the test no longer looks at the program", checked, clients)

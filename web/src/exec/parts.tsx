@@ -27,7 +27,7 @@ export const minutes = (total: number) => (total < 60 ? `${total} dk` : `${Math.
 export const DASH = '—'
 
 /** One stat tile; a screen puts consecutive tiles in one row. */
-export function KpiTile({ label, value, sub, tone }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone }) {
+export function KpiTile({ label, value, sub, tone }: { label: ReactNode; value: ReactNode; sub?: ReactNode; tone?: Tone }) {
   return <div className={`kpi ${tone ? `kpi-${tone}` : ''}`}>
     <span className="kpi-label">{label}</span>
     <strong className="kpi-value">{value}</strong>

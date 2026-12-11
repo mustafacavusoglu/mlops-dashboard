@@ -13,11 +13,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
-	"monitor/internal/readonly"
 	"monitor/internal/webui"
 )
 
@@ -86,7 +84,7 @@ var lists = []list{
 }
 
 type Handler struct {
-	client *client
+	client *Client
 
 	mu       sync.Mutex
 	cached   map[string]any
@@ -99,9 +97,7 @@ func NewHandler(baseURL, masterKey string, timeout time.Duration) *Handler {
 	if baseURL == "" {
 		return &Handler{}
 	}
-	return &Handler{client: &client{base: strings.TrimRight(baseURL, "/"), key: masterKey, http: &http.Client{Timeout: timeout, Transport: readonly.Transport(nil),
-		// the master key is not sent anywhere a redirect points
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}}
+	return &Handler{client: NewClient(baseURL, masterKey, timeout)}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

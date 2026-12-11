@@ -9,7 +9,7 @@ const WIDTH_LABEL: Record<Width, string> = { kpi: 'Küçük (gösterge)', half: 
 
 /** A source that is not configured: its widgets are left out of a screen (and flagged in the catalog). */
 export const sourceOff = (ctx: WidgetContext, widget: Widget) =>
-  (widget.source === 'thanos' && ctx.insightOff) || (widget.source === 'litellm' && ctx.liteOff)
+  (widget.source === 'thanos' && ctx.insightOff) || (widget.source === 'litellm' && ctx.liteOff) || (widget.source === 'report' && ctx.reportOff)
 
 type Change = (widgets: ScreenWidget[]) => void
 
@@ -102,7 +102,7 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
     {rows.map((row, index) => row.width === 'full' ? card(row.cells[0])
       : <div key={index} className={row.width === 'kpi' ? 'kpi-row' : 'grid-2 screen-grid'}>{row.cells.map(card)}</div>)}
     {!items.length ? <p className="chart-empty">{widgets.length ? 'Bu ekrandaki kartların veri kaynağı bağlı değil.' : onChange ? 'Ekran boş. “Kart ekle” ile başlayın.' : 'Bu ekranda henüz kart yok.'}</p> : null}
-    {hidden && items.length ? <p className="chart-note">{hidden} kart gösterilmiyor: veri kaynağı ({[ctx.insightOff && 'Thanos', ctx.liteOff && !ctx.liteDenied && 'LiteLLM'].filter(Boolean).join(', ')}) bağlı değil.</p> : null}
+    {hidden && items.length ? <p className="chart-note">{hidden} kart gösterilmiyor: veri kaynağı ({[ctx.insightOff && 'Thanos', ctx.liteOff && !ctx.liteDenied && 'LiteLLM', ctx.reportOff && 'Dönem raporu'].filter(Boolean).join(', ')}) bağlı değil.</p> : null}
     {onChange && widgets.length >= LIMITS.widgets ? <p className="chart-note">Bir ekranda en çok {LIMITS.widgets} kart olabilir.</p> : null}
   </div>
 }

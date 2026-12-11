@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Litellm } from '../litellm/access'
 import type { DashboardResponse } from '../types'
 import type { Insight } from './types'
+import { periodView, readChoice, type ReportResponse } from './report'
+import { PeriodSwitch } from './period'
+import { Download, NO_EXPORT } from './Download'
 import { ALL_NAMESPACES, NO_FILTER, type Navigate } from '../lib/useRoute'
 import { Catalog } from './Catalog'
 import { BUILTIN_SCREENS, KIND_LABEL, PERSONAL_PREFIX, type ScreenKind } from './screens'
@@ -11,7 +14,7 @@ import { AUDIENCES, freeScreenId, LIMITS, MANAGER_PAGES, validateScreen, type Au
 import type { WidgetContext } from './widget'
 import { managerProblemsOn } from './figures'
 import { applyPageFilters, PAGE_FILTERS } from './pageFilters'
-import { filtersOf } from './widgets'
+import { filtersOf, findWidget } from './widgets'
 import { decodeSelection, encodeSelection } from '../lib/filters'
 import { MultiFilter } from '../components/MultiFilter'
 
@@ -117,6 +120,7 @@ export type ScreenData = {
   dashboard: DashboardResponse; namespace: string
   insight?: Insight; insightOff: boolean
   lite: { data: Litellm | null; error: string }; liteOff: boolean
+  report?: ReportResponse; reportOff: boolean
   /** The viewer's role may not read LiteLLM: its cards are left out without a note. */
   liteDenied?: boolean
 }
@@ -185,9 +189,12 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate, canE
     navigate({ page: screen.audience === 'manager' ? 'exec' : 'overview', namespace: ALL_NAMESPACES })
   }
   const shown = editing ? draft : screen
+  const pageRef = useRef<HTMLDivElement>(null)
+  const hasReport = shownWidgets.some((item) => findWidget(item.widget)?.source === 'report') && !data.reportOff
+  const period = hasReport && data.report ? periodView(data.report, readChoice(filter))?.title : undefined
 
-  return <div className="page">
-    <div className="screen-bar">
+  return <div className="page" ref={pageRef}>
+    <div className={`screen-bar ${NO_EXPORT}`}>
       <span className={`badge tone-${kind === 'personal' ? 'info' : 'neutral'}`}>{KIND_LABEL[kind]}</span>
       <span className="muted screen-note">
         {kind === 'builtin' ? 'Uygulamayla gelen ekran' : kind === 'shared' ? (screen.replaces ? 'MLOps ekibinin düzenlediği sayfa' : 'MLOps ekibinin herkesle paylaştığı ekran')
@@ -213,11 +220,15 @@ export function ScreenPage({ screen, kind, data, filter, screens, navigate, canE
           <button type="button" className="text-button" onClick={() => setDialog('export')}>Dışa aktar</button>
           {kind === 'personal' ? <button type="button" className="text-button danger" onClick={remove}>Sil</button> : null}
         </>}
+        {!editing && audience === 'manager' ? <Download target={pageRef} info={{ title: screen.title, period, page: screen.id }} /> : null}
       </span>
     </div>
     {errors.length ? <div className="notice" role="alert">Kaydedilemedi: <ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul></div> : null}
     {editing ? <ScreenForm draft={draft} namespaces={data.dashboard.namespaces} onChange={setDraft} /> : null}
-    {bar.views.length ? <MultiFilter views={bar.views} selection={bar.sel} onChange={(next) => navigate({ filter: encodeSelection(filter, PAGE_FILTERS, next) })} /> : null}
+    {!editing && hasReport
+      ? <div className={`period-bar ${NO_EXPORT}`}><span className="muted">Dönem raporu:</span><PeriodSwitch report={data.report} filter={filter} navigate={navigate} /></div> : null}
+    {/* an export shows the filters only when some are chosen: they say what the figures cover */}
+    {bar.views.length ? <div className={Object.values(bar.sel).some((v) => v.length) ? undefined : NO_EXPORT}><MultiFilter views={bar.views} selection={bar.sel} onChange={(next) => navigate({ filter: encodeSelection(filter, PAGE_FILTERS, next) })} /></div> : null}
     <ScreenView widgets={shown.widgets} ctx={ctx} onChange={editing ? (widgets) => setDraft({ ...draft, widgets }) : undefined} />
     {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
       onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}

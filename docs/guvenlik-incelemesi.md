@@ -13,6 +13,7 @@
 | 4 | Yetki yönetimi (viewer ve editör rolleri, yetki dosyası), üç tur | İlk tasarımda 1 yüksek, 1 orta bulgu (R-01, R-02); ikisi de giderildi. |
 | 5 | Batch tabloları: proje `values.yaml` dosyalarının okunması ve dosyadaki imaj kimliğinin Nexus kontrolü; ardından düzeltmelerin bağımsız doğrulaması | 1 yüksek, 3 orta, 11 düşük/bilgi bulgu (V-01 … V-15). Doğrulamada 11’i kapalı, 4’ü kısmen kapalı bulundu ve 5 ek madde çıktı; bunlar da giderildi, biri (V-06’nın bir kısmı) kabul edildi. |
 | 6 | 0.0.40: tabloların CronWorkflow spec’inden okunması, ortamlar, ekip, batch metrikleri, GPU profilleri, gruplu ekranlar; önceki turun açık maddeleri | Viewer’a giden kısım yeniden tanımlandı; 4 açık madde kapatıldı. Ardından bağımsız bir inceleme 6 bulgu çıkardı (2 orta, 2 düşük-orta, 2 düşük); hepsi giderildi (aşağıda “0.0.40 Turu”). Bu son düzeltmeler ayrıca yeniden denetlenmedi. |
+| 7 | 0.0.41: dönem raporu (Thanos ve LiteLLM’den günlük rakamlar, uygulamanın kendi diskine yazdığı `report.json`) | Kodu yazan oturumun kendi incelemesi (aşağıda “0.0.41 Turu”); bağımsız bir denetçi henüz bakmadı. |
 | 3 | Arayüz, birbirinden bağımsız iki denetçi | Betik çalıştırma, işaretleme, CSS ya da adres enjeksiyonu bulunmadı. İkinci denetçi üç erişilebilirlik bulgusu çıkardı: 1 yüksek, 2 orta (W-01 … W-03), ayrıca düşük ve bilgi düzeyinde bulgular. |
 
 Çalıştırılan araçlar: `go vet`, `go test -race`, `staticcheck`, `gosec`, `govulncheck`, `npm audit`, `go mod verify`, git geçmişinde sır taraması.
@@ -181,6 +182,56 @@ Bu kurallar `TestViewerGetsTheManagerShareOnly`, `TestScreensWithGroupsGoOnlyToM
 | N4-20 | Düşük | `workflowSpec.templates` içinde aynı adı taşıyan iki template’ten hangisinin okunduğu belirsizdi. | Giderildi | Aynı ad iki kez varsa belirsizdir. | Aynı test (“two templates with one name”) |
 | N4-21 | Düşük | Adı Argo ifadesiyle kurulan bir ortam değişkeni (`name: "{{item}}"`) çalışma anında düz bir `INPUT_*`/`OUTPUT_*` değerini ezebiliyordu ve kırpma onu sessizce atıyordu; `podSpecPatch` içindeki strategic-merge yönergeleri (`$patch: replace`, `$retainKeys`, `$setElementOrder/…`) `env` anahtarı olmadan env’i silip değiştirebiliyordu; yamanın anahtarları büyük/küçük harfe duyarlı karşılaştırılıyordu (`Env`). | Giderildi | Adı düz bir değişken adı olmayan (`^[A-Za-z_][A-Za-z0-9_]*$`) ya da `{{` içeren bir girdi, ya da girdi listesi olmayan bir `env`, container’da bir işaret bırakır; ulaşılan bir container’da (ve `templateDefaults`’ta) bu işaret belirsizliktir. Yamada `$` ile başlayan herhangi bir anahtar belirsizliktir; `containers`, `env` ve benzeri anahtarlar büyük/küçük harf ayırmadan karşılaştırılır. | `TestTablesAreShownOnlyWhenTheSpecIsUnambiguous`, `TestTrimMarksEnvNamesMadeAtRunTime` |
 
+## 0.0.41 Turu
+
+Bu sürüm dönem raporunu ekler: son 7, 14 ve 30 günün, her ayın ve her yılın tahmin edilen satır, LLM isteği, token ve LiteLLM harcaması (README, “Dönem Raporu”). Uygulama ilk kez bir şey yazar: kendi diskine tek bir dosya. Bu turda değişen sınırlar aşağıdadır.
+
+### Yeni Yazma Yolu
+
+| Konu | Nasıl |
+|---|---|
+| Ne yazılır | Yalnızca `REPORT_DATA_DIR/report.json`: günlük ve aylık toplamlar (metrik → model adı → sayı). Anahtar, token, kullanıcı ya da takım yoktur. `REPORT_DATA_DIR` boşsa hiçbir şey yazılmaz. |
+| Nereye | Template’in oluşturduğu `<APP_NAME>-report` PVC’si (`ReadWriteOnce`), yalnızca `dashboard` container’ına `/var/lib/mlops-monitor/report` olarak bağlanır. Kök dosya sistemi salt okunur kalır; oauth-proxy diski görmez. `fsGroup` verilmez (restricted SCC atar). Yol açılışta doğrulanır: mutlak ve temiz olmalı, `/` olamaz. |
+| Nasıl | `os.CreateTemp` ile aynı dizinde `0600` izinli geçici dosya, `Sync`, ardından `os.Rename` ile yerine taşıma: çökme yarım dosya bırakmaz. Yalnızca içerik değiştiğinde ve en çok 15 dakikada bir yazılır. 16 MiB’ı aşan içerik yazılmaz; yazılamayan içerik kaynak durumunu “error” yapar. Açılışta yarım kalmış yazmaların `.report.json-*.tmp` dosyaları silinir. |
+| Okurken | En çok 16 MiB okunur. Dosya JSON değilse ya da biçimi tutmuyorsa, `version` 1 değilse, sınırı aşıyorsa ya da JSON’dan sonra veri varsa dosya kullanılmaz ve **üzerine yazılmaz**: `report.json.bad-<unix>` adıyla kenara alınır (en yeni üç tanesi kalır). Kenara alınamazsa uygulama o çalışma boyunca hiç yazmaz. İzin verilmeyen tek bir kayıt (geçersiz gün ya da ay, bilinmeyen metrik, negatif ya da sonlu olmayan değer, `display.Showable`’dan geçmeyen ad, geçersiz gün sayısı) yalnızca kendisi atılır; log’a sorunun türü yazılır, değeri yazılmaz. Tarayıcıya giden hata metni sabittir, dosya yolu ya da ayrıştırıcı hatası içermez. |
+| Kod | Dosya yazan tek kaynak `internal/report/store.go`’dur. `TestTheAppOnlyReads` başka bir dosyada `os.CreateTemp`, `os.Rename`, `os.Remove`, `os.WriteFile` vb. görürse, Template’e başka bir yazılabilir bağlama, başka bir PVC ya da yeni bir RBAC fiili eklenirse ve Deployment `Recreate` değilse kırılır. |
+| Değişmeyen | Dışarıya yalnızca `GET`/`HEAD` gider (`internal/readonly`); yeni RBAC fiili yoktur; `/api/report` yalnızca `GET` kabul eder ve parametre almaz. |
+
+### LiteLLM Alan İzin Listesi
+
+Günlük harcama `GET /user/daily/activity?start_date&end_date&page&page_size=1000` ile, mevcut `internal/litellm` istemcisiyle okunur (yalnızca `GET`, yönlendirme izlenmez, yanıt en çok 16 MiB, hata metni LiteLLM’in yanıtını içermez). Yanıt, yalnızca şu alanları adlandıran tipli yapılara çözülür:
+
+- `results[].date` (`YYYY-MM-DD` değilse gün atılır),
+- `results[].breakdown.model_groups[<grup>].metrics.spend`, `.api_requests`, `.total_tokens` (yoksa `.prompt_tokens + .completion_tokens`),
+- `metadata.total_pages`, `metadata.has_more` (en çok 20 sayfa).
+
+`api_key_breakdown`, `api_keys`, `teams`, `entities` ve diğer alanlar (anahtar hash’leri, anahtar adları, kullanıcı kimlikleri) hiç çözülmez, saklanmaz, iletilmez. Grup adı `display.Showable`’dan geçmezse atılır. 404, “bu LiteLLM sürümünde uç yok” olarak sabit bir mesajla bildirilir. Testler: `TestLiteLLMDailyActivityReadsOnlyModelGroupFigures` (yanıttaki anahtar hash’i, anahtar adı, kullanıcı ve takım çıktıda yok), `TestLiteLLMWithoutTheDailyAPI`, `TestLiteLLMErrorsDoNotQuoteTheAnswer`.
+
+### Thanos Sorguları Ve Viewer’a Giden Kısım
+
+Sorgular sabittir; metne yalnızca ConfigMap’teki `BATCH_METRICS_NAMESPACE` ve `GPU_RESOURCE_NAME` (tırnaklı etiket değerleri olarak, mevcut kurallarla doğrulanmış; GPU ifadeleri `insight.GPUTotals` ile paylaşılır) ve sunucunun hesapladığı saniye sayısı girer. Model adları Kullanım sayfasıyla aynı kuraldan geçer (`insight.UsageKey`, `insight.IsNamespace`; kod paylaşılır, kopyalanmaz). `/api/report` viewer’a da gider: yalnızca toplamlar ve model ya da model grubu adları içerir; kaynak hata metinleri sabittir. Bellekteki ve dosyadaki veri metrik ve gün başına 500 adla, yanıt metrik başına 50 adla, aylar 36 ile sınırlıdır.
+
+### Denetim Bulguları (0.0.41)
+
+| No | Önem | Bulgu | Durum | Neden / Düzeltme | Test |
+|---|---|---|---|---|---|
+| M1 | Orta | Dosyadaki tek bir hatalı kayıt (ad, metrik, sayı, gün) bütün dosyayı reddettiriyor, aylık birikimin tamamını kenara aldırıyordu. | Düzeltildi | Hatalı kayıt atılır, türü log’a yazılır (değeri yazılmaz); yalnızca JSON olmayan, sürümü farklı, sınırı aşan ya da arkasında veri olan dosya kenara alınır. | `TestDecodeDropsBadEntriesAndKeepsTheRest`, `TestDecodeRefusesOnlyAFileItCannotRead` |
+| M2 | Orta | Kapanmış günde Thanos rakamları yalnızca büyüdüğü için bir kez fazla okunan gün kendiliğinden düzelmez. | Kabul edildi | Saklama sonundaki eksik okumaya karşı kural gerekli; fazla sayım kalır ve operatör düzeltir: pod durdurulur, PVC’deki `report.json` (düz JSON) dosyasında o gün düzeltilir ya da silinir (README, “Dönem Raporu”). | `TestAClosedDaysThanosFiguresOnlyGrow` |
+| L3 | Düşük | Yarım kalan bir yazmanın `.report.json-*.tmp` dosyaları diskte birikiyordu. | Düzeltildi | Açılışta yalnızca bu desene uyan dosyalar silinir. | `TestLoadRemovesLeftoverTemporaryFiles` |
+| L4 | Düşük | `write`, kilidi `fsync` boyunca tutuyordu; yavaş bir disk `/api/report` yanıtlarını bekletiyordu. | Düzeltildi | Karar kilit altında, yazma kilit dışında, sonuç yeniden kilit altında kaydedilir; yazan tek goroutine’dir. | `go test -race ./internal/report/...` |
+| L5 | Düşük | Aylar metrik başına 500 ada kadar büyüyebiliyor, 8 MiB sınırı aşılınca bellek ile disk ayrışabiliyordu. | Düzeltildi | Ay, günleri toplanınca metrik başına en büyük 100 adı tutar; sınır 16 MiB; yazılamayan içerik kaynak durumunu sabit bir mesajla “error” yapar ve bir yazma başarılı olana kadar öyle kalır. | `TestRollUpKeepsTheLargestKeysOfAMonth`, `TestSaveWritesOwnerOnlyAndLoadsBack` |
+| L6 | Düşük | `REPLICAS` varsayılanı testle korunmuyordu; ReadWriteOnce diskin tek yazanı olmalıdır. | Düzeltildi | Test varsayılanın `"1"` olduğunu doğrular. | `TestTheAppOnlyReads` |
+| L7 | Düşük | PVC’nin yazılabilir olması restricted SCC’nin `fsGroup` atamasına dayanır. | Kabul edildi | Template `fsGroup` vermez (SCC’ye bırakır); README’de kurulumdan sonra rapor dosyası hatası görülürse disk izinlerine bakılması anlatıldı. | — |
+| L8 | Düşük | Kenara alınan dosya bir öncekini siliyordu: art arda iki bozulmada ilk kanıt kayboluyordu. | Düzeltildi | `report.json.bad-*` dosyalarından en yeni üç tanesi tutulur, yalnızca daha eskileri silinir. | `TestACorruptFileIsSetAsideNotOverwritten` |
+| I9 | Bilgi | `REPORT_STORAGE_SIZE` varsayılanı `10Gi`, dosyanın boyutuna göre büyüktür. | Kabul edildi | Kurumun storage class’larının verdiği olağan en küçük boyut; dosya en çok birkaç on MiB’tır. | — |
+| I10 | Bilgi | `web/src/lib/pdf.ts` başlığındaki `.replace(/[\u0080-ÿ]/g, '')` gereksizdi (sonucu sabit bir metindi). | Düzeltildi | Aynı çıktıyı veren düz metinle değiştirildi; PDF baytları değişmedi. | `web/test/pdf.test.ts` |
+| I11 | Bilgi | `govulncheck` GO-2026-7038’i Go standart kütüphanesinde bildirdi. | Kabul edildi | `govulncheck`’e göre zafiyetli kod uygulamadan çağrılmıyor (erişilemez). Go ≥ 1.27.5 çıktığında imaj onunla yeniden derlenecek. | — |
+| I12 | Bilgi | Thanos’un 24 saatlik adımı yaz saati uygulanan bir saat diliminde geçiş günlerinde takvim gününden bir saat kayar. | Kabul edildi | Gün doğru etiketlenir, yalnızca o günün penceresi bir saat kayar; `Europe/Istanbul`’da yaz saati yoktur. | — |
+| L13 | Düşük | `REPORT_DATA_DIR` içindeki `*`, `?`, `[` geçici dosya temizliğinde ve `.bad-*` döndürmesinde desen olarak okunabilirdi. | Düzeltildi | Bu karakterler ve `\` yapılandırmada reddedilir; açılış hatası verir. | `internal/config` testleri |
+| L14 | Düşük | Sınırın tamamı kadar küçük anahtarlarla doldurulmuş bir dosya bellekte birkaç kat büyüyebilirdi. | Düzeltildi | Dosya sınırı 16 MiB’a indi (olağan boyut birkaç MiB). Dosyaya yazabilen biri zaten uygulamanın kendi diskine erişebilendir. | — |
+| L15 | Düşük | `/api/report` her istekte yeniden hesaplanıyordu; döngüyle istek atan oturum açmış bir kullanıcı CPU harcatabilirdi. | Düzeltildi | Hesaplanan yanıt 30 saniye boyunca tüm isteklere verilir. | `internal/report` testleri |
+| I16 | Bilgi | M2 ile “taklit edilebilir Thanos serisi” kabulü birleşince, sahte bir örnek kapanmış güne yazılırsa 36 ay kalır. | Kabul edildi | Gizlilik değil bütünlük sorunu; düzeltme M2’deki elle düzeltmedir. Batch metrikleri için `BATCH_METRICS_NAMESPACE` mutlaka verilmelidir, böylece yalnızca platformun exporter’ı sayılır. | — |
+
 ## Bilerek Kabul Edilenler
 
 Bunlar bulgu olarak raporlandı ve değiştirilmedi. Kurumun güvenlik ekibi farklı karar verirse her biri için yapılacak iş belirtilmiştir.
@@ -193,6 +244,7 @@ Bunlar bulgu olarak raporlandı ve değiştirilmedi. Kurumun güvenlik ekibi far
 | Sırlar ortam değişkeni olarak gelir. | OpenShift’te yaygın desen; `AZURE_TOKEN_FILE` zaten destekleniyor. | LiteLLM anahtarı için de dosya desteği eklenir. |
 | Batch tabloları, namespace sahibinin kendi CronWorkflow’unda bildirdiği değerlerdir. | Kurallar belirsiz bir spec’i göstermeyi reddettirir; bir işin çalışma anında gerçekte ne yaptığını kanıtlayamaz (ör. container’ın içindeki kod başka bir tabloya yazabilir). Hiçbir kural bir ekibin, başka bir ekibin işi için gösterileni değiştirmesine izin vermez: tablolar yalnızca işin kendi nesnesinden okunur. | İşin gerçekten yazdığı tablo, veritabanının kendi denetim kayıtlarından doğrulanır. |
 | Çıkış trafiği kısıtsız. | Dış adresler NetworkPolicy ile tanımlanamaz. | Platform ekibi EgressFirewall tanımlar (adres listesi README’de). |
+| LiteLLM harcaması model grubu başına viewer’a da görünür (dönem raporu). | Yönetici görünümünün amacı budur; yalnızca toplamdır, anahtar, kullanıcı ya da takım içermez. | `/api/report` viewer için `spend` alanlarını çıkarır (sunucuda birkaç satır). |
 | Thanos’taki seriler, metrik yayımlayabilen her iş yükünce taklit edilebilir (GPU rakamları, `BATCH_METRICS_NAMESPACE` boşken batch metrikleri). | Kaynağı sınırlayan `prometheus=`/`job=` etiketleri bu ortamda doğrulanamadı; yanlış bir etiket kartları boşaltır. | Batch için `BATCH_METRICS_NAMESPACE` verilir; GPU adları `GPU_SHOWN_PROFILES` ile sınırlanır; doğrulandıktan sonra sorgulara kaynak etiketi eklenir. |
 
 ## Sağlam Bulunanlar
@@ -222,6 +274,8 @@ Bu maddeler kurumun ortamında yapılmalıdır; burada erişim yoktu.
 9. **Chart’ın `values.yaml` dosyasını nasıl okuduğu.** Karşılaştırma Helm 3’ün kullandığı okuyucuyla yapılır; kurumdaki chart ve dağıtım aracı başka bir okuyucu kullanıyorsa ayrışma kontrolü eksik kalabilir.
 10. **0.0.40’ın yeni sorguları ve verisi.** Batch metrikleri (`mlops_batch_*`) ve profil başına GPU sorguları sahte Thanos ile test edildi. CronWorkflow’ların ortam değişkenlerinin bu adlarla ve düz değer olarak yazıldığı, diğer ortamların dallarının Azure DevOps’ta yokken 404 döndüğü ve OAuth girişinde oluşan `OAuthClientAuthorization` nesnesi cluster’da görülmedi.
 
+11. **0.0.41’in dönem raporu.** LiteLLM’in `/user/daily/activity` ucu kurumdaki sürümde denenmedi (yanıt biçimi LiteLLM kaynak kodundan alındı); PVC’nin restricted SCC altında yazılabilir olduğu, `Recreate` stratejisine `oc apply` ile geçiş (`rollingUpdate: null`) ve günlük sorguların gerçek Thanos’taki maliyeti cluster’da görülmedi.
+
 ## Testleri Çalıştırma
 
 ```sh
@@ -230,6 +284,6 @@ npm test --prefix web && npm audit --prefix web
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
-Güvenlik regresyon testleri `internal/*/security_test.go`, `internal/access`, `internal/yamlsafe`, `internal/values`, `internal/azure`, `internal/schedule`, `internal/screens`, `internal/cluster/watch_trim_test.go` ve `web/test/` içindedir.
+Güvenlik regresyon testleri `internal/*/security_test.go`, `internal/access`, `internal/yamlsafe`, `internal/values`, `internal/azure`, `internal/schedule`, `internal/screens`, `internal/cluster/watch_trim_test.go`, `internal/report`, `deploy/install_test.go` ve `web/test/` içindedir.
 
 İkinci turdan sonra eklenen vLLM motor metrikleri (sabit sorgular ve bunları gösteren kartlar) ayrı bir denetim turundan geçmedi; aynı sabit sorgu tablosunu ve aynı kart bileşenlerini kullanır.

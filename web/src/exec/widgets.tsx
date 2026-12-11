@@ -3,6 +3,7 @@ import { dict } from '../lib/dict'
 import { GATEWAY } from './widgets/gateway'
 import { GENERAL } from './widgets/general'
 import { METRIC } from './widgets/metric'
+import { PERIOD } from './widgets/period'
 import { BATCH } from './widgets/batch'
 import { INVENTORY } from './widgets/inventory'
 import { RELIABILITY } from './widgets/reliability'
@@ -15,7 +16,7 @@ import type { PageFilter } from './pageFilters'
  * Every card a screen can show. A screen is a list of these ids (see
  * validate.ts), so an id never changes once a screen may refer to it.
  */
-export const WIDGETS: Widget[] = [...GENERAL, ...INVENTORY, ...TEAMS, ...CAPACITY, ...USAGE, ...RELIABILITY, ...BATCH, ...GATEWAY, ...METRIC]
+export const WIDGETS: Widget[] = [...GENERAL, ...PERIOD, ...INVENTORY, ...TEAMS, ...CAPACITY, ...USAGE, ...RELIABILITY, ...BATCH, ...GATEWAY, ...METRIC]
 
 const BY_ID = new Map(WIDGETS.map((widget) => [widget.id, widget]))
 

@@ -32,8 +32,10 @@ func workloadLabel(expr string) string {
 	return `label_replace(` + expr + `, "workload", "$1", "pod", "(.+)-(?:predictor|kserve)-[a-z0-9]+-[a-z0-9]+")`
 }
 
-// byModel aggregates a vLLM expression per served model of each workload.
-func byModel(aggregate, expr string) string {
+// ByModel aggregates a vLLM expression per served model of each workload.
+// The period report reads its LLM figures with it too, so its rows have the
+// same names as here (see UsageKey).
+func ByModel(aggregate, expr string) string {
 	return aggregate + " by (namespace, workload, model_name) (" + workloadLabel(expr) + ")"
 }
 
@@ -58,35 +60,41 @@ func instantQueries(rules config.ServingRules) []query {
 		{"gpuDevices", "count(DCGM_FI_DEV_GPU_UTIL)"},
 		// "< bool" keeps a 0 when no GPU is idle, so "none idle" is not "no data"
 		{"gpuIdle", "sum(avg_over_time(DCGM_FI_DEV_GPU_UTIL[1h]) < bool 5)"},
-		// vLLM, per model (see byModel): traffic, speed and how full the engine is
-		{"requests24h", byModel("sum", "increase(vllm:request_success_total[24h])")},
-		{"requestRate", byModel("sum", "rate(vllm:request_success_total[5m])")},
-		{"tokens24h", byModel("sum", "increase(vllm:generation_tokens_total[24h])") + " + " + byModel("sum", "increase(vllm:prompt_tokens_total[24h])")},
-		{"outputRate", byModel("sum", "rate(vllm:generation_tokens_total[5m])")},
-		{"running", byModel("sum", "vllm:num_requests_running")},
-		{"waiting", byModel("sum", "vllm:num_requests_waiting")},
+		// vLLM, per model (see ByModel): traffic, speed and how full the engine is
+		{"requests24h", ByModel("sum", "increase(vllm:request_success_total[24h])")},
+		{"requestRate", ByModel("sum", "rate(vllm:request_success_total[5m])")},
+		{"tokens24h", ByModel("sum", "increase(vllm:generation_tokens_total[24h])") + " + " + ByModel("sum", "increase(vllm:prompt_tokens_total[24h])")},
+		{"outputRate", ByModel("sum", "rate(vllm:generation_tokens_total[5m])")},
+		{"running", ByModel("sum", "vllm:num_requests_running")},
+		{"waiting", ByModel("sum", "vllm:num_requests_waiting")},
 		{"latencyP95", p95("vllm:e2e_request_latency_seconds")},
 		{"firstTokenP95", p95("vllm:time_to_first_token_seconds")},
 		{"queueP95", p95("vllm:request_queue_time_seconds")},
 		// the time between two output tokens; the metric was renamed in newer vLLM
 		{"tokenGapP95", p95("vllm:inter_token_latency_seconds") + " or " + p95("vllm:time_per_output_token_seconds")},
 		// share of the KV cache in use, 0-1; renamed from gpu_cache_usage_perc in newer vLLM
-		{"kvCache", byModel("max", "vllm:kv_cache_usage_perc") + " or " + byModel("max", "vllm:gpu_cache_usage_perc")},
-		{"prefixCacheHit", byModel("sum", "rate(vllm:prefix_cache_hits_total[1h])") + " / " + byModel("sum", "rate(vllm:prefix_cache_queries_total[1h])")},
-		{"preemptions24h", byModel("sum", "increase(vllm:num_preemptions_total[24h])")},
+		{"kvCache", ByModel("max", "vllm:kv_cache_usage_perc") + " or " + ByModel("max", "vllm:gpu_cache_usage_perc")},
+		{"prefixCacheHit", ByModel("sum", "rate(vllm:prefix_cache_hits_total[1h])") + " / " + ByModel("sum", "rate(vllm:prefix_cache_queries_total[1h])")},
+		{"preemptions24h", ByModel("sum", "increase(vllm:num_preemptions_total[24h])")},
 		// requests that ended in "abort" or "error" among all that ended
-		{"failed24h", byModel("sum", `increase(vllm:request_success_total{finished_reason=~"abort|error"}[24h])`)},
+		{"failed24h", ByModel("sum", `increase(vllm:request_success_total{finished_reason=~"abort|error"}[24h])`)},
 	}
 	// batch jobs: the metric's model_name label holds the job's namespace
-	selector := ""
-	if rules.BatchMetricsNamespace != "" {
-		// only the series the platform's exporter publishes; anyone else could name another job
-		selector = fmt.Sprintf("{namespace=%q}", rules.BatchMetricsNamespace)
-	}
+	selector := BatchSelector(rules.BatchMetricsNamespace)
 	for _, f := range batchFields {
 		queries = append(queries, query{f.name, f.aggregate + " by (model_name) (" + f.metric + selector + ")"})
 	}
 	return queries
+}
+
+// BatchSelector is the label selector of the batch metrics: with
+// BATCH_METRICS_NAMESPACE set, only the series the platform's exporter
+// publishes; anyone else could name another job.
+func BatchSelector(namespace string) string {
+	if namespace == "" {
+		return ""
+	}
+	return fmt.Sprintf("{namespace=%q}", namespace)
 }
 
 // batchFields maps each batch metric to its field in BatchMetrics.
@@ -106,14 +114,22 @@ var batchFields = []struct {
 // trendQueries are read every five minutes over the last week at a one-hour
 // step; each gives one series.
 func trendQueries(rules config.ServingRules) []query {
-	gpu := fmt.Sprintf("{resource=%q}", ksmResource(rules.GPUResourceName))
+	allocatable, requested := GPUTotals(rules.GPUResourceName)
 	return []query{
-		{"gpuCapacity", "sum(kube_node_status_allocatable" + gpu + ")"},
-		{"gpuRequested", "sum(kube_pod_container_resource_requests" + gpu + runningPods + ")"},
+		{"gpuCapacity", allocatable},
+		{"gpuRequested", requested},
 		{"gpuUtilization", "avg(avg_over_time(DCGM_FI_DEV_GPU_UTIL[1h]))"},
 		{"requests", "sum(increase(vllm:request_success_total[1h]))"},
 		{"tokens", "sum(increase(vllm:generation_tokens_total[1h])) + sum(increase(vllm:prompt_tokens_total[1h]))"},
 	}
+}
+
+// GPUTotals are the cluster's whole GPUs (resourceName, e.g. nvidia.com/gpu):
+// allocatable on the nodes, and requested by running pods. MIG slices are
+// other resources and not counted. The period report reads them too.
+func GPUTotals(resourceName string) (allocatable, requested string) {
+	gpu := fmt.Sprintf("{resource=%q}", ksmResource(resourceName))
+	return "sum(kube_node_status_allocatable" + gpu + ")", "sum(kube_pod_container_resource_requests" + gpu + runningPods + ")"
 }
 
 // availabilityQuery gives, per model Deployment, the share of the last week

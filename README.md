@@ -74,6 +74,39 @@ Yönetici verisi sistemi yormaz: sunucu sabit bir sorgu listesini kendi zamanlam
 
 **GPU profilleri.** Kapasite sayfası GPU’yu profil başına gösterir: tam GPU (`GPU_RESOURCE_NAME`, ekranda `GPU_FULL_NAME` adıyla, ör. `GH200`) ve her MIG dilimi (`1g.20gb` gibi). Kapasite `kube_node_status_allocatable`, ayrılan `kube_pod_container_resource_requests` metriğinden (yalnızca çalışan pod’lar) okunur; her profil için namespace başına ayrılan miktar da listelenir. `GPU_SHOWN_PROFILES` verilirse yalnızca o MIG profilleri gösterilir; boşsa hepsi.
 
+## Dönem Raporu
+
+Yönetici görünümü ve MLOps özeti son 7, 14 ve 30 tamamlanmış günün (dün dahil, bugün hariç: yarım gün tam günlerle karşılaştırılınca hep düşüş gibi görünürdü), her takvim ayının ve her yılın rakamlarını gösterir; her rakam bir önceki aynı uzunluktaki dönemle karşılaştırılır. Veriler `GET /api/report` ile gelir; viewer’lar da alır, çünkü yanıtta yalnızca toplamlar ve model adları vardır (LiteLLM anahtarı, kullanıcısı ya da takımı yoktur).
+
+| Rakam | Kaynak | Model adı |
+|---|---|---|
+| Tahmin edilen satır (`rows`) | Thanos: `increase(mlops_batch_cumulative_predicted_rows_total[1d])`, `model_name` başına (`BATCH_METRICS_NAMESPACE` verilirse yalnızca oradaki seriler) | Batch işinin namespace’i |
+| LLM isteği (`requests`) | Thanos: `increase(vllm:request_success_total[1d])` | `namespace/workload/model`, Kullanım sayfasındaki satır adıyla aynı |
+| LLM token (`tokens`) | Thanos: `vllm:prompt_tokens_total` + `vllm:generation_tokens_total` artışı | Aynı |
+| LiteLLM harcaması (`spend`, USD), ağ geçidi isteği ve token’ı (`gatewayRequests`, `gatewayTokens`) | LiteLLM: `GET /user/daily/activity` | LiteLLM model grubu |
+| GPU kullanımı (`gpuUtilization`, 0-100) | Thanos: `avg(DCGM_FI_DEV_GPU_UTIL)`’in gün içindeki ortalaması (5 dakikalık örneklerle) | Yok, cluster geneli |
+| GPU tahsisi (`gpuAllocation`, 0-100) | Thanos: çalışan pod’ların istediği tam GPU’ların (`GPU_RESOURCE_NAME`) node’lardaki ayrılabilir GPU’lara oranının gün içindeki ortalaması; Kapasite sayfasıyla aynı ifadeler, MIG dilimleri dahil değildir | Yok, cluster geneli |
+
+**Nasıl okunur.** Sunucu 15 dakikada bir son 62 günü okur ve sayfaları bellekten yanıtlar. Gün, `REPORT_TIMEZONE` saat dilimindeki takvim günüdür: Thanos’a her metrik için bir aralık sorgusu (adım 24 saat, noktalar yerel gece yarılarında; D+1 gece yarısındaki nokta D gününün artışıdır) ve bugün için gece yarısından beri geçen süreyi kapsayan bir anlık sorgu gönderilir. LiteLLM’in günleri UTC günüdür ve olduğu gibi kullanılır: harcama günü, Türkiye saatiyle 03:00’te başlar.
+
+**GPU rakamları ortalamadır.** `gpuUtilization` ve `gpuAllocation` toplanmaz: günün değeri o günün ortalamasıdır, bir dönemin ya da ayın değeri verisi olan günlerin ortalamasıdır. Ay kaydı ortalamayla birlikte kaç günün ortalaması olduğunu da tutar (yanıtta `averageDays`); yıl, ayların gün sayısıyla ağırlıklı ortalamasıdır. Kapanmış bir günün GPU ortalaması bir kez yazıldıktan sonra değişmez, yalnızca bugünün değeri her okumada yenilenir: yeniden okunan bir günün kaç örneğe dayandığı bilinemez. Uygulama bir günün sonunda kapalıysa o günün değeri son okunan kısmi ortalamada kalır.
+
+**Varsayımlar.** Satır sayısı, batch işinin `mlops_batch_cumulative_predicted_rows_total` sayacının artışıdır; sayaç sıfırlanırsa `increase()` bunu düzeltir. vLLM sayaçları için de aynısı geçerlidir. Bir metrik Thanos’ta hiç yoksa o rakam yanıtta yer almaz ve arayüz onu göstermez. Önceki dönemle karşılaştırma, yalnızca o metriğin verisi önceki dönemin ilk gününe kadar uzanıyorsa yapılır (yarım dönem tam dönemle karşılaştırılmaz).
+
+**Aylar nasıl tutulur.** `REPORT_DATA_DIR` verilmişse uygulama kendi diskine (`<APP_NAME>-report` PVC) tek bir dosya yazar: `report.json`. Dosyada bu ay ile önceki iki ayın günlük rakamları ve daha eski ayların toplamları (en çok 36 ay) durur. Bir ay bu üç aylık pencereden çıkınca günleri toplanıp o ayın kaydına dönüşür. Kaynakların hâlâ tuttuğu bir gün her okumada yeniden yazılır; artık tutmadığı gün dosyadaki hâliyle kalır. Thanos rakamları (satır, istek, token) kapanmış bir günde yalnızca büyüyebilir: Thanos’un saklama süresinin sonuna gelen bir gün, örneklerinin bir kısmı silindiği için küçük okunur ve dosyadaki tam rakamın yerine geçmemelidir. LiteLLM rakamları her okumada olduğu gibi yazılır. Böylece Thanos yalnızca birkaç hafta saklasa da aylık ve yıllık rakamlar birikir. Yıl, aylarının toplamıdır (toplamayı arayüz yapar).
+
+LiteLLM günlük harcamayı kendi veritabanında uzun süre tutar. Bu yüzden uygulama her açılışta, son 12 tamamlanmış aydan dosyada hiç kaydı olmayanları LiteLLM’den ay ay (sırayla) okur: yeni bir kurulum geçmiş yılın harcamasını hemen gösterir; satır ve LLM rakamları için bu mümkün değildir, onlar kurulumdan sonra birikir. LiteLLM bu ucu tanımıyorsa (eski sürüm, 404) kaynak durumu “LiteLLM sürümü günlük harcama API’sini desteklemiyor” olur ve diğer rakamlar gösterilmeye devam eder.
+
+**Disk olmadan.** `REPORT_DATA_DIR` boşsa hiçbir şey yazılmaz; rapor yalnızca Thanos’un ve LiteLLM’in o an tuttuğu günleri kapsar ve pod yeniden başlayınca aylık birikim baştan başlar.
+
+**Dosyanın korunması.** Dosya `0600` izniyle, önce geçici bir dosyaya yazılıp yerine taşınarak (yarım dosya kalmaz), yalnızca değiştiğinde ve en çok 15 dakikada bir yazılır; en çok 16 MiB’tır. Bir ay, günleri toplanınca metrik başına en büyük 100 adı tutar (arayüz zaten en çok 50 gösterir). Açılışta yarım kalmış bir yazmanın geçici dosyaları (`.report.json-*.tmp`) silinir. Dosya açılışta okunurken izin verilmeyen tek bir kayıt (geçersiz tarih ya da ay, bilinmeyen metrik, negatif ya da sonsuz değer, görünmez karakterli ad, geçersiz gün sayısı) yalnızca kendisi atılır ve log’a sorunun türü yazılır (değeri yazılmaz); dosyanın geri kalanı kullanılır. Dosya hiç JSON değilse, beklenen biçimde değilse, `version` 1 değilse, 16 MiB’ı aşıyorsa ya da JSON’dan sonra veri varsa dosya kullanılmaz, üzerine de yazılmaz: `report.json.bad-<unix zamanı>` adıyla kenara alınır (en yeni üç tanesi tutulur), rapor boş başlar ve kaynak durumunda bu yazar. Dosya yazılamazsa (disk dolu, izin yok, sınır aşıldı) kaynak durumu “error” olur ve bir yazma başarılı olana kadar öyle kalır: bellekteki rakamlar diskten sessizce ayrışmaz.
+
+**Kapanmış bir günde fazla sayım.** Thanos rakamları kapanmış bir günde yalnızca büyüyebildiği için, bir gün bir kez fazla okunursa (ör. Thanos’ta yinelenen seriler) o fazla kendiliğinden düzelmez. Düzeltmek için: uygulamayı durdurun (`oc scale deployment/mlops-dashboard --replicas=0 -n mlops-apps`), `mlops-dashboard-report` PVC’sini bağlayan geçici bir pod açın (ör. `oc debug deployment/mlops-dashboard -n mlops-apps --image=<kabuk ve düzenleyici içeren bir imaj>`; PVC aynı yola bağlanır) ve `/var/lib/mlops-monitor/report/report.json` dosyasında (PVC’nin kökünde `report.json`) `days` altındaki o günün kaydını (`"YYYY-AA-GG"`) düzeltin ya da silin. Dosya düz JSON’dur; geçerli JSON olarak kalmalıdır. Sonra uygulamayı yeniden 1’e ölçekleyin; silinen gün kaynaklar hâlâ tutuyorsa bir sonraki okumada yeniden yazılır.
+
+**Kurulum notları.** Template, `REPORT_STORAGE_SIZE` (varsayılan `10Gi`) boyutunda `ReadWriteOnce` bir PVC’yi her kurulumda oluşturur (isteğe bağlı değildir) ve yalnızca `dashboard` container’ına `/var/lib/mlops-monitor/report` olarak bağlar; oauth-proxy bu diski görmez. Cluster’ın varsayılan storage class’ı kullanılır. Başka bir class gerekiyorsa PVC’ye `storageClassName` eklenir (Template parametresi değildir: boş bir değer “varsayılan class” değil “class yok” anlamına gelir ve PVC bağlanmaz). Disk tek pod’a bağlandığı için Deployment `Recreate` stratejisiyle güncellenir (eski pod durur, yenisi başlar; birkaç saniyelik kesinti) ve `REPLICAS` 1 kalmalıdır. `fsGroup` verilmez; OpenShift’in restricted SCC’si pod’a kendisi atar ve disk yazılabilir olur.
+
+**Disk İzinleri.** PVC’nin yazılabilir olması, restricted SCC’nin pod’a `fsGroup` atamasına dayanır. Kurulumdan sonra dönem raporunun kaynak durumunda rapor dosyası hatası görünüyorsa önce disk izinlerine bakın: pod’un SCC’si (`oc get pod -n mlops-apps -o yaml | grep scc`) ve bağlanan dizinin grup izni. `REPORT_STORAGE_SIZE` varsayılanı `10Gi` kalır; dosyanın kendisi küçüktür (en çok birkaç on MiB).
+
 ## Özel Ekranlar
 
 Kullanıcı, kart kataloğundan kendi ekranını kurar: hangi veriler görünecek, hangi sırada, hangi namespace’ler için. Ekranlar üç türdür: uygulamayla gelen **Hazır**, Azure Repos’taki bir JSON dosyasından herkese gelen **Ortak** ve tarayıcıda saklanan **Kişisel**. Yönetici görünümünün hazır sayfalarını (Özet, Kapasite, Kullanım, Güvenilirlik, Envanter, Takımlar; `exec`, `exec-capacity`, `exec-usage`, `exec-reliability`, `exec-inventory`, `exec-teams`) da editör değiştirir: sayfada **Bu sayfayı düzenle** bir taslak açar, taslağın JSON’u ortak dosyaya eklenince o sayfa viewer’lar dahil herkes için yeni hâliyle görünür ([adımlar](docs/ekranlar.md#yönetici-sayfalarını-düzenleme)). Ortak bir ekran `groups` alanıyla OpenShift gruplarına sınırlanabilir: o ekranı yalnızca bu grupların üyeleri ve editörler alır; viewer grup listesini hiçbir zaman görmez. Katalogda olmayan bir veri, ortak dosyada PromQL ile **özel metrik** olarak tanımlanır; görünümü `kpi`, `table`, `trend` ya da `bar` (yatay çubuklar) olabilir. Katalog, dosya biçimi ve güvenlik sınırları: [docs/ekranlar.md](docs/ekranlar.md).
@@ -110,7 +143,7 @@ Veri, bir LiteLLM sayfası açıldığında ve “Yenile”ye basıldığında i
 
 ## Konfigürasyon
 
-Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametreleridir; Template bunları `<APP_NAME>-config` ConfigMap’ine yazar. Kodda varsayılan değer yoktur; eksik veya hatalı anahtarlar açılışta tek bir hata mesajında listelenir ve servis başlamaz. 0.0.40’ta eklenen üç anahtar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) isteğe bağlıdır: eski bir ConfigMap’te yoklarsa uygulama yine başlar.
+Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametreleridir; Template bunları `<APP_NAME>-config` ConfigMap’ine yazar. Kodda varsayılan değer yoktur; eksik veya hatalı anahtarlar açılışta tek bir hata mesajında listelenir ve servis başlamaz. 0.0.40’ta eklenen üç anahtar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) ve 0.0.41’de eklenen iki anahtar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) isteğe bağlıdır: eski bir ConfigMap’te yoklarsa uygulama yine başlar.
 
 | Anahtar | Açıklama |
 |---|---|
@@ -136,6 +169,8 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametr
 | `GPU_FULL_NAME` | İsteğe bağlı. Tam GPU’nun ekrandaki adı (ör. `GH200`); yoksa `GPU`. Harf, rakam, boşluk, `.`, `_`, `-`; en çok 40 karakter. |
 | `GPU_SHOWN_PROFILES` | İsteğe bağlı. Gösterilen MIG profilleri, virgülle (ör. `1g.20gb,2g.20gb,4g.40gb`); boşsa hepsi (Thanos’tan gelen ve profil adı biçiminde olmayan ad gösterilmez). Kapasite sayfasındaki profil listesini ve MIG tablosunu sınırlar. |
 | `BATCH_METRICS_NAMESPACE` | İsteğe bağlı. Batch metriklerini (`mlops_batch_*`) yayımlayan exporter’ın namespace’i; verilirse yalnızca orada toplanan seriler okunur. Boşsa her namespace’ten okunur. Namespace adı kuralına uymalıdır. |
+| `REPORT_TIMEZONE` | İsteğe bağlı. [Dönem raporunun](#dönem-raporu) günlerini sayan IANA saat dilimi (Template’te `Europe/Istanbul`); yoksa ya da boşsa UTC. Gerekli, çünkü “bugün”, “bu hafta” ve “bu ay” yöneticinin takvimine göre kesilmelidir; UTC’de gün Türkiye saatiyle 03:00’te başlardı. Geçersiz ad açılış hatasıdır. LiteLLM harcama günleri her durumda UTC günüdür. |
+| `REPORT_DATA_DIR` | İsteğe bağlı. Dönem raporunun `report.json` dosyasını yazdığı dizin; Template bunu uygulamanın kendi diskine (`/var/lib/mlops-monitor/report`) ayarlar. Gerekli, çünkü Thanos genellikle yalnızca birkaç hafta saklar: aylık ve yıllık rakamlar ancak uygulama ayları kendisi tutarsa mümkündür. Temiz, mutlak bir yol olmalıdır. Boşsa hiçbir şey yazılmaz ve rapor yalnızca kaynakların o an tuttuğu günleri kapsar. Uygulamanın yazdığı tek yer burasıdır. |
 | `CRONWORKFLOW_RESOURCE`, `WORKFLOW_RESOURCE`, `INFERENCE_SERVICE_RESOURCE`, `SERVING_RUNTIME_RESOURCE`, `LLM_INFERENCE_SERVICE_RESOURCE`, `SCALED_OBJECT_RESOURCE` | İzlenen API’ler, `group/version/resource` biçiminde. |
 
 Azure PAT ve LiteLLM anahtarı Secret’tan okunur ve loglanmaz. Template bu Secret’ları oluşturmaz, adına ve anahtarına göre başvurur ([kurulum, 2. adım](#2-secret)). LiteLLM için master key yerine yalnızca okuma yetkili bir anahtar (`proxy_admin_viewer` rolü) ve `https` adres önerilir.
@@ -165,15 +200,16 @@ CronWorkflow spec’indeki her `image:` alanı okunur. Adında CronWorkflow’un
 
 ## Salt Okunur Çalışma
 
-Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Bu üç katmanda sağlanır:
+Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Yazdığı tek şey, kendi diskindeki [dönem raporu](#dönem-raporu) dosyasıdır (`report.json`; `REPORT_DATA_DIR` boşsa o da yoktur). Bu dört katmanda sağlanır:
 
 | Katman | Nasıl |
 |---|---|
 | Cluster yetkisi | ServiceAccount’un ClusterRole’ünde yalnızca `list` ve `watch` vardır ([RBAC](#rbac)); `create`, `update`, `patch`, `delete` yoktur, kod istese de API sunucusu reddeder. İkinci bağlama OpenShift’in salt okunur `cluster-monitoring-view` rolüdür. |
-| Çalışan program | Bütün HTTP ve Kubernetes istemcileri tek bir taşıyıcı üzerine kuruludur (`internal/readonly`): `GET` ve `HEAD` dışındaki her istek gönderilmeden reddedilir. Yani ileride yanlışlıkla bir yazma çağrısı eklense bile istek çıkmaz. Uygulamanın kendi API’si de yalnızca `GET` kabul eder; program diske yazmaz. |
+| Çalışan program | Bütün HTTP ve Kubernetes istemcileri tek bir taşıyıcı üzerine kuruludur (`internal/readonly`): `GET` ve `HEAD` dışındaki her istek gönderilmeden reddedilir. Yani ileride yanlışlıkla bir yazma çağrısı eklense bile istek çıkmaz. Uygulamanın kendi API’si de yalnızca `GET` kabul eder. |
+| Disk | Container’ın dosya sistemi salt okunurdur. Yazılabilir tek bağlama, yalnızca `dashboard` container’ına bağlanan `<APP_NAME>-report` PVC’sidir; program orada yalnızca `report.json` dosyasını (ve onu yazarken bir geçici dosyayı, bozuk bir dosyayı kenara alırken `report.json.bad-*` dosyasını) oluşturur. Dosya diske yazılır, hiçbir sisteme gönderilmez. Bu PVC kurulumun oluşturduğu bir nesnedir; uygulama cluster’da PVC ya da başka bir nesne oluşturmaz. |
 | Kullanıcı token’ı | Giriş proxy’sinin uygulamaya ilettiği token’ın kapsamı `user:info`’dur: kullanıcının adını ve gruplarını okumaktan başka işe yaramaz. `OAUTH_SCOPE` daha geniş bir kapsamla (`user:full`) değiştirilmemelidir. |
 
-Nexus’a imaj `HEAD` ile sorulur; manifest aktarılmaz. Nexus’un bunu “son indirilme” sayıp saymadığı Nexus’a bağlıdır ([Nexus Image Kontrolü](#nexus-image-kontrolü)). `TestTheAppOnlyReads` ve `internal/readonly` testleri bu üç katmanı yerinde tutar: Template’e başka bir yetki ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse test kırılır; her istemcinin kurucu fonksiyonla kurulduğunda da `POST` göndermediği ayrıca sınanır.
+Nexus’a imaj `HEAD` ile sorulur; manifest aktarılmaz. Nexus’un bunu “son indirilme” sayıp saymadığı Nexus’a bağlıdır ([Nexus Image Kontrolü](#nexus-image-kontrolü)). `TestTheAppOnlyReads` ve `internal/readonly` testleri bu katmanları yerinde tutar: Template’e başka bir yetki, yazılabilir başka bir bağlama ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse, ya da `internal/report/store.go` dışında bir dosya yazma çağrısı yazılırsa test kırılır; her istemcinin kurucu fonksiyonla kurulduğunda da `POST` göndermediği ayrıca sınanır.
 
 Uygulamanın dışında kalanlar:
 
@@ -231,13 +267,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.40 docker://registry.example.com/mlops/monitor:0.0.40
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.40
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.41 docker://registry.example.com/mlops/monitor:0.0.41
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.41
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.40 registry.example.com/mlops/monitor:0.0.40 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.41 registry.example.com/mlops/monitor:0.0.41 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.40 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.41 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -410,7 +446,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.40` | Bu Template. Batch tabloları CronWorkflow spec’inden; ekip ve ortamlar `values.yaml` dallarından; batch metrikleri, GPU profilleri, gruplu ekranlar. Yeni anahtarlar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) isteğe bağlıdır; zorunlu `REGISTRY_CHECK_METHOD` 0.0.39’dan beri vardır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:f4c948352e95f5dc2bb4d21c7cfec31d4e4cb1ee21a09b28e9b61b0ddf973caa` |
+| `0.0.41` | Bu Template. Dönem raporu (haftalık, iki haftalık, aylık, yıllık; batch satırı, LLM isteği ve token, LiteLLM harcaması, GPU kullanımı), Öne Çıkanlar, sayfaların görsel ve PDF olarak indirilmesi. Template rapor için bir PVC (`<APP_NAME>-report`, varsayılan `10Gi`) oluşturur ve Deployment’ı `Recreate` ile günceller; yeni anahtarlar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) isteğe bağlıdır. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0041` |
+| `0.0.40` | Bu Template ile çalışır (dönem raporunu göstermez, yeni anahtarları okumaz). Batch tabloları CronWorkflow spec’inden; ekip ve ortamlar `values.yaml` dallarından; batch metrikleri, GPU profilleri, gruplu ekranlar. Yeni anahtarlar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) isteğe bağlıdır; zorunlu `REGISTRY_CHECK_METHOD` 0.0.39’dan beri vardır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:f4c948352e95f5dc2bb4d21c7cfec31d4e4cb1ee21a09b28e9b61b0ddf973caa` |
 | `0.0.39` | Bu Template ile çalışır (yeni anahtarları okumaz). Yetki, yetki dosyasındaki OpenShift gruplarıyla. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:dc7a85a5800ff525a604a2b7719af86ef371685afb96095cdce1d31522e2d816` |
 | `0.0.38` ve öncesi | Bu Template ile çalışmaz: pod hazır olmaz. Bu bilerek böyledir; eski imaj yetki dosyasını tanımaz ve herkese açık kalırdı. |
 
@@ -510,7 +547,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.40` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.41` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |
@@ -521,6 +558,9 @@ Sık değiştirilen diğerleri:
 | `GPU_FULL_NAME` | `GPU` | Tam GPU’nun ekrandaki adı (ör. `GH200`). |
 | `GPU_SHOWN_PROFILES` | (boş) | Gösterilen MIG profilleri (ör. `1g.20gb,2g.20gb,4g.40gb`); boşsa hepsi. |
 | `BATCH_METRICS_NAMESPACE` | (boş) | Batch metrik exporter’ının namespace’i; verilirse yalnızca oradaki seriler okunur. |
+| `REPORT_TIMEZONE` | `Europe/Istanbul` | Dönem raporunun günlerini sayan saat dilimi; boşsa UTC. |
+| `REPORT_STORAGE_SIZE` | `10Gi` | Dönem raporunun diskinin (`<APP_NAME>-report` PVC) boyutu. Gerekli, çünkü aylık rakamlar pod yeniden başlasa da kalmalıdır; Template diski her kurulumda oluşturur. Dosya en çok 16 MiB’tır, olağan boyutu çok daha küçüktür; 10Gi, kurumun storage class’larının verdiği olağan en küçük boyuttur ve bol pay bırakır. |
+| `REPLICAS` | `1` | 1 kalmalı: dönem raporunun diski (`ReadWriteOnce`) tek pod’a bağlanır. |
 | `AZURE_SCREENS_PATH` | (boş) | Ortak ekran dosyası; boşsa ortak ekranlar kapalıdır. |
 | `CUSTOM_METRICS` | `off` | `on` ise ekran dosyasındaki özel metrikler çalışır. |
 | `MANAGER_SHOW_PROBLEMS` | `on` | `off` ise Yönetici görünümünde sorunlar (liste, sayı, rozet) gösterilmez. |
@@ -597,7 +637,7 @@ oc delete -f deploy/access.prod.yaml
 - **Giriş.** Uygulama yalnızca pod içinde `127.0.0.1` üzerinde dinler; dışarıdan tek giriş oauth-proxy’dir. Kullanıcı OpenShift hesabıyla giriş yapar.
 - **Yetki.** Proxy, kullanıcının OpenShift oturum token’ını uygulamaya iletir; uygulama bu token ile OpenShift’e kullanıcının kim olduğunu sorar (`users/~`) ve yanıttaki grupları yetki dosyasındaki listelerle karşılaştırır. Token’ın, proxy’nin giriş yaptırdığı kullanıcıya ait olması gerekir; başkasının token’ı kabul edilmez. Token yalnızca bu soru için kullanılır; loglanmaz ve saklanmaz. Kapsamı `user:info` olduğundan kullanıcının kimliğini okumaktan başka bir işe yaramaz. Yanıt bir dakika saklanır. OpenShift’e ulaşılamazsa kullanıcı yalnızca `*` ile herkese verilmiş olanı alır ve arayüz yeniden dener; token’ın süresi dolmuşsa arayüz yeniden giriş ister.
 - **Sunucunun viewer’a vermediği.** Listelerin hiçbirinde olmayan kullanıcıya hiçbir veri ucu yanıt vermez (`403`). Viewer’a `/api/litellm` (anahtarlar, takımlar, kullanıcılar) ve `/api/history` (dakikalık replika geçmişi) kapalıdır; `/api/dashboard` yanıtından imajlar, storage adresleri, veritabanı sunucuları, işlerin deney kimliği ve satır sınırı, proje açıklamaları ve `values.yaml` kayıtları, node adları, cluster’ın ham hata metinleri, console bağlantıları ve registry adresleri çıkarılır; `/api/screens` yalnızca yöneticiler için hazırlanmış ve kullanıcının gruplarına açık ekranları, grup listesi olmadan verir; `/api/insight` özel metriklerden yalnızca o ekranlardakileri verir. Yani viewer, API’yi doğrudan çağırsa da Yönetici görünümünün gösterdiğinden fazlasını alamaz.
-- **Viewer’ın gördüğü.** Model ve iş adları, namespace’leri, ekipleri, durumları, replika ve GPU sayıları, ölçek planı, kullanım ve erişilebilirlik rakamları, modellerin endpoint adresleri, işlerin tablo adları (sunucusuz) ya da tablolarının belirsiz olduğu, projelerin hangi ortamlarda kurulu olduğu, batch metrikleri: Yönetici görünümünün içeriği. `viewers` listesine `*` yazmak bu bilgiyi giriş yapabilen herkese açar.
+- **Viewer’ın gördüğü.** Model ve iş adları, namespace’leri, ekipleri, durumları, replika ve GPU sayıları, ölçek planı, kullanım ve erişilebilirlik rakamları, modellerin endpoint adresleri, işlerin tablo adları (sunucusuz) ya da tablolarının belirsiz olduğu, projelerin hangi ortamlarda kurulu olduğu, batch metrikleri, dönem raporunun toplamları (model ve model grubu başına satır, istek, token ve harcama): Yönetici görünümünün içeriği. `viewers` listesine `*` yazmak bu bilgiyi giriş yapabilen herkese açar.
 - **Arayüz kuralı olan.** Kişisel ekranlar tarayıcıda durduğu için “ekranı yalnızca editör oluşturur” kuralı arayüz kuralıdır; sunucuda zaten yazma ucu yoktur.
 - **Oturum.** `SESSION_DURATION` kadar sürer (varsayılan 8 saat); süre dolunca açık sayfanın yenilenmesi gerekir. Gruptan çıkarılan kullanıcı yetkisini en geç bir dakikada kaybeder.
 - **Ağ.** Route TLS (reencrypt) ve HSTS ile yayınlanır. NetworkPolicy pod’a yalnızca OpenShift router’dan ve yalnızca proxy portundan erişim verir. Çıkış trafiği kısıtlanmaz; isteniyorsa EgressFirewall ile API sunucusu, OAuth adresi, Azure DevOps, Nexus ve DNS’e izin verin.
@@ -617,7 +657,7 @@ Metrikler için ServiceAccount ayrıca OpenShift’in hazır `cluster-monitoring
 
 Kod, imaj ve kurulum bağımsız bir güvenlik incelemesinden geçirildi; bulgular, yapılan düzeltmeler, kabul edilen riskler ve her düzeltmenin testi [docs/guvenlik-incelemesi.md](docs/guvenlik-incelemesi.md) içindedir. Özet:
 
-- Giriş OpenShift OAuth ile zorunludur; erişim OpenShift gruplarıyla verilir ve LiteLLM verisi yalnızca editörlere açıktır; uygulama salt okunurdur: yalnızca `GET` kabul eder ve dışarıya yalnızca `GET`/`HEAD` gönderebilir ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
+- Giriş OpenShift OAuth ile zorunludur; erişim OpenShift gruplarıyla verilir ve LiteLLM verisi (dönem raporundaki model grubu toplamları dışında) yalnızca editörlere açıktır; uygulama salt okunurdur: yalnızca `GET` kabul eder, dışarıya yalnızca `GET`/`HEAD` gönderebilir ve yazdığı tek şey kendi diskindeki dönem raporu dosyasıdır ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
 - Tarayıcıdan gelen hiçbir değer bir PromQL sorgusuna, başka bir sistemin adresine ya da HTML’e ulaşmaz.
 - Her yanıtta Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY` ve `Referrer-Policy` başlıkları vardır.
 - İmaj distroless, root olmayan kullanıcıyla ve salt okunur dosya sistemiyle çalışır; base image’lar digest ile sabitlenmiştir.

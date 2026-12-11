@@ -96,6 +96,9 @@ data:
   SCALED_OBJECT_RESOURCE: "keda.sh/v1alpha1/scaledobjects"
   LITELLM_URL: "http://litellm:4000" # <-- DEĞİŞTİR
   THANOS_URL: "https://thanos-querier.openshift-monitoring.svc:9091" # <-- DEĞİŞTİR
+  REPORT_TIMEZONE: "Europe/Istanbul"
+  # The volume below; empty writes nothing and reports only what Thanos and LiteLLM still hold.
+  REPORT_DATA_DIR: /var/lib/mlops-monitor/report
 
 ---
 apiVersion: v1
@@ -171,6 +174,22 @@ roleRef:
   kind: ClusterRole
   name: cluster-monitoring-view
 
+# The period report keeps its monthly figures here (report.json), so a year
+# can be reported when Thanos holds only weeks. The only place the app writes;
+# mounted into the dashboard container only. The cluster's default storage
+# class is used (see README, Dönem Raporu, to choose another).
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mlops-dashboard-report
+  namespace: mlops-apps
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -181,6 +200,11 @@ metadata:
     app.kubernetes.io/name: mlops-dashboard
 spec:
   replicas: 1
+  # the report volume is ReadWriteOnce: the old pod stops before the new one mounts it.
+  # rollingUpdate: null clears what an earlier install left, which "oc apply" would otherwise keep and refuse.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
   selector:
     matchLabels:
       app.kubernetes.io/name: mlops-dashboard
@@ -196,7 +220,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dashboard
-          image: mustafa12/monitor:0.0.40 # <-- DEĞİŞTİR
+          image: mustafa12/monitor:0.0.41 # <-- DEĞİŞTİR
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
@@ -220,6 +244,9 @@ spec:
             - name: access
               mountPath: /etc/mlops-monitor/access
               readOnly: true
+            # the only writable mount: REPORT_DATA_DIR
+            - name: report
+              mountPath: /var/lib/mlops-monitor/report
           # The app has no port on the pod network, so the kubelet cannot
           # probe it over HTTP; the binary checks its own /healthz on loopback.
           # "probe" exists only in images that enforce the access file: with
@@ -330,6 +357,10 @@ spec:
         - name: proxy-secret
           secret:
             secretName: mlops-dashboard-proxy
+        # The period report's file. No fsGroup is set: the restricted SCC gives the pod one.
+        - name: report
+          persistentVolumeClaim:
+            claimName: mlops-dashboard-report
       restartPolicy: Always
 
 ---

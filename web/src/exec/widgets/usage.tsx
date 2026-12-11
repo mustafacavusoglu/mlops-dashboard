@@ -1,3 +1,4 @@
+import { KindTag } from '../KindTag'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
 import { StackedBars } from '../../components/charts/StackedBars'
@@ -43,7 +44,7 @@ const engineColumns: Column<ModelUsage>[] = [
 ]
 
 const trendPanel = (ctx: WidgetContext, options: WidgetOptions, title: string, subtitle: string, label: string, points?: TrendPoint[]) =>
-  <Panel title={`${title} · ${rangeLabel(options)}`} subtitle={`${subtitle}${clusterWide(ctx)}`}>
+  <Panel title={<><KindTag kind="llm" />{`${title} · ${rangeLabel(options)}`}</>} subtitle={`${subtitle}${clusterWide(ctx)}`}>
     {points ? <TrendChart label={title} format={compact} series={[{ key: label, label, color: 'var(--series-llm)', points: optRange(options, points) }]} />
       : <NoData off={ctx.insightOff} pending={!ctx.insight} />}
   </Panel>
@@ -71,7 +72,7 @@ export const USAGE: Widget[] = [
       const limit = optLimit(options, Infinity)
       const requests = topRows(u.rows, (r) => r.requests24h, limit)
       const tokens = topRows(u.rows, (r) => r.tokens24h, limit)
-      return <Panel title="Dil modeli kullanımı · son 24 saat" subtitle={u.rows.length ? `${formatNumber(u.rows.length)} dil modeli · ${u.rows.length > limit ? `en çok kullanılan ${limit - 1} model, kalanı “Diğer”de` : 'en çok kullanılan üstte'}` : 'Toplam istek ve token, model başına'}>
+      return <Panel title={<><KindTag kind="llm" />Dil modeli kullanımı · son 24 saat</>} subtitle={u.rows.length ? `${formatNumber(u.rows.length)} dil modeli · ${u.rows.length > limit ? `en çok kullanılan ${limit - 1} model, kalanı “Diğer”de` : 'en çok kullanılan üstte'}` : 'Toplam istek ve token, model başına'}>
         {u.requests24h === undefined && u.tokens24h === undefined ? <NoData off={ctx.insightOff} pending={!ctx.insight}>Modeller kullanım metriği yayınlamıyor.</NoData> : <>
           <div className="usage-totals">
             <div><span className="kpi-label">İstek</span><strong className="kpi-value">{count(u.requests24h)}</strong></div>
@@ -89,37 +90,37 @@ export const USAGE: Widget[] = [
   {
     id: 'kpi-requests', title: 'İstek · son 24 saat', group: 'Kullanım', source: 'thanos', width: 'kpi',
     description: 'Dil modellerinin son 24 saatte yanıtladığı istek sayısı.',
-    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="İstek · son 24 saat" value={count(u.requests24h)} sub={u.requests24h === undefined ? absent(ctx) : `${u.rows.length} dil modeli`} /> },
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label={<><KindTag kind="llm" />İstek · son 24 saat</>} value={count(u.requests24h)} sub={u.requests24h === undefined ? absent(ctx) : `${u.rows.length} dil modeli`} /> },
   },
   {
     id: 'kpi-tokens', title: 'Token · son 24 saat', group: 'Kullanım', source: 'thanos', width: 'kpi',
     description: 'Son 24 saatte işlenen girdi ve çıktı token sayısı.',
-    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Token · son 24 saat" value={count(u.tokens24h)} sub={u.tokens24h === undefined ? absent(ctx) : 'girdi + çıktı'} /> },
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label={<><KindTag kind="llm" />Token · son 24 saat</>} value={count(u.tokens24h)} sub={u.tokens24h === undefined ? absent(ctx) : 'girdi + çıktı'} /> },
   },
   {
     id: 'kpi-request-rate', title: 'Şu anki yük', group: 'Kullanım', source: 'thanos', width: 'kpi',
     description: 'Son 5 dakikada saniyede gelen ortalama istek sayısı.',
-    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Şu anki yük" value={u.requestRate === undefined ? DASH : `${formatNumber(Math.round(u.requestRate * 10) / 10)} / sn`} sub={u.requestRate === undefined ? absent(ctx) : 'son 5 dakikanın ortalaması'} /> },
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label={<><KindTag kind="llm" />Şu anki yük</>} value={u.requestRate === undefined ? DASH : `${formatNumber(Math.round(u.requestRate * 10) / 10)} / sn`} sub={u.requestRate === undefined ? absent(ctx) : 'son 5 dakikanın ortalaması'} /> },
   },
   {
     id: 'kpi-waiting', title: 'Bekleyen istek', group: 'Kullanım', source: 'thanos', width: 'kpi',
     description: 'Şu an kuyrukta sıra bekleyen istek sayısı.',
-    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Bekleyen istek" value={count(u.waiting)} sub={u.waiting === undefined ? absent(ctx) : u.waiting ? 'kuyrukta sıra bekliyor' : 'kuyruk yok'} tone={u.waiting === undefined ? undefined : u.waiting ? 'critical' : 'good'} /> },
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label={<><KindTag kind="llm" />Bekleyen istek</>} value={count(u.waiting)} sub={u.waiting === undefined ? absent(ctx) : u.waiting ? 'kuyrukta sıra bekliyor' : 'kuyruk yok'} tone={u.waiting === undefined ? undefined : u.waiting ? 'critical' : 'good'} /> },
   },
   {
     id: 'kpi-running', title: 'İşlenen istek', group: 'Kullanım', source: 'thanos', width: 'kpi',
     description: 'Dil modellerinin şu an yanıt ürettiği istek sayısı.',
-    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="İşlenen istek" value={count(u.running)} sub={u.running === undefined ? absent(ctx) : 'şu an yanıt üretiliyor'} /> },
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label={<><KindTag kind="llm" />İşlenen istek</>} value={count(u.running)} sub={u.running === undefined ? absent(ctx) : 'şu an yanıt üretiliyor'} /> },
   },
   {
     id: 'kpi-output-rate', title: 'Çıktı hızı', group: 'Kullanım', source: 'thanos', width: 'kpi',
     description: 'Tüm dil modellerinin saniyede ürettiği token sayısı (son 5 dakika).',
-    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Çıktı hızı" value={u.outputRate === undefined ? DASH : `${compact(u.outputRate)} token/sn`} sub={u.outputRate === undefined ? absent(ctx) : 'son 5 dakikanın ortalaması'} /> },
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label={<><KindTag kind="llm" />Çıktı hızı</>} value={u.outputRate === undefined ? DASH : `${compact(u.outputRate)} token/sn`} sub={u.outputRate === undefined ? absent(ctx) : 'son 5 dakikanın ortalaması'} /> },
   },
   {
     id: 'kpi-error-rate', title: 'Hata oranı', group: 'Kullanım', source: 'thanos', width: 'kpi',
     description: 'Son 24 saatte iptal ya da hatayla biten isteklerin payı.',
-    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label="Hata oranı · 24 sa" value={u.errorRate === undefined ? DASH : pct(u.errorRate)} sub={u.errorRate === undefined ? absent(ctx) : 'iptal ya da hatayla biten istekler'} tone={u.errorRate === undefined ? undefined : u.errorRate > HIGH_ERROR_RATE ? 'critical' : 'good'} /> },
+    render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label={<><KindTag kind="llm" />Hata oranı · 24 sa</>} value={u.errorRate === undefined ? DASH : pct(u.errorRate)} sub={u.errorRate === undefined ? absent(ctx) : 'iptal ya da hatayla biten istekler'} tone={u.errorRate === undefined ? undefined : u.errorRate > HIGH_ERROR_RATE ? 'critical' : 'good'} /> },
   },
   {
     id: 'requests-trend', title: 'Saatlik istek', group: 'Kullanım', source: 'thanos', width: 'half', options: ['range'],
@@ -136,7 +137,7 @@ export const USAGE: Widget[] = [
     description: 'Her dil modelinin istek sayısı, yanıt süresi, bekleyen isteği ve token sayısı.',
     render: (ctx, options) => {
       const rows = usage(ctx.insight, ctx.inScope).rows
-      return <Panel title="Modellere göre kullanım" subtitle="p95: isteklerin %95’i bu süreden kısa sürdü (son 1 saat) · başlığa tıklayarak sıralayın">
+      return <Panel title={<><KindTag kind="llm" />Modellere göre kullanım</>} subtitle="p95: isteklerin %95’i bu süreden kısa sürdü (son 1 saat) · başlığa tıklayarak sıralayın">
         {rows.length ? <DataTable rows={rows} pageSize={optLimit(options, 25)} columns={columns} onRowClick={openModel(ctx)} rowKey={(u, i) => `${u.namespace}/${u.workload ?? ''}/${u.model}/${i}`} empty="" initialSort={{ key: 'requests', direction: -1 }} />
           : <NoData off={ctx.insightOff} pending={!ctx.insight}>Modeller kullanım metriği yayınlamıyor ya da metrik sistemi bunları toplamıyor.</NoData>}
       </Panel>
@@ -147,7 +148,7 @@ export const USAGE: Widget[] = [
     description: 'Her dil modelinin motor durumu: işlenen ve kuyruktaki istek, KV cache doluluğu, token hızı, bekleme süreleri, kesilen istekler ve hata oranı.',
     render: (ctx, options) => {
       const rows = usage(ctx.insight, ctx.inScope).rows
-      return <Panel title="Dil modeli motorları (vLLM)" subtitle="KV cache dolunca istekler kuyrukta bekler ve çalışanlar kesilir · p95 son 1 saat · başlığa tıklayarak sıralayın">
+      return <Panel title={<><KindTag kind="llm" />Dil modeli motorları (vLLM)</>} subtitle="KV cache dolunca istekler kuyrukta bekler ve çalışanlar kesilir · p95 son 1 saat · başlığa tıklayarak sıralayın">
         {rows.length ? <DataTable rows={rows} pageSize={optLimit(options, 25)} columns={engineColumns} onRowClick={openModel(ctx)} rowKey={(u, i) => `${u.namespace}/${u.workload ?? ''}/${u.model}/${i}`} empty="" initialSort={{ key: 'waiting', direction: -1 }} />
           : <NoData off={ctx.insightOff} pending={!ctx.insight}>Modeller motor metriği yayınlamıyor ya da metrik sistemi bunları toplamıyor.</NoData>}
       </Panel>

@@ -10,6 +10,8 @@ import { TYPE_LABELS, batchIssues, batchTone, modelIssues, modelTone } from '../
 import type { Navigate, Page } from '../lib/useRoute'
 import type { CronWorkflow, Model } from '../types'
 import { problems as problemsOf, problemsTone } from '../exec/figures'
+import { PeriodSwitch, PeriodTiles } from '../exec/period'
+import { periodView, readChoice, type ReportResponse } from '../exec/report'
 
 type Kind = 'llm' | 'ml' | 'custom' | 'batch'
 /** resourceKind is the Kubernetes kind, used for the console link. */
@@ -36,8 +38,11 @@ const columns = (navigate: Navigate): Column<Item>[] => [
   { key: 'since', header: 'Ne zamandır', render: (item) => formatRelative(item.since), sortValue: (item) => item.since ?? '', secondary: true },
 ]
 
-export function Overview({ models, cronWorkflows, namespace, navigate }: {
+export function Overview({ models, cronWorkflows, namespace, navigate, filter, report }: {
   models: Model[]; cronWorkflows: CronWorkflow[]; namespace: string; navigate: Navigate
+  /** The route's filter field: it keeps the picked report period. */
+  filter: string
+  report: { data?: ReportResponse; off?: boolean; error?: string }
 }) {
   const items = useMemo<Item[]>(() => [
     ...models.map((m) => ({ kind: m.type, resourceKind: m.kind, namespace: m.namespace, name: m.name, tone: modelTone(m), issues: modelIssues(m), since: m.stateSince })),
@@ -67,6 +72,7 @@ export function Overview({ models, cronWorkflows, namespace, navigate }: {
 
   return <div className="page">
     <KpiRow items={kpis} onSelect={(key) => key !== 'attention' && navigate({ page: key as Page })} />
+    {report.off ? null : <PeriodPanel report={report} filter={filter} navigate={navigate} />}
     <div className="grid-2">
       <Panel title="Namespace dağılımı" subtitle="Namespace başına kaynak sayısı, türe göre · segment türün sayfasını, namespace adı bu namespace’i açar">
         <StackedBars noun="kaynak" rows={namespaceRows} series={TYPE_SERIES} empty="Kaynak bulunamadı."
@@ -83,4 +89,13 @@ export function Overview({ models, cronWorkflows, namespace, navigate }: {
         empty="Her şey yolunda — sorunlu kaynak yok." initialSort={{ key: 'since', direction: -1 }} />
     </Panel>
   </div>
+}
+
+/** The period report in one row: rows predicted, LLM requests and tokens, LiteLLM spend, with the period switch. */
+function PeriodPanel({ report, filter, navigate }: { report: { data?: ReportResponse; error?: string }; filter: string; navigate: Navigate }) {
+  const view = report.data && periodView(report.data, readChoice(filter))
+  return <Panel title={`Dönem özeti${view ? ` · ${view.title.toLocaleLowerCase('tr-TR')}` : ''}`} subtitle="Platform geneli · önceki aynı uzunluktaki döneme göre değişim"
+    actions={<PeriodSwitch report={report.data} filter={filter} navigate={navigate} />}>
+    {view ? <PeriodTiles view={view} /> : <p className="chart-empty">{report.error ? `Dönem raporu alınamadı: ${report.error}` : report.data ? 'Bu dönem için veri yok.' : 'Dönem raporu yükleniyor…'}</p>}
+  </Panel>
 }

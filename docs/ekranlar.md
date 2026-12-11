@@ -28,9 +28,9 @@ Yönetici görünümünün altı hazır sayfası vardır. Her biri aşağıdaki 
 
 | Sayfa | Kimlik | Ne gösterir |
 |---|---|---|
-| **Özet** | `exec` | Beş saniyede genel durum: tek cümlelik durum şeridi; her tür (LLM, ML, Custom Serve, Batch) için kaçının çalıştığını ve kaçının sorunlu olduğunu gösteren renkli çubuklar; istek, token, GPU doluluk, zamanlanmış iş başarısı ve açık sorun rakamları; GPU türlerine göre doluluk; dil modeli kullanımı (toplam ve model başına); önümüzdeki 24 saatin çalışma takvimi; açık sorunlar; takımlara göre model çubukları. |
+| **Özet** | `exec` | Beş saniyede genel durum: tek cümlelik durum şeridi; her tür (LLM, ML, Custom Serve, Batch) için kaçının çalıştığını ve kaçının sorunlu olduğunu gösteren renkli çubuklar; seçilen dönemin öne çıkanları ve özet rakamları, günlük seyri, model başına kullanımı ve LiteLLM harcaması; istek, token, GPU doluluk, zamanlanmış iş başarısı ve açık sorun rakamları; GPU türlerine göre doluluk; dil modeli kullanımı (toplam ve model başına); önümüzdeki 24 saatin çalışma takvimi; açık sorunlar; takımlara göre model çubukları. |
 | **Kapasite** | `exec-capacity` | GPU kapasitesi türüne göre (tam GPU ve MIG dilimleri): toplam, ayrılan, boş, kullanım oranı; kimin hangi türden kaç GPU tuttuğu; seyir eğrileri ve ölçek planından sapma. |
-| **Kullanım** | `exec-usage` | Dil modellerinin istek, token, yük, bekleyen istek ve hata oranı; saatlik eğriler; model başına kullanım; LiteLLM varsa geçitteki takım, anahtar, model ve kullanıcı sayıları. |
+| **Kullanım** | `exec-usage` | Haftalık, 2 haftalık, aylık ve yıllık dönem raporu (tahmin edilen satır, LLM isteği ve tokenı, LiteLLM harcaması, GPU kullanımı ve tahsisi; öne çıkanlar, seyir, model başına kullanım, model başına harcama); dil modellerinin istek, token, yük, bekleyen istek ve hata oranı; saatlik eğriler; model başına kullanım; LiteLLM varsa geçitteki takım, anahtar, model ve kullanıcı sayıları. |
 | **Güvenilirlik** | `exec-reliability` | Erişilebilirlik, kesinti, plana uyum, zamanlanmış iş başarısı; açık sorunlar; başarısız işler; batch işlerinin ilerlemesi. |
 | **Envanter** | `exec-inventory` | Tüm modeller ve zamanlanmış işler tek listede (tür, takım, proje, durum ve ortama göre süzülür); önümüzdeki 24 saatte çalışacak işler; ortamlar. Ada tıklayınca ayrıntı sayfası açılır. |
 | **Takımlar** | `exec-teams` | Hangi takımın kaç projesi, modeli ve işi var, türlerine göre; sorunlu olanlar ve tuttukları GPU; ortamlar. |
@@ -222,13 +222,34 @@ Güvenlik sınırları:
 
 **Bilinmesi gereken:** Uygulama Thanos’a `cluster-monitoring-view` yetkisiyle bağlanır. Bu dosyaya commit atabilen kişi, tanımladığı sorgu ile cluster’daki herhangi bir metriği dashboard’a girebilen herkese gösterebilir. Bu yüzden özelliği açma kararı dosyayı düzenleyene değil, uygulamayı kurana aittir (`CUSTOM_METRICS`), ve dosyanın durduğu dalda zorunlu gözden geçirme (branch policy) olmalıdır.
 
+## Dönem Raporu
+
+Dönem raporu kartları (`/api/report`, Thanos ya da LiteLLM ayarlıysa açılır) sayfanın üstündeki **Dönem raporu** düğmeleriyle seçilen döneme göre çizilir: **Haftalık** (son 7 gün), **2 Haftalık** (son 14 gün), **Aylık** (son 30 gün) ve **Yıllık** (seçilen yılın ayları). Seçim bağlantıda (`f=donem=30d`, `f=donem=2026`) durur, paylaşılan bağlantı aynı dönemi açar. Her rakam aynı uzunluktaki önceki dönemle karşılaştırılır; yıl ancak iki yıl da tamamsa karşılaştırılır. Son gün bugündür ve şu ana kadarki değeri taşır.
+
+- Satır, istek, token ve harcama dönemin **toplamıdır**; yıl, aylarının toplamıdır.
+- GPU kullanımı ve GPU tahsisi **ortalamadır** (yüzde); yıl, ayların gün ağırlıklı ortalamasıdır ve değişim yüzde puanla (“puan”) yazılır.
+- **Öne Çıkanlar** cümleleri yalnız verisi olan rakamlardan kurulur; tahmin olan (ör. token karşılığı kitap sayısı, kitap başına 120 bin token) “yaklaşık” diye yazılır.
+- MLOps görünümünün **Genel bakış** sayfası aynı dönem özetini tek satırda gösterir.
+
+## Sayfayı İndirme
+
+Her yönetici sayfasının üst satırında **İndir: Görsel (PNG) · PDF** düğmeleri vardır. Sayfa tarayıcıda, açık temada ve iki kat çözünürlükte çizilir; üstüne sayfa adı, seçilen dönem, oluşturulma zamanı ve “MLOps Monitor” yazılır. PDF aynı görüntünün A4 dikey sayfalara bölünmüş halidir. Düğmeler ve dönem seçici görüntüye girmez; kaydırılan uzun listelerin yalnız görünen kısmı girer. Dosya adı `mlops-rapor-<sayfa>-<YYYY-MM-DD>.png` ya da `.pdf` olur. Dosya tarayıcıda oluşur, sunucuya bir şey gönderilmez.
+
 ## Kart Kataloğu
 
-Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenShift, her zaman açık), **Thanos** (`THANOS_URL` gerekir), **LiteLLM** (`LITELLM_URL` gerekir). Kaynağı kapalı olan kartlar ekranda gizlenir ve ekranın altında kaç kartın gösterilmediği yazar.
+Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenShift, her zaman açık), **Thanos** (`THANOS_URL` gerekir), **LiteLLM** (`LITELLM_URL` gerekir), **Dönem raporu** (ikisinden biri yeter). Kaynağı kapalı olan kartlar ekranda gizlenir ve ekranın altında kaç kartın gösterilmediği yazar.
 
 | Kimlik | Başlık | Kaynak | Genişlik | Seçenekler |
 |---|---|---|---|---|
 | `status-banner` | Genel durum | Küme | full | |
+| `highlights` | Öne Çıkanlar | Dönem raporu | full | |
+| `period-summary` | Dönem özeti | Dönem raporu | full | |
+| `period-trend` | Dil modelleri · dönem seyri | Dönem raporu | half | |
+| `period-models` | Dil modelleri · model başına | Dönem raporu | half | |
+| `period-batch-trend` | Batch modeller · dönem seyri | Dönem raporu | half | |
+| `period-batch-models` | Batch modeller · model başına | Dönem raporu | half | |
+| `period-gpu-trend` | GPU · dönem seyri | Dönem raporu | half | |
+| `period-spend` | LiteLLM harcaması | Dönem raporu | full | `limit` |
 | `kpi-models-serving` | Hizmet veren model | Küme | kpi | `type` |
 | `kpi-open-problems` | Açık sorun | Küme | kpi | |
 | `problems` | Açık sorunlar | Küme | half | `limit` |

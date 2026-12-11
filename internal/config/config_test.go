@@ -207,3 +207,33 @@ func TestManagerProblemsAreShownUnlessTurnedOff(t *testing.T) {
 		}
 	}
 }
+
+// The report keys of 0.0.41 are optional too: without them days are UTC days
+// and nothing is written.
+func TestReportKeysAreOptionalAndValidated(t *testing.T) {
+	setEnv(t, map[string]string{"REPORT_TIMEZONE": "", "REPORT_DATA_DIR": ""})
+	cfg, err := Load()
+	if err != nil || cfg.ReportTimezone != time.UTC || cfg.ReportDataDir != "" {
+		t.Fatalf("without the keys: %v %q, %v", cfg.ReportTimezone, cfg.ReportDataDir, err)
+	}
+	setEnv(t, map[string]string{"REPORT_TIMEZONE": "Europe/Istanbul", "REPORT_DATA_DIR": "/var/lib/mlops-monitor/report"})
+	cfg, err = Load()
+	if err != nil || cfg.ReportTimezone.String() != "Europe/Istanbul" || cfg.ReportDataDir != "/var/lib/mlops-monitor/report" {
+		t.Fatalf("with the keys: %v %q, %v", cfg.ReportTimezone, cfg.ReportDataDir, err)
+	}
+	for name, bad := range map[string]map[string]string{
+		"unknown zone":     {"REPORT_TIMEZONE": "Europe/Nowhere"},
+		"local zone":       {"REPORT_TIMEZONE": "Local"},
+		"relative dir":     {"REPORT_DATA_DIR": "data/report"},
+		"dir going up":     {"REPORT_DATA_DIR": "/var/lib/../etc"},
+		"dir with a slash": {"REPORT_DATA_DIR": "/var/lib/report/"},
+		"root as the dir":  {"REPORT_DATA_DIR": "/"},
+		"glob in the dir":  {"REPORT_DATA_DIR": "/var/lib/rep*rt"},
+		"class in the dir": {"REPORT_DATA_DIR": "/var/lib/[a]"},
+	} {
+		setEnv(t, bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}

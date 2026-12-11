@@ -6,13 +6,14 @@ import type { Scope } from './figures'
 import type { Insight, TrendPoint } from './types'
 import type { WidgetOptions, Width } from './validate'
 import type { Selection } from '../lib/filters'
+import type { ReportResponse } from './report'
 
-export type WidgetGroup = 'Genel' | 'Envanter' | 'Takımlar' | 'Kapasite' | 'Kullanım' | 'Güvenilirlik' | 'Batch' | 'LiteLLM' | 'Özel metrik'
-export const WIDGET_GROUPS: WidgetGroup[] = ['Genel', 'Envanter', 'Takımlar', 'Kapasite', 'Kullanım', 'Güvenilirlik', 'Batch', 'LiteLLM', 'Özel metrik']
+export type WidgetGroup = 'Genel' | 'Dönem raporu' | 'Envanter' | 'Takımlar' | 'Kapasite' | 'Kullanım' | 'Güvenilirlik' | 'Batch' | 'LiteLLM' | 'Özel metrik'
+export const WIDGET_GROUPS: WidgetGroup[] = ['Genel', 'Dönem raporu', 'Envanter', 'Takımlar', 'Kapasite', 'Kullanım', 'Güvenilirlik', 'Batch', 'LiteLLM', 'Özel metrik']
 
-/** Where a widget's data comes from: the cluster snapshot (always there), Thanos or LiteLLM (each may be off). */
-export type WidgetSource = 'cluster' | 'thanos' | 'litellm'
-export const SOURCE_LABEL: Record<WidgetSource, string> = { cluster: 'Küme', thanos: 'Thanos', litellm: 'LiteLLM' }
+/** Where a widget's data comes from: the cluster snapshot (always there), Thanos, LiteLLM or the period report built from both (each may be off). */
+export type WidgetSource = 'cluster' | 'thanos' | 'litellm' | 'report'
+export const SOURCE_LABEL: Record<WidgetSource, string> = { cluster: 'Küme', thanos: 'Thanos', litellm: 'LiteLLM', report: 'Dönem raporu' }
 
 export type OptionName = 'type' | 'limit' | 'range' | 'metric' | 'view'
 
@@ -36,6 +37,10 @@ export type WidgetContext = {
   liteOff: boolean
   /** The viewer's role may not read LiteLLM: its cards are left out without a note. */
   liteDenied?: boolean
+  /** The period report (/api/report); undefined while loading or when off. */
+  report?: ReportResponse
+  /** The server has neither Thanos nor LiteLLM: no period report. */
+  reportOff: boolean
   metrics: MetricDef[]
   /** The route's filter field: cards keep a shareable selection in it (the screen editor uses "edit"). */
   filter: string

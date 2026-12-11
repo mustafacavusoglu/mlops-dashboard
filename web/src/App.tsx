@@ -15,6 +15,7 @@ import { ALL_NAMESPACES, knownNamespace, MODE_HOME, lastMode, pageMode, remember
 import { EDIT, NewScreen, ScreenPage } from './exec/ScreenPage'
 import { KIND_LABEL, resolveScreen, screenRef } from './exec/screens'
 import { useInsight } from './exec/useInsight'
+import { useReport } from './exec/useReport'
 import { useScreens } from './exec/useScreens'
 import { findWidget } from './exec/widgets'
 import { Batch } from './pages/Batch'
@@ -95,6 +96,8 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
   // the manager screens and detail pages, the LLM page (engine figures) and the batch page (batch metrics) read Thanos
   const usesInsight = !!current || detail || page === 'llm' || page === 'ml' || page === 'custom' || page === 'batch'
   const insight = useInsight(usesInsight)
+  // the period report: on screens with a report card and on the MLOps overview
+  const report = useReport(page === 'overview' || (!!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'report'))))
   const fixedNamespaces = !!current?.screen.namespaces?.length
 
   useEffect(() => { if (editor) rememberMode(mode) }, [editor, mode])
@@ -189,11 +192,11 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
           : isManagerScreen(page) && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
           : detail ? <DetailPageView page={page} item={item} dashboard={data} insight={insight.data} insightOff={!!insight.off} editor={editor} navigate={navigate} problems={managerProblemsOn(data)} />
           : current ? <ScreenPage key={`${current.kind}/${current.screen.id}`} screen={current.screen} kind={current.kind} filter={filter} screens={screens} navigate={navigate} canEdit={editor}
-              data={{ dashboard: data, namespace, insight: insight.data, insightOff: !!insight.off, lite, liteOff: !editor || /ayarlı değil/.test(lite.error), liteDenied: !editor }} />
+              data={{ dashboard: data, namespace, insight: insight.data, insightOff: !!insight.off, lite, liteOff: !editor || /ayarlı değil/.test(lite.error), liteDenied: !editor, report: report.data, reportOff: !!report.off }} />
           : newScreen ? <NewScreen audience={execMode ? 'manager' : 'mlops'} screens={screens} navigate={navigate} />
           : page === 'screen' && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>
-          : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} />
+          : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} filter={filter} report={report} />
           : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} insight={insight.data} item={item} />
           : page === 'projects' ? <Projects projects={projects} models={models} cronWorkflows={cronWorkflows} namespace={namespace} filter={filter} navigate={navigate} item={item} />
           : <Models key={page} item={item} type={page as ModelType} models={models.filter((m) => m.type === page)} namespace={namespace} filter={filter} navigate={navigate} usage={page === 'llm' ? insight.data?.usage : undefined}
