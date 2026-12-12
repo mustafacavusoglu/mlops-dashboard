@@ -232,6 +232,48 @@ Sorgular sabittir; metne yalnızca ConfigMap’teki `BATCH_METRICS_NAMESPACE` ve
 | L15 | Düşük | `/api/report` her istekte yeniden hesaplanıyordu; döngüyle istek atan oturum açmış bir kullanıcı CPU harcatabilirdi. | Düzeltildi | Hesaplanan yanıt 30 saniye boyunca tüm isteklere verilir. | `internal/report` testleri |
 | I16 | Bilgi | M2 ile “taklit edilebilir Thanos serisi” kabulü birleşince, sahte bir örnek kapanmış güne yazılırsa 36 ay kalır. | Kabul edildi | Gizlilik değil bütünlük sorunu; düzeltme M2’deki elle düzeltmedir. Batch metrikleri için `BATCH_METRICS_NAMESPACE` mutlaka verilmelidir, böylece yalnızca platformun exporter’ı sayılır. | — |
 
+## 0.0.45 Turu
+
+Bu sürüm üç şey ekler: üçüncü bir rol (`managers`, yönetici), editörün yönetici sayfalarını doğrudan uygulamada düzenlemesi ve her sayfanın hangi rolün menüsünde görüneceğinin seçilmesi. Uygulama ilk kez dışarıdan bir yazma isteği kabul eder. Bu turda değişen sınırlar aşağıdadır.
+
+### Yönetici Rolü
+
+Yetki dosyasına isteğe bağlı üçüncü bir liste eklendi: `managers` (`viewers` ve `editors` ile aynı kurallar, `"*"` dahil; yazılmazsa kimse yönetici değildir). Kullanıcı en yüksek rolünü alır: editör > yönetici > viewer. `/api/me` `role: "editor" | "manager" | "viewer" | ""` döner. Yönetici sunucuda her konuda viewer gibi işlem görür: `forViewer` aynı kesimi uygular, editöre özel uçlar (`/api/litellm`, `/api/history`) `403` döner. Eski bir imaj `managers` anahtarını bilinmeyen anahtar sayıp açılmaz (kapalı başarısızlık). Testler: `TestManagersRole`, `TestExampleAccessFileIsValid`.
+
+### Sayfa Görünürlüğü Bir Veri Sınırı Değildir
+
+`GET /api/pages` yönetici ve viewer’a yalnızca kendi rolüne açık sayfaları, `roles` alanı olmadan gönderir; editör hepsini rolleriyle alır. Ama bütün yönetici sayfaları aynı veri uçlarını (`/api/dashboard`, `/api/insight`, `/api/report`) kullanır ve bu uçlar yönetici ile viewer’a aynı veriyi verir. Bir sayfayı bir rolden gizlemek menüyü düzenler, o sayfadaki rakamları o rolden saklamaz. README’de (“Yönetici Görünümü”, “Erişim Ve Yetki”) ve yetki dosyası örneğinde açıkça yazıldı. Test: `TestGetIsFilteredByRole`.
+
+### Gelen İlk Yazma İsteği
+
+| Konu | Nasıl |
+|---|---|
+| Ne kabul edilir | `PUT /api/pages/<id>` (gövde `{ "widgets": [...]?, "roles": [...] }`) ve `DELETE /api/pages/<id>`, ikisi de `204`. Diğer bütün yollar yalnızca `GET` kabul eder; `/api/pages` yalnızca `GET`, `/api/pages/<id>` yalnızca `PUT`/`DELETE` (`405`). |
+| Kim | Rol sunucuda, isteğin kendi token’ıyla bulunan gruplardan denetlenir: yalnızca editör. Yönetici, viewer ve rolsüz kullanıcı `403` alır (rolsüz kullanıcı zaten `Guard`’da durur). |
+| CSRF | `X-MLOps-Monitor: 1` başlığı zorunludur; başka bir sitenin sayfası bu başlığı CORS ön kontrolü olmadan ekleyemez ve uygulama ön kontrole hiçbir CORS başlığıyla yanıt vermez. Ayrıca `Sec-Fetch-Site` varsa `same-origin` olmalı, `Origin` varsa ana makinesi isteğin `Host`’uyla aynı olmalıdır (`null` reddedilir). Hepsi `403`. |
+| Gövde | `Content-Type: application/json` (parametre serbest; değilse `415`); en çok 64 KiB (`http.MaxBytesReader`, aşınca `413`); bilinmeyen alanı ve arkasında ikinci bir değeri reddeden katı çözümleme; `roles` zorunlu ve yalnızca `manager`/`viewer`, tekrarsız; `widgets` verilirse ortak ekran dosyasıyla aynı doğrulayıcıdan geçer (`screens.CheckWidgets`: 1–40 kart, kimlik deseni, genişlik, en çok 10 düz seçenek; kod paylaşılır, kopyalanmaz). Hata `400`. |
+| Sayfa kimliği | Yalnızca beş hazır yönetici sayfası: `exec`, `exec-usage`, `exec-capacity`, `exec-inventory`, `exec-teams`. Diğerleri (`exec-reliability` dahil) `404`. Kimlik dosya adına ya da yola hiç girmez. |
+| Dosya | `REPORT_DATA_DIR/pages.json`, `0600`, aynı dizinde geçici dosya + `Sync` + `Rename`; en çok 256 KiB. Yazmalar tek bir kilitle sıralanır; dosyaya yazılamazsa bellek değişmez (`500`, sabit mesaj). Açılışta dosya katı çözümlenir; bozuksa üzerine yazılmaz, `pages.json.bad-<unix>` olarak kenara alınır (en yeni üçü kalır) ve sayfalar hazır hâliyle başlar; okunamaz ya da kenara alınamazsa düzenleme o çalışma boyunca kapalıdır. `REPORT_DATA_DIR` boşsa düzenleme kapalıdır: `GET` `editable: false` döner, yazma `409` alır. |
+| Kod | Dosya yazan kod `internal/report/store.go`’dan `internal/datafile`’a taşındı ve iki dosya için ortaktır. `TestTheAppOnlyReads` artık şunları da yakalar: `internal/datafile` dışında bir dosya yazma çağrısı ve `internal/pages` dışında `http.MethodPut`/`http.MethodDelete` (`"PUT"` gibi düz metin hiçbir yerde kabul edilmez). |
+| Denetim | Her başarılı yazma pod loguna bir satır yazar: `pages: audit: user "<X-Forwarded-User>" saved page <id> (<n> widgets, roles [...])` ya da `reset page <id> to the built-in one`. Gövde log’a yazılmaz; kullanıcı adı `%q` ile yazıldığı için satır sahtelenemez. Reddedilen istek denetim satırı bırakmaz. Test: `TestAuditLineNamesTheWriteNotTheBody`. |
+| Değişmeyen | Dışarıya yalnızca `GET`/`HEAD` gider (`internal/readonly`); yeni RBAC fiili, yeni bağlama, yeni PVC yoktur; cluster’a, Azure’a, Thanos’a, LiteLLM’e ya da Nexus’a hiçbir şey yazılmaz. |
+
+Testler: `TestWritesAreGuarded` (yönetici ve viewer `403`, başlıksız ve yanlış değerli CSRF, `cross-site`/`same-site`, başka ve `null` origin, bilinmeyen ve iç içe sayfa kimliği, yanlış yöntem, `Content-Type`, 64 KiB sınırı, bilinmeyen alan, eksik ya da geçersiz rol, boş ve 41 kartlık liste, izin verilmeyen seçenek, iki JSON değeri), `TestSaveResetAndReload`, `TestEditingIsOffWithoutADirectory`, `TestABadFileIsSetAsideNotOverwritten`, `internal/report` dosya testleri (ortak kod üzerinden).
+
+### Denetim Bulguları (0.0.45)
+
+| No | Önem | Bulgu | Durum | Neden / Düzeltme | Test |
+|---|---|---|---|---|---|
+| P1 | Bilgi | Sayfa görünürlüğü veri sınırı değildir; bir sayfayı gizlemek, o sayfanın verisini gizlemez. | Kabul edildi | Bütün yönetici sayfaları aynı uçları kullanır; görmemesi gereken kişiler uygulamaya hiç alınmamalıdır. README ve yetki dosyası örneğinde yazıyor. | `TestGetIsFilteredByRole` |
+| P2 | Düşük | CSRF koruması ayrı bir token değil; özel başlığa ve tarayıcının fetch üst verisine dayanır. | Kabul edildi | Özel başlık, başka bir sitenin isteğini CORS ön kontrolüne zorlar ve uygulama ön kontrolü kabul etmez; `Sec-Fetch-Site` ve `Origin` ikinci bir kontroldür. Oturum çerezi oauth-proxy’nindir. | `TestWritesAreGuarded` |
+| P3 | Düşük | `Origin` kontrolü, oauth-proxy’nin `Host` başlığını uygulamaya olduğu gibi iletmesine dayanır (`--pass-host-header`, varsayılan açık). | Kabul edildi | İletmezse sonuç kapalı başarısızlıktır: tarayıcıdan gelen kayıt `403` alır, açık bir yol oluşmaz. Cluster’da denenmeli (Doğrulanamayanlar, 12). | — |
+| P4 | Düşük | İki editör aynı sayfayı aynı anda kaydederse sonuncusu kazanır; sürüm denetimi yoktur. | Kabul edildi | Editör sayısı az; her yazma denetim satırı bırakır, önceki hâl log’dan anlaşılır. | — |
+| P5 | Düşük | Bir editörün yazma sıklığı sınırlı değildir. | Kabul edildi | Yazma yalnızca güvenilen editörlere açık, tek kilitle sıralı ve dosya 256 KiB ile sınırlı. | — |
+| P6 | Bilgi | Denetim satırları yalnızca pod logundadır; saklama süresi cluster’ın log toplama ayarına bağlıdır. | Kabul edildi | İstenirse cluster log yönlendirmesinde `pages: audit:` satırları ayrıca saklanır. | — |
+| P7 | Düşük | `GET /api/pages`, bir editörün kaydı diske yazılırken (fsync) aynı kilidi bekliyordu. | Düzeltildi | Okuma ayrı bir okuma kilidiyle yapılır; yazma kilidi yalnızca yazanları sıraya koyar. | `go test -race ./internal/pages/...` |
+| P8 | Bilgi | JSON gövdesinde aynı anahtar iki kez geçerse sonuncusu alınır. | Kabul edildi | Doğrulama sonuçta kalan değere yapılır; atlatma yolu yoktur. | — |
+| P9 | Bilgi | Editör grubundan çıkarılan biri, grup önbelleği yüzünden en çok 60 saniye daha yazabilir. | Kabul edildi | Önceden de okuma için geçerli olan önbellek süresidir; kısaltılırsa her istek OpenShift’e daha sık sorulur. | — |
+
 ## Bilerek Kabul Edilenler
 
 Bunlar bulgu olarak raporlandı ve değiştirilmedi. Kurumun güvenlik ekibi farklı karar verirse her biri için yapılacak iş belirtilmiştir.
@@ -275,6 +317,7 @@ Bu maddeler kurumun ortamında yapılmalıdır; burada erişim yoktu.
 10. **0.0.40’ın yeni sorguları ve verisi.** Batch metrikleri (`mlops_batch_*`) ve profil başına GPU sorguları sahte Thanos ile test edildi. CronWorkflow’ların ortam değişkenlerinin bu adlarla ve düz değer olarak yazıldığı, diğer ortamların dallarının Azure DevOps’ta yokken 404 döndüğü ve OAuth girişinde oluşan `OAuthClientAuthorization` nesnesi cluster’da görülmedi.
 
 11. **0.0.41’in dönem raporu.** LiteLLM’in `/user/daily/activity` ucu kurumdaki sürümde denenmedi (yanıt biçimi LiteLLM kaynak kodundan alındı); PVC’nin restricted SCC altında yazılabilir olduğu, `Recreate` stratejisine `oc apply` ile geçiş (`rollingUpdate: null`) ve günlük sorguların gerçek Thanos’taki maliyeti cluster’da görülmedi.
+12. **0.0.45’in sayfa düzenleme isteği gerçek giriş akışında.** oauth-proxy’nin `PUT`/`DELETE` isteklerini ve `X-MLOps-Monitor` başlığını uygulamaya ilettiği ve `Host` başlığını koruduğu (`Origin` kontrolü buna dayanır) cluster’da denenmedi; kaynak koduna göre böyledir.
 
 ## Testleri Çalıştırma
 
@@ -284,6 +327,6 @@ npm test --prefix web && npm audit --prefix web
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
-Güvenlik regresyon testleri `internal/*/security_test.go`, `internal/access`, `internal/yamlsafe`, `internal/values`, `internal/azure`, `internal/schedule`, `internal/screens`, `internal/cluster/watch_trim_test.go`, `internal/report`, `deploy/install_test.go` ve `web/test/` içindedir.
+Güvenlik regresyon testleri `internal/*/security_test.go`, `internal/access`, `internal/yamlsafe`, `internal/values`, `internal/azure`, `internal/schedule`, `internal/screens`, `internal/cluster/watch_trim_test.go`, `internal/report`, `internal/pages`, `deploy/install_test.go` ve `web/test/` içindedir.
 
 İkinci turdan sonra eklenen vLLM motor metrikleri (sabit sorgular ve bunları gösteren kartlar) ayrı bir denetim turundan geçmedi; aynı sabit sorgu tablosunu ve aynı kart bileşenlerini kullanır.

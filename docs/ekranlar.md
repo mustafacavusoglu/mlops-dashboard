@@ -1,22 +1,22 @@
 # Ekranlar Ve Özelleştirme
 
-Bir ekran, kart kataloğundan seçilmiş kartların sıralı listesidir. Yönetici görünümündeki altı sayfa (Özet, Kapasite, Kullanım, Güvenilirlik, Envanter, Takımlar) da aynı biçimde tanımlıdır; yeni bir ekran onlar gibi davranır. Bir modelin ya da zamanlanmış işin ayrıntı sayfaları ekran değildir; bkz. “Detay Sayfaları”.
+Bir ekran, kart kataloğundan seçilmiş kartların sıralı listesidir. Yönetici görünümündeki beş sayfa (Özet, Kullanım, Kapasite, Envanter, Takımlar) da aynı biçimde tanımlıdır; yeni bir ekran onlar gibi davranır. Bir modelin ya da zamanlanmış işin ayrıntı sayfaları ekran değildir; bkz. “Detay Sayfaları”.
 
 ## Ekran Türleri
 
 | Tür | Nerede durur | Kim görür | Nasıl değişir |
 |---|---|---|---|
-| **Hazır** | Uygulamanın içinde | Herkes | Editör “Bu sayfayı düzenle” ile değiştirir; değişiklik ortak dosyaya girince herkes için geçerli olur (aşağıda “Yönetici Sayfalarını Düzenleme”). “Kopyala ve düzenle” ayrı bir kişisel kopya açar. |
+| **Hazır** | Uygulamanın içinde | Editörler her zaman; yöneticiler ve izleyiciler sayfanın ayarına göre | Editör “Bu sayfayı düzenle” ile doğrudan değiştirir; değişiklik uygulamanın kendi diskine yazılır (aşağıda “Yönetici Sayfalarını Düzenleme”). |
 | **Ortak** | Azure Repos’taki ekran dosyasında (`AZURE_SCREENS_PATH`) | Herkes; `groups` varsa yalnızca o grupların üyeleri ve editörler | Dosyaya yapılan, gözden geçirilmiş bir commit ile. Uygulama dosyayı `PROJECT_REFRESH_INTERVAL` aralığıyla yeniden okur; yeniden kurulum gerekmez. |
 | **Kişisel** | Kullanıcının tarayıcısında (`localStorage`) | Yalnızca o tarayıcı | Arayüzden: “Yeni ekran” ya da “Kopyala ve düzenle”. |
 
-Ekranı yalnızca editörler (yetki dosyasındaki `editors` listesi) oluşturur, kopyalar, düzenler, içe ve dışa aktarır; viewer rolündeki kullanıcı hazır ekranları ve yöneticiler için hazırlanmış ortak ekranları (`audience: manager`) yalnızca görür.
+Üç rol vardır: editör (yetki dosyasında `editors`), yönetici (`managers`) ve izleyici (`viewers`). Ekranı ve yönetici sayfalarını yalnızca editörler düzenler; yönetici ve izleyici kendilerine açılmış yönetici sayfalarını ve yöneticiler için hazırlanmış ortak ekranları (`audience: manager`) yalnızca görür. Yönetici rolü verilerde izleyiciyle aynıdır; tek farkı hangi sayfaların listelendiğidir.
 
-Uygulamanın yazma ucu yoktur: sunucu hiçbir ekranı kaydetmez. Bu bilinçli bir karardır; uygulama salt okunur ve durumsuz kalır, saldırı yüzeyi büyümez. Kişisel bir ekran herkese açılacaksa “Dışa aktar” ile JSON’u alınır ve ortak dosyaya eklenir.
+Sunucunun tek yazma ucu yönetici sayfalarının ayarıdır (`PUT`/`DELETE /api/pages/<id>`, yalnız editör). Kişisel ekranlar tarayıcıda kalır; bir kişisel ekran herkese açılacaksa “Dışa aktar” ile JSON’u alınır ve ortak dosyaya eklenir.
 
 ## Arayüzden Ekran Kurma
 
-1. Sol menüde **Yeni ekran**’a basın ya da bir Hazır/Ortak ekranda **Kopyala ve düzenle**’yi seçin.
+1. Sol menüde **Yeni ekran**’a basın ya da bir Ortak ekranda **Kopyala ve düzenle**’yi seçin. (Yönetici sayfaları kopyalanmaz, doğrudan düzenlenir.)
 2. Başlık, açıklama, ekranın hangi görünümde listeleneceği (MLOps ya da Yönetici) ve isterseniz sabit namespace’leri girin. Sabit namespace verilen ekran yalnızca onları gösterir; verilmezse üstteki namespace seçimini izler.
 3. **Kart ekle** kataloğu açar. Kartlar gruplanmıştır; her birinin ne gösterdiği ve veri kaynağı yazar. Kaynağı kapalı olan kart (Thanos ya da LiteLLM ayarlı değilse) işaretlenir.
 4. Her kartta yukarı/aşağı taşıma, genişlik, varsa seçenekler ve kaldırma düğmeleri vardır.
@@ -24,16 +24,17 @@ Uygulamanın yazma ucu yoktur: sunucu hiçbir ekranı kaydetmez. Bu bilinçli bi
 
 ## Yönetici Sayfaları
 
-Yönetici görünümünün altı hazır sayfası vardır. Her biri aşağıdaki kartlardan kurulur; Thanos ya da LiteLLM kapalıysa onlara bağlı kartlar gizlenir.
+Yönetici görünümünün beş sayfası vardır; her biri tek bir soruyu yanıtlar. Thanos ya da dönem raporu kapalıysa onlara bağlı kartlar gizlenir. Sorunlar sayfalarda değil, üst çubuktaki **sorun** düğmesinde listelenir.
 
-| Sayfa | Kimlik | Ne gösterir |
-|---|---|---|
-| **Özet** | `exec` | Beş saniyede genel durum: tek cümlelik durum şeridi; her tür (LLM, ML, Custom Serve, Batch) için kaçının çalıştığını ve kaçının sorunlu olduğunu gösteren renkli çubuklar; seçilen dönemin öne çıkanları ve özet rakamları, günlük seyri, model başına kullanımı ve LiteLLM harcaması; istek, token, GPU doluluk, zamanlanmış iş başarısı ve açık sorun rakamları; GPU türlerine göre doluluk; dil modeli kullanımı (toplam ve model başına); önümüzdeki 24 saatin çalışma takvimi; açık sorunlar; takımlara göre model çubukları. |
-| **Kapasite** | `exec-capacity` | GPU kapasitesi türüne göre (tam GPU ve MIG dilimleri): toplam, ayrılan, boş, kullanım oranı; kimin hangi türden kaç GPU tuttuğu; seyir eğrileri ve ölçek planından sapma. |
-| **Kullanım** | `exec-usage` | Haftalık, 2 haftalık, aylık ve yıllık dönem raporu (tahmin edilen satır, LLM isteği ve tokenı, LiteLLM harcaması, GPU kullanımı ve tahsisi; öne çıkanlar, seyir, model başına kullanım, model başına harcama); dil modellerinin istek, token, yük, bekleyen istek ve hata oranı; saatlik eğriler; model başına kullanım; LiteLLM varsa geçitteki takım, anahtar, model ve kullanıcı sayıları. |
-| **Güvenilirlik** | `exec-reliability` | Erişilebilirlik, kesinti, plana uyum, zamanlanmış iş başarısı; açık sorunlar; başarısız işler; batch işlerinin ilerlemesi. |
-| **Envanter** | `exec-inventory` | Tüm modeller ve zamanlanmış işler tek listede (tür, takım, proje, durum ve ortama göre süzülür); önümüzdeki 24 saatte çalışacak işler; ortamlar. Ada tıklayınca ayrıntı sayfası açılır. |
-| **Takımlar** | `exec-teams` | Hangi takımın kaç projesi, modeli ve işi var, türlerine göre; sorunlu olanlar ve tuttukları GPU; ortamlar. |
+| Sayfa | Kimlik | Soru | Kartlar |
+|---|---|---|---|
+| **Özet** | `exec` | Nasıl gidiyoruz? | Dönem bölümü (dönem seçici, dönem özeti rakamları, öne çıkanlar); Genel Durum bölümü (envanter özeti, takımlara göre modeller, ilk 6 takım). |
+| **Kullanım** | `exec-usage` | Ne kadar kullanılıyor, ne kadara? | Dönem seçici; LLM günlük seyri ve model başına; Batch günlük seyri ve model başına; LiteLLM harcaması. |
+| **Kapasite** | `exec-capacity` | GPU yetiyor mu? | GPU türlerine göre doluluk; GPU dönem seyri; GPU’ları tutan projeler. |
+| **Envanter** | `exec-inventory` | Neler var? | Tüm modeller ve zamanlanmış işler tek listede (tür, takım, proje, durum, ortam ve GPU kullanımına göre süzülür). Satıra tıklayınca ayrıntı sayfası açılır. |
+| **Takımlar** | `exec-teams` | Kim neyi işletiyor? | Takım analizi: takım başına projeler, türlerine göre modeller, sorunlu olanlar ve tutulan GPU. |
+
+0.0.45 ile **Güvenilirlik** (`exec-reliability`) sayfası kaldırıldı; erişilebilirlik, batch takvimi ve motor ayrıntıları MLOps görünümündedir, kartları katalogda durur. Ortak dosyada bu sayfanın yerini alan eski bir ekran yüklenmeye devam eder ama gösterilmez; editörler yönetici sayfalarında bunu söyleyen bir uyarı görür.
 
 ## Sorunları Gösterme Ayarı
 
@@ -128,21 +129,20 @@ Ortamlar `values.yaml` dosyasının okunduğu dallardır: önce bu kümenin kend
 
 ## Yönetici Sayfalarını Düzenleme
 
-Yönetici görünümünün altı hazır sayfası (Özet, Kapasite, Kullanım, Güvenilirlik, Envanter, Takımlar) MLOps ekibince değiştirilebilir: kart eklenir, çıkarılır, sıralanır, başlık ve açıklama değiştirilir. Bunun için `AZURE_SCREENS_PATH` tanımlı olmalıdır.
+Editör beş yönetici sayfasını doğrudan arayüzden düzenler. Bunun için uygulamanın bir rapor diski olmalıdır (`REPORT_DATA_DIR`); yoksa **Bu sayfayı düzenle** düğmesi kapalıdır ve nedenini (“rapor diski yok”) yazar.
 
-1. Editör, Yönetici görünümünde sayfayı açar ve **Bu sayfayı düzenle**’ye basar. Sayfanın bir taslağı açılır; taslak kişiseldir, yalnız o tarayıcıda durur ve kimsenin ekranını değiştirmez.
-2. Kartlar düzenlenir, **Kaydet**’e basılır. Taslak sol menüde Kişisel ekranlar arasında görünür ve istenildiği kadar düzenlenir.
-3. **Dışa aktar** ile JSON’u alınır ve ortak ekran dosyasının `screens` listesine eklenir. Kayıtta `"replaces": "exec-capacity"` gibi bir alan vardır: bu ekranın hangi hazır sayfanın yerini aldığını söyler.
-4. Commit dosyanın dalına girince uygulama dosyayı bir sonraki okuyuşunda (`PROJECT_REFRESH_INTERVAL`) herkes, viewer’lar dahil, o sayfada yeni ekranı görür. Sayfanın sol menüdeki yeri ve adresi değişmez.
+1. Editör, Yönetici görünümünde sayfayı açar ve **Bu sayfayı düzenle**’ye basar.
+2. Kartlar eklenir (**Kart ekle**), çıkarılır, sıralanır, genişlik ve seçenekleri değiştirilir. **Kim görebilir** altında Yönetici ve İzleyici kutuları sayfanın kimin menüsünde görüneceğini seçer; MLOps editörleri her sayfayı her zaman görür.
+3. **Kaydet** ayarı sunucuya yazar (`PUT /api/pages/<id>`); sayfa hemen herkes için değişir. **Vazgeç** kaydetmeden çıkar.
+4. **Varsayılana dön** (onay ister) kaydı siler (`DELETE /api/pages/<id>`): sayfa hazır kartlarına döner ve yönetici ile izleyiciye yeniden açılır.
 
-Yeniden düzenlemek için aynı adımlar izlenir ve dosyadaki eski kayıt yenisiyle değiştirilir. Kayıt dosyadan silinirse hazır sayfa geri gelir. Dosya okunamazsa son geçerli hâli kullanılır.
+Ayarlar uygulamanın kendi diskinde, `report.json`’un yanında `pages.json` dosyasında durur. Kartlara dokunmadan yalnız “Kim görebilir” değiştirilirse kart listesi gönderilmez; sayfa hazır (ya da ortak dosyadaki) kartlarını izlemeye devam eder. Boş bir sayfa kaydedilemez.
 
-```json
-{ "id": "kapasite-yeni", "title": "Kapasite", "audience": "manager", "replaces": "exec-capacity",
-  "widgets": [ { "widget": "kpi-gpu-total" }, { "widget": "gpu-meters" }, { "widget": "gpu-namespaces" } ] }
-```
+Geliştirme sunucusunda `DEMO_ROLE=manager` ya da `DEMO_ROLE=viewer` o rolün görünümünü verir; ayarlar bellekte tutulur, `DEMO_PAGE_ROLES=exec-usage=manager,exec-teams=` başlangıç rolleri verir. Varsayılan demo 50 takım, 190 proje, 20 LLM, 60 ML, 30 Custom Serve ve 80 batch işidir (`DEMO_SHAPE`).
 
-Değişiklik neden doğrudan arayüzden kaydedilmiyor: uygulamanın yazma ucu yoktur ve yöneticilerin gördüğü ekranın her değişikliği, kimin yaptığı belli ve gözden geçirilmiş bir commit olarak kalır.
+Bir sayfanın gösterdiği kartlar şu sırayla seçilir: arayüzden kaydedilmiş kartlar, yoksa ortak dosyada o sayfanın yerini alan (`replaces`) ekran, yoksa hazır kartlar.
+
+Görünürlük bir menü düzenidir, veri sınırı değildir: sunucu `/api/pages` yanıtında yönetici ve izleyiciye yalnızca kendi rolüne açık sayfaları gönderir, ama sayfaların okuduğu veriler (`/api/dashboard`, `/api/insight`, `/api/report`) rolün kendi kurallarıyla herkese aynıdır.
 
 ## Ekranı Kimin Göreceği
 
@@ -189,7 +189,7 @@ Dosya, proje listesinin durduğu Azure deposunda ve aynı dalda tutulur. Örnek:
 | `id` | `^[a-z0-9][a-z0-9-]{0,39}$`, dosya içinde tekil. |
 | `title` | 1–60 karakter. `description` en çok 200. Kontrol karakteri olamaz. |
 | `audience` | `manager` ya da `mlops`: ekranın listelendiği görünüm. |
-| `replaces` | İsteğe bağlı: `exec` (Özet), `exec-capacity`, `exec-usage`, `exec-reliability`, `exec-inventory` ya da `exec-teams`. Ekran o hazır yönetici sayfasının yerini alır. Yalnızca `audience: manager` ekranında bulunabilir; bir sayfanın yerini yalnızca bir ekran alabilir (ikincisi atlanır). |
+| `replaces` | İsteğe bağlı: `exec` (Özet), `exec-usage`, `exec-capacity`, `exec-inventory` ya da `exec-teams`. Ekran o hazır yönetici sayfasının yerini alır (arayüzden kaydedilmiş bir ayar varsa o önce gelir). Eski `exec-reliability` kabul edilir ama gösterilmez. Yalnızca `audience: manager` ekranında bulunabilir; bir sayfanın yerini yalnızca bir ekran alabilir (ikincisi atlanır). |
 | `namespaces` | İsteğe bağlı, en çok 50 geçerli namespace adı. |
 | `groups` | İsteğe bağlı, en çok 20 OpenShift grup adı; her biri 1–253 bayt, kontrol, biçim ve satır ayırıcı karakteri olamaz. Aynı ad bir kez sayılır. Anlamı için “Ekranı Kimin Göreceği”. |
 | `widgets` | 1–40 kart. `widget` katalogdaki kart kimliği, `width` `kpi`, `half` ya da `full`. |

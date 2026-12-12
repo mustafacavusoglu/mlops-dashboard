@@ -170,7 +170,10 @@ async function save(blob: Blob, name: string) {
 }
 
 /** Draws the chosen topics of the page (in light theme) and saves them as one PDF or one PNG each. */
-export async function exportTopics(page: HTMLElement, topics: TopicId[], format: 'pdf' | 'png', info: ExportInfo, now = new Date()) {
+/** pdf: one file with every topic; pdf-each: one PDF per topic; png-one: every topic in one image; png: one image per topic. */
+export type ExportFormat = 'pdf' | 'pdf-each' | 'png-one' | 'png'
+
+export async function exportTopics(page: HTMLElement, topics: TopicId[], format: ExportFormat, info: ExportInfo, now = new Date()) {
   const root = document.documentElement
   const theme = root.dataset.theme
   root.dataset.theme = 'light'
@@ -183,6 +186,23 @@ export async function exportTopics(page: HTMLElement, topics: TopicId[], format:
   }
   if (!drawn.length) throw new Error('Seçilen konularda kart yok.')
 
+  if (format === 'png-one') {
+    // the topics one under the other, each under its own header
+    const width = Math.max(...drawn.map((d) => d.width)) + 2 * MARGIN
+    const out = canvas(width * RATIO, drawn.reduce((sum, d) => sum + HEADER + d.height + MARGIN, 0) * RATIO)
+    const ctx = out.getContext('2d')!
+    let y = 0
+    for (const d of drawn) {
+      ctx.save()
+      ctx.translate(0, y * RATIO)
+      header(ctx, width, info, d.title, now)
+      ctx.restore()
+      ctx.drawImage(d.body, MARGIN * RATIO, (y + HEADER) * RATIO)
+      y += HEADER + d.height + MARGIN
+    }
+    await save(await blobOf(out, 'image/png'), fileName(info.page, 'png', now))
+    return
+  }
   if (format === 'png') {
     for (const [i, d] of drawn.entries()) {
       const out = canvas((d.width + 2 * MARGIN) * RATIO, (HEADER + d.height + MARGIN) * RATIO)
@@ -195,7 +215,18 @@ export async function exportTopics(page: HTMLElement, topics: TopicId[], format:
     return
   }
 
-  // every topic from a new page; a page holds as many rows of cards as fit under the header
+  if (format === 'pdf-each') {
+    for (const [i, d] of drawn.entries()) {
+      if (i) await new Promise((resolve) => setTimeout(resolve, 400)) // one download at a time
+      await save(await pdfOf([d], info, now), fileName(`${info.page}-${d.topic}`, 'pdf', now))
+    }
+    return
+  }
+  await save(await pdfOf(drawn, info, now), fileName(info.page, 'pdf', now))
+}
+
+/** The topics as one PDF: every topic from a new page, as many rows of cards on a page as fit under the header. */
+async function pdfOf(drawn: Drawn[], info: ExportInfo, now: Date): Promise<Blob> {
   const parts = drawn.flatMap((d) => {
     const pageWidth = d.width + 2 * MARGIN
     const pageHeight = (pageWidth * PAGE.height) / PAGE.width
@@ -209,5 +240,5 @@ export async function exportTopics(page: HTMLElement, topics: TopicId[], format:
     ctx.drawImage(d.body, 0, top * RATIO, d.width * RATIO, height * RATIO, MARGIN * RATIO, HEADER * RATIO, d.width * RATIO, height * RATIO)
     pages.push({ jpeg: new Uint8Array(await (await blobOf(out, 'image/jpeg', 0.9)).arrayBuffer()), width: out.width, height: out.height })
   }
-  await save(new Blob([jpegPdf(pages, PAGE) as BlobPart], { type: 'application/pdf' }), fileName(info.page, 'pdf', now))
+  return new Blob([jpegPdf(pages, PAGE) as BlobPart], { type: 'application/pdf' })
 }

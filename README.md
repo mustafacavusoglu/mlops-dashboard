@@ -1,13 +1,13 @@
 # MLOps Monitor
 
-OpenShift üzerindeki yapay zekâ platformunu tek adresten izleyen, salt okunur bir dashboard: LLM ve ML modelleri, batch işleri, GPU kapasitesi, kullanım ve LiteLLM gateway’i. Hiçbir sisteme yazmaz, veritabanı tutmaz.
+OpenShift üzerindeki yapay zekâ platformunu tek adresten izleyen, salt okunur bir dashboard: LLM ve ML modelleri, batch işleri, GPU kapasitesi, kullanım ve LiteLLM gateway’i. Hiçbir sisteme yazmaz, veritabanı tutmaz; yalnızca kendi diskinde iki küçük dosya tutar ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
 
-Giriş OpenShift hesabıyla yapılır ve iki rol vardır: **viewer** yalnızca Yönetici görünümünü görür; **editör** her şeyi görür, ekran oluşturur ve üst bardaki **MLOps | Yönetici** anahtarıyla iki görünüm arasında geçer. Kimin hangi rolde olduğu OpenShift gruplarıyla, küçük bir YAML dosyasından yönetilir ([yetki dosyası](#3-yetki-dosyası)): her rol için bir grup listesi ya da herkes için `*`.
+Giriş OpenShift hesabıyla yapılır ve üç rol vardır: **viewer** ve **yönetici** (`managers`) yalnızca Yönetici görünümünü görür, aynı veriyi alır ve yalnızca menüde listelenen sayfalarda ayrışır; **editör** her şeyi görür, ekran oluşturur, yönetici sayfalarını düzenler ve üst bardaki **MLOps | Yönetici** anahtarıyla iki görünüm arasında geçer. Kimin hangi rolde olduğu OpenShift gruplarıyla, küçük bir YAML dosyasından yönetilir ([yetki dosyası](#3-yetki-dosyası)): her rol için bir grup listesi ya da herkes için `*`.
 
 | Görünüm | Kimin için | İçerik |
 |---|---|---|
 | **MLOps** | Platformu işleten ekip | Model, runtime, pod, ölçek planı ve batch ayrıntıları; LiteLLM anahtar, takım ve model erişimi. |
-| **Yönetici** | Yöneticiler | Sade sayfalar: Özet, Kapasite, Kullanım, Güvenilirlik, Envanter, Takımlar. Kubernetes terimi içermez. |
+| **Yönetici** | Yöneticiler | Sade sayfalar: Özet, Kullanım, Kapasite, Envanter, Takımlar. Kubernetes terimi içermez. |
 | **Ekranlar** | Editör kurar, herkes görür | Kart kataloğundan kurulan özel ekranlar: hazır, ortak (Git’ten) ve kişisel. Ayrıntı: [docs/ekranlar.md](docs/ekranlar.md). |
 
 **Kurulum yapacaksanız** (ya da bir yapay zekâ asistanına yaptıracaksanız) doğrudan [Canlıya Alma Rehberi](#canlıya-alma-rehberi) bölümüne gidin: adımlar, komutlar ve beklenen sonuçlar sırayla oradadır.
@@ -57,12 +57,35 @@ Bu cluster’ın ortamındaki kayıtların `imageId` değeri ayrıca Nexus’ta 
 
 | Sayfa | Soru | İçerik |
 |---|---|---|
-| Özet | Platform şu an nasıl? | Tek cümlelik durum, hizmet veren model, GPU doluluk, plana uyum, batch başarısı, açık sorunlar ve 7 günlük seyir. |
-| Kapasite | GPU’lar yetiyor mu, boşa duruyor mu? | Toplam, ayrılan, boş ve atıl GPU; kullanım oranı; proje alanlarına göre dağılım; MIG dilimleri; ölçek planından sapma. |
-| Kullanım | Modeller ne kadar kullanılıyor? | Model başına istek, token, yanıt süresi (p95), ilk yanıt süresi, bekleyen istek; LiteLLM takım, anahtar ve model sayıları. |
-| Güvenilirlik | Hizmet ne kadar kesintisiz? | 7 günlük erişilebilirlik ve kesinti süresi, plana uyum, batch başarısı, açık sorunlar. |
-| Envanter | Neler çalışıyor? | Tüm modeller ve zamanlanmış işler: türü, takımı, durumu ve ortamı. |
+| Özet | Nasıl gidiyoruz? | Seçilen dönemin özeti ve öne çıkanlar; envanter özeti ve takımlar. |
+| Kullanım | Ne kadar kullanılıyor, ne kadara? | LLM ve Batch kullanımının seyri ve model başına dağılımı; LiteLLM harcaması. |
+| Kapasite | GPU yetiyor mu? | GPU profilleri, dönem içindeki GPU seyri, projelere göre GPU. |
+| Envanter | Neler çalışıyor? | Tüm modeller ve zamanlanmış işler, filtreleriyle: türü, takımı, durumu ve ortamı. |
 | Takımlar | Hangi takımın nesi var? | Takım başına proje ve model sayıları, türlerine göre. |
+
+**Sayfaları düzenleme ve kim görür.** Editör bir yönetici sayfasında **Bu sayfayı düzenle** ile kartları ekler, çıkarır, sıralar ve genişliklerini değiştirir; **Kim görebilir** ile sayfanın Yönetici (`managers`) ve İzleyici (`viewers`) rollerinden hangisinin menüsünde listeleneceğini seçer (editörler her sayfayı görür); **Kaydet** ile herkes için geçerli olur, **Varsayılana dön** sayfayı uygulamayla gelen hâline döndürür. Değişiklikler uygulamanın kendi diskinde, `report.json`’ın yanındaki `pages.json` dosyasında tutulur (`REPORT_DATA_DIR`; yoksa düzenleme kapalıdır ve sayfalar hazır hâliyle görünür). Kaydedilmiş bir sayfa, ortak dosyadaki aynı sayfanın yerine geçen ekrandan (`replaces`) önce gelir.
+
+### Kim Hangi Ekranı Görür
+
+Üç rol vardır; bir kullanıcı girdiği listelerin en yükseğindeki rolü alır (`editors` > `managers` > `viewers`, [yetki dosyası](#3-yetki-dosyası)).
+
+| Ekran | Editör (`editors`) | Yönetici (`managers`) | İzleyici (`viewers`) |
+|---|---|---|---|
+| MLOps görünümü (Genel bakış, modeller, batch işleri, projeler, LiteLLM sayfaları) | Görür | Görmez | Görmez |
+| Yönetici · Özet | Görür | Varsayılan: görür | Varsayılan: görür |
+| Yönetici · Kullanım | Görür | Varsayılan: görür | Varsayılan: görür |
+| Yönetici · Kapasite | Görür | Varsayılan: görür | Varsayılan: görür |
+| Yönetici · Envanter | Görür | Varsayılan: görür | Varsayılan: görür |
+| Yönetici · Takımlar | Görür | Varsayılan: görür | Varsayılan: görür |
+| Ortak ekranlar (ekran dosyası) | Görür | Ekranın `groups` listesindeki gruptaysa | Ekranın `groups` listesindeki gruptaysa |
+| Yönetici sayfasını düzenleme, “Kim görebilir” ayarı | Yapar | Yapamaz | Yapamaz |
+
+- **Editör her ekranı görür.** “Kim görebilir” ayarı editörü kapsamaz; bir sayfayı editörden gizlemenin yolu yoktur.
+- **“Varsayılan: görür”**, editörün bir sayfayı düzenlerken “Kim görebilir” kutularından Yönetici ya da İzleyici’yi kaldırmadığı sürece geçerlidir. Kaldırılırsa sayfa o rolün menüsünden çıkar; adresi doğrudan açan, kendi ilk sayfasına yönlendirilir. Bir rolün hiç sayfası kalmazsa o roldekiler “Size açılmış bir yönetici sayfası yok. Erişim için MLOps ekibine başvurun.” uyarısını görür.
+- **MLOps görünümü ayarlanamaz:** yalnızca editörlere açıktır. İçindeki ayrıntılar (anahtarlar, iç adresler, ham hata metinleri, LiteLLM anahtar ve kullanıcıları) sunucuda editör olmayanlara hiç gönderilmez.
+- **Görünürlük bir veri sınırı değildir.** Yönetici ve izleyici aynı yönetici verisini alır (sunucu ikisine de aynı kısmı gönderir); “Kim görebilir” yalnızca menüyü ve sayfa yönlendirmesini belirler. Bir rolden saklanması gereken bir veri varsa onu editöre özel bırakmak gerekir, sayfayı gizlemek yetmez.
+
+**Sayfa görünürlüğü bir veri sınırı değildir.** Sunucu `GET /api/pages` yanıtında yönetici ve izleyiciye yalnızca kendi rolüne açık sayfaları gönderir, ama bütün yönetici sayfaları aynı veri uçlarını (`/api/dashboard`, `/api/insight`, `/api/report`) kullanır ve bu uçlar yönetici ile izleyiciye aynı veriyi verir. Bir sayfayı bir rolden gizlemek menüyü sadeleştirir; o sayfanın gösterdiği rakamları o rolden saklamaz. Bir rolün görmemesi gereken veri varsa o kişiler uygulamaya hiç alınmamalıdır.
 
 `MANAGER_SHOW_PROBLEMS=off` ise Yönetici görünümü sorun listesi, sorun sayısı ve sorun rozeti göstermez; MLOps görünümü değişmez.
 
@@ -109,7 +132,7 @@ LiteLLM günlük harcamayı kendi veritabanında uzun süre tutar. Bu yüzden uy
 
 ## Özel Ekranlar
 
-Kullanıcı, kart kataloğundan kendi ekranını kurar: hangi veriler görünecek, hangi sırada, hangi namespace’ler için. Ekranlar üç türdür: uygulamayla gelen **Hazır**, Azure Repos’taki bir JSON dosyasından herkese gelen **Ortak** ve tarayıcıda saklanan **Kişisel**. Yönetici görünümünün hazır sayfalarını (Özet, Kapasite, Kullanım, Güvenilirlik, Envanter, Takımlar; `exec`, `exec-capacity`, `exec-usage`, `exec-reliability`, `exec-inventory`, `exec-teams`) da editör değiştirir: sayfada **Bu sayfayı düzenle** bir taslak açar, taslağın JSON’u ortak dosyaya eklenince o sayfa viewer’lar dahil herkes için yeni hâliyle görünür ([adımlar](docs/ekranlar.md#yönetici-sayfalarını-düzenleme)). Ortak bir ekran `groups` alanıyla OpenShift gruplarına sınırlanabilir: o ekranı yalnızca bu grupların üyeleri ve editörler alır; viewer grup listesini hiçbir zaman görmez. Katalogda olmayan bir veri, ortak dosyada PromQL ile **özel metrik** olarak tanımlanır; görünümü `kpi`, `table`, `trend` ya da `bar` (yatay çubuklar) olabilir. Katalog, dosya biçimi ve güvenlik sınırları: [docs/ekranlar.md](docs/ekranlar.md).
+Kullanıcı, kart kataloğundan kendi ekranını kurar: hangi veriler görünecek, hangi sırada, hangi namespace’ler için. Ekranlar üç türdür: uygulamayla gelen **Hazır**, Azure Repos’taki bir JSON dosyasından herkese gelen **Ortak** ve tarayıcıda saklanan **Kişisel**. Yönetici görünümünün hazır sayfalarını (Özet, Kullanım, Kapasite, Envanter, Takımlar; `exec`, `exec-usage`, `exec-capacity`, `exec-inventory`, `exec-teams`) editör doğrudan uygulamada düzenler ([Yönetici Görünümü](#yönetici-görünümü)); ortak dosyada bir sayfanın yerine geçen ekran (`replaces`) da çalışmaya devam eder, ama uygulamada kaydedilmiş sayfa ondan önce gelir. Ortak bir ekran `groups` alanıyla OpenShift gruplarına sınırlanabilir: o ekranı yalnızca bu grupların üyeleri ve editörler alır; viewer grup listesini hiçbir zaman görmez. Katalogda olmayan bir veri, ortak dosyada PromQL ile **özel metrik** olarak tanımlanır; görünümü `kpi`, `table`, `trend` ya da `bar` (yatay çubuklar) olabilir. Katalog, dosya biçimi ve güvenlik sınırları: [docs/ekranlar.md](docs/ekranlar.md).
 
 ## LiteLLM
 
@@ -170,7 +193,7 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametr
 | `GPU_SHOWN_PROFILES` | İsteğe bağlı. Gösterilen MIG profilleri, virgülle (ör. `1g.20gb,2g.20gb,4g.40gb`); boşsa hepsi (Thanos’tan gelen ve profil adı biçiminde olmayan ad gösterilmez). Kapasite sayfasındaki profil listesini ve MIG tablosunu sınırlar. |
 | `BATCH_METRICS_NAMESPACE` | İsteğe bağlı. Batch metriklerini (`mlops_batch_*`) yayımlayan exporter’ın namespace’i; verilirse yalnızca orada toplanan seriler okunur. Boşsa her namespace’ten okunur. Namespace adı kuralına uymalıdır. |
 | `REPORT_TIMEZONE` | İsteğe bağlı. [Dönem raporunun](#dönem-raporu) günlerini sayan IANA saat dilimi (Template’te `Europe/Istanbul`); yoksa ya da boşsa UTC. Gerekli, çünkü “bugün”, “bu hafta” ve “bu ay” yöneticinin takvimine göre kesilmelidir; UTC’de gün Türkiye saatiyle 03:00’te başlardı. Geçersiz ad açılış hatasıdır. LiteLLM harcama günleri her durumda UTC günüdür. |
-| `REPORT_DATA_DIR` | İsteğe bağlı. Dönem raporunun `report.json` dosyasını yazdığı dizin; Template bunu uygulamanın kendi diskine (`/var/lib/mlops-monitor/report`) ayarlar. Gerekli, çünkü Thanos genellikle yalnızca birkaç hafta saklar: aylık ve yıllık rakamlar ancak uygulama ayları kendisi tutarsa mümkündür. Temiz, mutlak bir yol olmalıdır. Boşsa hiçbir şey yazılmaz ve rapor yalnızca kaynakların o an tuttuğu günleri kapsar. Uygulamanın yazdığı tek yer burasıdır. |
+| `REPORT_DATA_DIR` | İsteğe bağlı. Dönem raporunun `report.json` ve düzenlenen yönetici sayfalarının `pages.json` dosyasını yazdığı dizin; Template bunu uygulamanın kendi diskine (`/var/lib/mlops-monitor/report`) ayarlar. Gerekli, çünkü Thanos genellikle yalnızca birkaç hafta saklar: aylık ve yıllık rakamlar ancak uygulama ayları kendisi tutarsa mümkündür. Temiz, mutlak bir yol olmalıdır. Boşsa hiçbir şey yazılmaz, rapor yalnızca kaynakların o an tuttuğu günleri kapsar ve yönetici sayfaları düzenlenemez. Uygulamanın yazdığı tek yer burasıdır. |
 | `CRONWORKFLOW_RESOURCE`, `WORKFLOW_RESOURCE`, `INFERENCE_SERVICE_RESOURCE`, `SERVING_RUNTIME_RESOURCE`, `LLM_INFERENCE_SERVICE_RESOURCE`, `SCALED_OBJECT_RESOURCE` | İzlenen API’ler, `group/version/resource` biçiminde. |
 
 Azure PAT ve LiteLLM anahtarı Secret’tan okunur ve loglanmaz. Template bu Secret’ları oluşturmaz, adına ve anahtarına göre başvurur ([kurulum, 2. adım](#2-secret)). LiteLLM için master key yerine yalnızca okuma yetkili bir anahtar (`proxy_admin_viewer` rolü) ve `https` adres önerilir.
@@ -200,16 +223,24 @@ CronWorkflow spec’indeki her `image:` alanı okunur. Adında CronWorkflow’un
 
 ## Salt Okunur Çalışma
 
-Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Yazdığı tek şey, kendi diskindeki [dönem raporu](#dönem-raporu) dosyasıdır (`report.json`; `REPORT_DATA_DIR` boşsa o da yoktur). Bu dört katmanda sağlanır:
+Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Yazdığı yalnızca kendi diskindeki iki dosyadır: [dönem raporu](#dönem-raporu) (`report.json`) ve editörlerin düzenlediği [yönetici sayfaları](#yönetici-görünümü) (`pages.json`); `REPORT_DATA_DIR` boşsa ikisi de yoktur. Bu dört katmanda sağlanır:
 
 | Katman | Nasıl |
 |---|---|
 | Cluster yetkisi | ServiceAccount’un ClusterRole’ünde yalnızca `list` ve `watch` vardır ([RBAC](#rbac)); `create`, `update`, `patch`, `delete` yoktur, kod istese de API sunucusu reddeder. İkinci bağlama OpenShift’in salt okunur `cluster-monitoring-view` rolüdür. |
-| Çalışan program | Bütün HTTP ve Kubernetes istemcileri tek bir taşıyıcı üzerine kuruludur (`internal/readonly`): `GET` ve `HEAD` dışındaki her istek gönderilmeden reddedilir. Yani ileride yanlışlıkla bir yazma çağrısı eklense bile istek çıkmaz. Uygulamanın kendi API’si de yalnızca `GET` kabul eder. |
-| Disk | Container’ın dosya sistemi salt okunurdur. Yazılabilir tek bağlama, yalnızca `dashboard` container’ına bağlanan `<APP_NAME>-report` PVC’sidir; program orada yalnızca `report.json` dosyasını (ve onu yazarken bir geçici dosyayı, bozuk bir dosyayı kenara alırken `report.json.bad-*` dosyasını) oluşturur. Dosya diske yazılır, hiçbir sisteme gönderilmez. Bu PVC kurulumun oluşturduğu bir nesnedir; uygulama cluster’da PVC ya da başka bir nesne oluşturmaz. |
+| Çalışan program | Bütün HTTP ve Kubernetes istemcileri tek bir taşıyıcı üzerine kuruludur (`internal/readonly`): `GET` ve `HEAD` dışındaki her istek gönderilmeden reddedilir. Yani ileride yanlışlıkla bir yazma çağrısı eklense bile istek çıkmaz. Uygulamanın kendi API’si yalnızca `GET` kabul eder; tek istisna `PUT` ve `DELETE /api/pages/<id>`’dir (aşağıda). |
+| Disk | Container’ın dosya sistemi salt okunurdur. Yazılabilir tek bağlama, yalnızca `dashboard` container’ına bağlanan `<APP_NAME>-report` PVC’sidir; program orada yalnızca `report.json` ve `pages.json` dosyalarını (ve onları yazarken bir geçici dosyayı, bozuk bir dosyayı kenara alırken `*.bad-*` dosyasını) oluşturur; dosya yazan tek yer `internal/datafile`’dır. Dosyalar diske yazılır, hiçbir sisteme gönderilmez. Bu PVC kurulumun oluşturduğu bir nesnedir; uygulama cluster’da PVC ya da başka bir nesne oluşturmaz. |
 | Kullanıcı token’ı | Giriş proxy’sinin uygulamaya ilettiği token’ın kapsamı `user:info`’dur: kullanıcının adını ve gruplarını okumaktan başka işe yaramaz. `OAUTH_SCOPE` daha geniş bir kapsamla (`user:full`) değiştirilmemelidir. |
 
-Nexus’a imaj `HEAD` ile sorulur; manifest aktarılmaz. Nexus’un bunu “son indirilme” sayıp saymadığı Nexus’a bağlıdır ([Nexus Image Kontrolü](#nexus-image-kontrolü)). `TestTheAppOnlyReads` ve `internal/readonly` testleri bu katmanları yerinde tutar: Template’e başka bir yetki, yazılabilir başka bir bağlama ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse, ya da `internal/report/store.go` dışında bir dosya yazma çağrısı yazılırsa test kırılır; her istemcinin kurucu fonksiyonla kurulduğunda da `POST` göndermediği ayrıca sınanır.
+Nexus’a imaj `HEAD` ile sorulur; manifest aktarılmaz. Nexus’un bunu “son indirilme” sayıp saymadığı Nexus’a bağlıdır ([Nexus Image Kontrolü](#nexus-image-kontrolü)). `TestTheAppOnlyReads` ve `internal/readonly` testleri bu katmanları yerinde tutar: Template’e başka bir yetki, yazılabilir başka bir bağlama ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse, `internal/datafile` dışında bir dosya yazma çağrısı ya da `internal/pages` dışında `PUT`/`DELETE` yazılırsa test kırılır; her istemcinin kurucu fonksiyonla kurulduğunda da `POST` göndermediği ayrıca sınanır.
+
+**Gelen tek yazma isteği.** Uygulamanın kabul ettiği `GET` dışındaki tek istek, editörün yönetici sayfasını kaydetmesi (`PUT /api/pages/<id>`) ya da varsayılana döndürmesidir (`DELETE /api/pages/<id>`). Bu istekler yalnızca `pages.json` dosyasını değiştirir; cluster’a, Azure’a, Thanos’a, LiteLLM’e ya da Nexus’a hiçbir şey yazılmaz ve dışarıya giden istekler yine yalnızca `GET`/`HEAD` olabilir. Korumalar:
+
+- Rol sunucuda denetlenir: yalnızca editör (`403` diğerlerine). Sayfa kimliği yalnızca beş hazır yönetici sayfasından biri olabilir (`404`).
+- Tarayıcıdan sahte istek (CSRF) engellenir: `X-MLOps-Monitor: 1` başlığı zorunludur (başka bir site bu başlığı ön kontrol olmadan ekleyemez, uygulama da ön kontrole yanıt vermez); `Sec-Fetch-Site` varsa `same-origin`, `Origin` varsa uygulamanın kendi adresi olmalıdır (`403`).
+- `PUT` gövdesi: `Content-Type: application/json` (`415`), en çok 64 KiB (`413`), bilinmeyen alan kabul etmeyen katı JSON; kartlar ortak ekran dosyasıyla aynı kurallarla (en çok 40 kart, kart kimliği deseni, genişlik, seçenekler) ve roller yalnızca `manager`/`viewer` olarak doğrulanır (`400`).
+- Aynı anda tek yazma yapılır; dosya `0600` izniyle, geçici dosyaya yazılıp yerine taşınarak yazılır, en çok 256 KiB’tır. Açılışta bozuk bulunan dosya üzerine yazılmaz, `pages.json.bad-<unix zamanı>` adıyla kenara alınır.
+- Her yazma pod loguna bir denetim satırı bırakır: kullanıcı adı, sayfa, işlem ve kart sayısı (`pages: audit: user "…" saved page exec (5 widgets, roles ["manager"])`); gövde yazılmaz.
 
 Uygulamanın dışında kalanlar:
 
@@ -244,7 +275,7 @@ oc auth can-i create clusterrolebinding          # "yes" beklenir (cluster-admin
 | Değer | Nasıl bulunur | Dosyadaki satır |
 |---|---|---|
 | Console adresi | `oc whoami --show-console` | `OPENSHIFT_CONSOLE_URL` |
-| Grup adları | `oc get groups` | `viewers`, `editors` |
+| Grup adları | `oc get groups` | `viewers`, `managers` (isteğe bağlı), `editors` |
 | Proje listesinin deposu, dalı ve dosya yolu | Azure Repos; dal `main` değilse `AZURE_REPO_BRANCH` de değişir | `AZURE_REPO_URL`, `AZURE_REPO_BRANCH`, `AZURE_PROJECTS_PATH` |
 | Azure PAT | “Code (Read)” kapsamı yeterlidir. Proje listesinin deposunu ve, batch tabloları isteniyorsa, proje depolarını okuyabilmelidir. | `AZURE_TOKEN` |
 | Proje depolarının ad kalıbı | Depo adı namespace ile aynıysa `…/_git/{namespace}`, proje anahtarıyla aynıysa `…/_git/{project}`; önek ya da sonek olabilir (`…/_git/app-{namespace}`). Kurum içi Azure DevOps Server’da kalıp `https://git.example.com/DefaultCollection/PROJECT/_git/{namespace}` biçimindedir. Sunucu `AZURE_REPO_URL` ile aynı olmalıdır. `values.yaml` başka bir yoldaysa `AZURE_VALUES_PATH` de değişir. İstenmiyorsa boş bırakılır. | `AZURE_VALUES_REPO_URL_TEMPLATE`, `AZURE_VALUES_PATH` |
@@ -267,13 +298,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.44 docker://registry.example.com/mlops/monitor:0.0.44
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.44
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.45 docker://registry.example.com/mlops/monitor:0.0.45
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.45
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.44 registry.example.com/mlops/monitor:0.0.44 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.45 registry.example.com/mlops/monitor:0.0.45 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.44 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.45 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -321,7 +352,7 @@ oc get route mlops-dashboard -n mlops-apps -o jsonpath='https://{.spec.host}{"\n
 Beklenen:
 
 - `deployment "mlops-dashboard" successfully rolled out` ve pod `2/2 Running`.
-- Log’da okunan yetki listeleri ve dinleme satırı: `access: viewers ["yonetim"], editors ["mlops-team"]` ve `dashboard listening on 127.0.0.1:8080`. Listeler dosyaya yazdığınızla aynı olmalıdır; herkes için `everyone` yazar.
+- Log’da okunan yetki listeleri ve dinleme satırı: `access: viewers ["risk-ekibi"], managers ["yonetim"], editors ["mlops-team"]` (`managers` yazılmadıysa `managers []`) ve `dashboard listening on 127.0.0.1:8080`. Listeler dosyaya yazdığınızla aynı olmalıdır; herkes için `everyone` yazar.
 - Route adresi tarayıcıda OpenShift giriş ekranını açar.
 
 Üç kullanıcıyla denenir:
@@ -329,7 +360,7 @@ Beklenen:
 | Kullanıcı | Beklenen |
 |---|---|
 | `editors` listesindeki gruptan biri | Üst barda “MLOps \| Yönetici” anahtarı; MLOps görünümü ve LiteLLM sayfaları açılır. |
-| Yalnızca `viewers` listesindeki gruptan biri | Doğrudan Yönetici özeti; anahtar ve MLOps sayfaları yok. |
+| `managers` ya da `viewers` listesindeki gruptan biri (editör değil) | Doğrudan Yönetici özeti; anahtar, MLOps sayfaları ve **Bu sayfayı düzenle** yok. |
 | İki listede de olmayan biri | “Bu uygulamayı görme yetkiniz yok” sayfası. |
 
 ### Adım 6: Kurulum Sonrası Kontroller
@@ -416,7 +447,7 @@ Dosyada `DEĞİŞTİR` yazan satırlar doldurulur:
 | Satır | Ne yazılır |
 |---|---|
 | `AZURE_TOKEN`, `LITELLM_MASTER_KEY` | Azure Repos PAT’i ve LiteLLM anahtarı. LiteLLM yoksa satır silinir ve `LITELLM_URL` boş bırakılır. |
-| `viewers`, `editors` | OpenShift grup adları (`oc get groups`); her grup satırı işaretlidir. Herkes için `- "*"`. Ayrıntı: [yetki dosyası](#3-yetki-dosyası). |
+| `viewers`, `managers`, `editors` | OpenShift grup adları (`oc get groups`); her grup satırı işaretlidir. Herkes için `- "*"`. Ayrıntı: [yetki dosyası](#3-yetki-dosyası). |
 | `OPENSHIFT_CONSOLE_URL` | Console adresi, `https://` ile. |
 | `AZURE_REPO_URL`, `AZURE_PROJECTS_PATH` | Proje listesinin deposu ve dosya yolu. |
 | `NEXUS_MANIFEST_URL_TEMPLATE` | Nexus manifest adresi; `{namespace}` ve `{imageId}` aynen kalır. |
@@ -446,7 +477,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.44` | Bu Template. Dışa aktarma konu başlıklı ve sayfalı: Özet, Dil Modelleri, Batch Modeller, LiteLLM Harcaması, GPU ve Kapasite, Genel Durum; PDF’te her konu yeni sayfada (yatay A4, başlık ve sayfa numarasıyla, kutular bölünmeden), PNG’de konu başına bir görsel. Dönemde verisi olmayan bir metrik 0 ve “bu dönemde veri yok” olarak gösterilir. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:67868ab0530007d60a14203803f6852d239c7193f669a36197e79b935b60195a` |
+| `0.0.45` | Bu Template. Üç rol (`editors`, `managers`, `viewers`); editör yönetici sayfalarını doğrudan düzenler ve hangi rolün hangi sayfayı göreceğini seçer (`pages.json`, uygulamanın kendi diskinde; uygulamanın ilk ve tek gelen yazma isteği, yalnızca editörden `/api/pages`’e); sadeleştirilmiş beş yönetici sayfası; indirmede PDF ve PNG için tek dosya ya da konu başına ayrı dosya. Yetki dosyasına `managers:` eklenecekse önce imaj güncellenmelidir (eski imaj bu listeyi tanımaz ve açılmaz). Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0045` |
+| `0.0.44` | Bu Template ile çalışır (`managers:` listesi olmadan). Dışa aktarma konu başlıklı ve sayfalı: Özet, Dil Modelleri, Batch Modeller, LiteLLM Harcaması, GPU ve Kapasite, Genel Durum; PDF’te her konu yeni sayfada (yatay A4, başlık ve sayfa numarasıyla, kutular bölünmeden), PNG’de konu başına bir görsel. Dönemde verisi olmayan bir metrik 0 ve “bu dönemde veri yok” olarak gösterilir. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:67868ab0530007d60a14203803f6852d239c7193f669a36197e79b935b60195a` |
 | `0.0.43` | Bu Template ile çalışır. Dönemler bugünü de kapsar (önceki dönem geçen süreye ölçeklenerek karşılaştırılır); sayılar “bin, milyon, milyar” diye yazılır; dönem seçici kapsadığı tarihlerle bir blokta; yönetici özeti “Dönemsel Rapor” ve “Genel Durum” bölümlerine ayrıldı; açık sorunlar üst barda turuncu bir butonda (üzerine gelince özet, tıklayınca liste). Çok mimarili (amd64, arm64) imajın digest’i: `sha256:d194c5b352de5386dfcb66c082e8854476530fa2b23dfb97edae253049135c3a` |
 | `0.0.42` | Bu Template ile çalışır. Sayılar (istek, token, satır, harcama) zaman içinde sütun grafikle, seviyeler (GPU kullanımı) çizgiyle gösterilir. `GPU_FULL_NAME` varsayılanı `GH200`, `GPU_SHOWN_PROFILES` varsayılanı `1g.20gb,2g.20gb,4g.40gb`. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:18da84378df3e1c03306ac2e70b0216caed2e0f985f8dd9a0fb782171d862502` |
 | `0.0.41` | Bu Template ile çalışır (çizgi grafikler). Dönem raporu (haftalık, iki haftalık, aylık, yıllık; batch satırı, LLM isteği ve token, LiteLLM harcaması, GPU kullanımı), Öne Çıkanlar, sayfaların görsel ve PDF olarak indirilmesi. Template rapor için bir PVC (`<APP_NAME>-report`, varsayılan `10Gi`) oluşturur ve Deployment’ı `Recreate` ile günceller; yeni anahtarlar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) isteğe bağlıdır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:829ad04d9064564e493aadd980e108403f7386323ece3bc946fc46a35cdc568e` |
@@ -479,17 +511,20 @@ cp deploy/access.example.yaml deploy/access.prod.yaml
 oc get groups                        # cluster'daki gruplar
 ```
 
-Dosyadaki iki liste OpenShift grup adlarıyla doldurulur:
+Dosyadaki listeler OpenShift grup adlarıyla doldurulur (`managers` isteğe bağlıdır):
 
 ```yaml
 data:
   access.yaml: |
     # Uygulamayı açabilir ve yalnızca Yönetici görünümünü görür.
     viewers:
-      - yonetim
       - risk-ekibi
 
-    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur ve düzenler.
+    # Viewers ile aynı veriyi görür; menüde editörlerin yöneticilere açtığı sayfalar listelenir.
+    managers:
+      - yonetim
+
+    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur, yönetici sayfalarını düzenler.
     editors:
       - mlops-team
 ```
@@ -500,8 +535,9 @@ oc apply -f deploy/access.prod.yaml
 
 | Rol | Ne görür |
 |---|---|
-| viewer | Yalnızca Yönetici görünümü: Özet, Kapasite, Kullanım, Güvenilirlik ve yöneticiler için hazırlanmış ortak ekranlar. |
-| editör | Her şey: MLOps görünümü, LiteLLM sayfaları, Yönetici görünümü. Ekran oluşturur, kopyalar, düzenler, içe ve dışa aktarır. |
+| viewer | Yalnızca Yönetici görünümü: editörlerin İzleyici rolüne açtığı yönetici sayfaları ve yöneticiler için hazırlanmış ortak ekranlar. |
+| yönetici (`managers`) | Viewer ile aynı veri; menüde editörlerin Yönetici rolüne açtığı sayfalar. |
+| editör | Her şey: MLOps görünümü, LiteLLM sayfaları, bütün yönetici sayfaları. Ekran oluşturur; yönetici sayfalarını düzenler ve kimin göreceğini seçer. |
 
 Sık kullanılan düzenler:
 
@@ -517,9 +553,10 @@ Kurallar:
 
 - Grup adı OpenShift’teki adla birebir aynı yazılır (büyük/küçük harf dahil). Boşluk ya da virgül içeren ad tırnak içinde yazılabilir. Dizinden (LDAP/AD) eşitlenen gruplar da kullanılır.
 - `*`, giriş yapabilen her OpenShift kullanıcısı demektir (tüm kimlik sağlayıcıların kullanıcıları ve `kube:admin` dahil) ve grup adlarıyla aynı listede yazılamaz. `system:authenticated` gibi sanal gruplar da aynı anlama gelir.
-- Editörün ayrıca `viewers` listesinde olması gerekmez. Boş liste (`[]`) kimseye izin vermez.
-- İki listede de olmayan kullanıcı giriş yapabilir ama “Bu uygulamayı görme yetkiniz yok” sayfasını görür ve hiçbir veri almaz.
-- Dosyada `viewers` ve `editors` (küçük harfle) dışında anahtar ve `---` ile ayrılmış ikinci bir bölüm olamaz; yanlış yazılan anahtar hata verir, sessizce boş liste olmaz. `yes`, `no`, `on` ya da yalnızca rakamdan oluşan bir grup adı tırnak içinde yazılır.
+- Kullanıcı, girdiği listelerin en yükseğindeki rolü alır: `editors` > `managers` > `viewers`. Kimsenin iki listeye yazılması gerekmez. Boş liste (`[]`) kimseye izin vermez; `managers` hiç yazılmazsa kimse yönetici değildir.
+- Yönetici ile viewer arasındaki fark yalnızca menüdeki sayfalardır, veri değil ([sayfa görünürlüğü](#yönetici-görünümü)).
+- Hiçbir listede olmayan kullanıcı giriş yapabilir ama “Bu uygulamayı görme yetkiniz yok” sayfasını görür ve hiçbir veri almaz.
+- Dosyada `viewers`, `managers` ve `editors` (küçük harfle) dışında anahtar ve `---` ile ayrılmış ikinci bir bölüm olamaz; yanlış yazılan anahtar hata verir, sessizce boş liste olmaz. `yes`, `no`, `on` ya da yalnızca rakamdan oluşan bir grup adı tırnak içinde yazılır.
 - Bu ConfigMap’i değiştirebilen, yetkiyi de değiştirebilir: namespace’te `edit` yetkisini ve ConfigMap yazabilen otomasyon hesaplarını dar tutun. Her değişiklik pod loguna yazılır (`access: policy changed`).
 
 **Sonradan değiştirmek:** dosya düzenlenir ve `oc apply -f deploy/access.prod.yaml` yeniden çalıştırılır. Değişiklik bir iki dakika içinde, pod yeniden başlamadan geçerli olur (ConfigMap’in pod’a ulaşması bir dakika kadar sürer, uygulama dosyayı 30 saniyede bir okur). Dosya bozuksa son geçerli hâli kullanılmaya devam eder ve hata pod loguna yazılır. Bir gruba kullanıcı eklemek ya da çıkarmak için hiçbir şey uygulamak gerekmez; değişiklik en geç bir dakikada yansır.
@@ -550,7 +587,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.44` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.45` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |
@@ -639,9 +676,9 @@ oc delete -f deploy/access.prod.yaml
 
 - **Giriş.** Uygulama yalnızca pod içinde `127.0.0.1` üzerinde dinler; dışarıdan tek giriş oauth-proxy’dir. Kullanıcı OpenShift hesabıyla giriş yapar.
 - **Yetki.** Proxy, kullanıcının OpenShift oturum token’ını uygulamaya iletir; uygulama bu token ile OpenShift’e kullanıcının kim olduğunu sorar (`users/~`) ve yanıttaki grupları yetki dosyasındaki listelerle karşılaştırır. Token’ın, proxy’nin giriş yaptırdığı kullanıcıya ait olması gerekir; başkasının token’ı kabul edilmez. Token yalnızca bu soru için kullanılır; loglanmaz ve saklanmaz. Kapsamı `user:info` olduğundan kullanıcının kimliğini okumaktan başka bir işe yaramaz. Yanıt bir dakika saklanır. OpenShift’e ulaşılamazsa kullanıcı yalnızca `*` ile herkese verilmiş olanı alır ve arayüz yeniden dener; token’ın süresi dolmuşsa arayüz yeniden giriş ister.
-- **Sunucunun viewer’a vermediği.** Listelerin hiçbirinde olmayan kullanıcıya hiçbir veri ucu yanıt vermez (`403`). Viewer’a `/api/litellm` (anahtarlar, takımlar, kullanıcılar) ve `/api/history` (dakikalık replika geçmişi) kapalıdır; `/api/dashboard` yanıtından imajlar, storage adresleri, veritabanı sunucuları, işlerin deney kimliği ve satır sınırı, proje açıklamaları ve `values.yaml` kayıtları, node adları, cluster’ın ham hata metinleri, console bağlantıları ve registry adresleri çıkarılır; `/api/screens` yalnızca yöneticiler için hazırlanmış ve kullanıcının gruplarına açık ekranları, grup listesi olmadan verir; `/api/insight` özel metriklerden yalnızca o ekranlardakileri verir. Yani viewer, API’yi doğrudan çağırsa da Yönetici görünümünün gösterdiğinden fazlasını alamaz.
+- **Sunucunun viewer’a vermediği.** Yönetici (`managers`) her konuda viewer gibi işlem görür. Listelerin hiçbirinde olmayan kullanıcıya hiçbir veri ucu yanıt vermez (`403`). Viewer’a `/api/litellm` (anahtarlar, takımlar, kullanıcılar) ve `/api/history` (dakikalık replika geçmişi) kapalıdır; `/api/dashboard` yanıtından imajlar, storage adresleri, veritabanı sunucuları, işlerin deney kimliği ve satır sınırı, proje açıklamaları ve `values.yaml` kayıtları, node adları, cluster’ın ham hata metinleri, console bağlantıları ve registry adresleri çıkarılır; `/api/screens` yalnızca yöneticiler için hazırlanmış ve kullanıcının gruplarına açık ekranları, grup listesi olmadan verir; `/api/insight` özel metriklerden yalnızca o ekranlardakileri verir. Yani viewer, API’yi doğrudan çağırsa da Yönetici görünümünün gösterdiğinden fazlasını alamaz.
 - **Viewer’ın gördüğü.** Model ve iş adları, namespace’leri, ekipleri, durumları, replika ve GPU sayıları, ölçek planı, kullanım ve erişilebilirlik rakamları, modellerin endpoint adresleri, işlerin tablo adları (sunucusuz) ya da tablolarının belirsiz olduğu, projelerin hangi ortamlarda kurulu olduğu, batch metrikleri, dönem raporunun toplamları (model ve model grubu başına satır, istek, token ve harcama): Yönetici görünümünün içeriği. `viewers` listesine `*` yazmak bu bilgiyi giriş yapabilen herkese açar.
-- **Arayüz kuralı olan.** Kişisel ekranlar tarayıcıda durduğu için “ekranı yalnızca editör oluşturur” kuralı arayüz kuralıdır; sunucuda zaten yazma ucu yoktur.
+- **Arayüz kuralı olan.** Kişisel ekranlar tarayıcıda durduğu için “ekranı yalnızca editör oluşturur” kuralı arayüz kuralıdır. Hangi yönetici sayfasının hangi rolün menüsünde görüneceği de bir düzen kuralıdır, veri sınırı değildir: sunucu `/api/pages` yanıtında sayfayı gizler, ama sayfanın kullandığı veri uçları yönetici ve viewer’a aynı veriyi verir. Sunucudaki tek yazma ucu (`PUT`/`DELETE /api/pages/<id>`) yalnızca editöre açıktır.
 - **Oturum.** `SESSION_DURATION` kadar sürer (varsayılan 8 saat); süre dolunca açık sayfanın yenilenmesi gerekir. Gruptan çıkarılan kullanıcı yetkisini en geç bir dakikada kaybeder.
 - **Ağ.** Route TLS (reencrypt) ve HSTS ile yayınlanır. NetworkPolicy pod’a yalnızca OpenShift router’dan ve yalnızca proxy portundan erişim verir. Çıkış trafiği kısıtlanmaz; isteniyorsa EgressFirewall ile API sunucusu, OAuth adresi, Azure DevOps, Nexus ve DNS’e izin verin.
 
@@ -660,7 +697,7 @@ Metrikler için ServiceAccount ayrıca OpenShift’in hazır `cluster-monitoring
 
 Kod, imaj ve kurulum bağımsız bir güvenlik incelemesinden geçirildi; bulgular, yapılan düzeltmeler, kabul edilen riskler ve her düzeltmenin testi [docs/guvenlik-incelemesi.md](docs/guvenlik-incelemesi.md) içindedir. Özet:
 
-- Giriş OpenShift OAuth ile zorunludur; erişim OpenShift gruplarıyla verilir ve LiteLLM verisi (dönem raporundaki model grubu toplamları dışında) yalnızca editörlere açıktır; uygulama salt okunurdur: yalnızca `GET` kabul eder, dışarıya yalnızca `GET`/`HEAD` gönderebilir ve yazdığı tek şey kendi diskindeki dönem raporu dosyasıdır ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
+- Giriş OpenShift OAuth ile zorunludur; erişim OpenShift gruplarıyla verilir ve LiteLLM verisi (dönem raporundaki model grubu toplamları dışında) yalnızca editörlere açıktır; uygulama salt okunurdur: dışarıya yalnızca `GET`/`HEAD` gönderebilir, `GET` dışında yalnızca editörün yönetici sayfası kaydını (`PUT`/`DELETE /api/pages/<id>`, CSRF korumalı) kabul eder ve yazdığı yalnızca kendi diskindeki iki dosyadır, `report.json` ve `pages.json` ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
 - Tarayıcıdan gelen hiçbir değer bir PromQL sorgusuna, başka bir sistemin adresine ya da HTML’e ulaşmaz.
 - Her yanıtta Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY` ve `Referrer-Policy` başlıkları vardır.
 - İmaj distroless, root olmayan kullanıcıyla ve salt okunur dosya sistemiyle çalışır; base image’lar digest ile sabitlenmiştir.
@@ -697,6 +734,8 @@ docker buildx build --platform linux/amd64,linux/arm64 -t <registry>/monitor:<s�
 | `internal/display` | Başkasının yazdığı bir adın gösterilebilir olup olmadığı kuralı (`values.yaml`, CronWorkflow ortam değişkenleri). |
 | `internal/yamlsafe` | Başkasının yazdığı küçük YAML dosyalarını (yetki dosyası, `values.yaml`) açmadan okur: alias yok, tek belge, sınırlı boyut, anahtarlar harfi harfine. |
 | `internal/screens` | Ortak ekran dosyasını doğrular: `GET /api/screens`. |
+| `internal/pages` | Editörlerin düzenlediği yönetici sayfaları ve kimin göreceği (`pages.json`): `GET /api/pages`, `PUT`/`DELETE /api/pages/<id>`. |
+| `internal/datafile` | Uygulamanın dosya yazan tek yeri: `REPORT_DATA_DIR` içinde tüm dosyayı geçici dosya ve yeniden adlandırmayla yazar, bozuk dosyayı kenara alır. |
 | `internal/batch` | CronWorkflow satırları, işlerin tabloları (ortam değişkenlerinden), çalışma geçmişi ve image kontrolleri. |
 | `internal/serving` | Modelleri sınıflandırır, runtime’ı çözer, KEDA planını hesaplar. |
 | `internal/schedule` | Cron ifadelerini hata vermeden ayrıştırır. |

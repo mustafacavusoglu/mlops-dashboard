@@ -22,6 +22,7 @@ import (
 	"monitor/internal/insight"
 	"monitor/internal/litellm"
 	"monitor/internal/model"
+	"monitor/internal/pages"
 	"monitor/internal/projects"
 	"monitor/internal/readonly"
 	"monitor/internal/registry"
@@ -185,6 +186,12 @@ func main() {
 		go reportSource.Run(ctx)
 		api.Handle("/api/report", reportSource)
 	}
+	// The manager pages as editors changed them, kept in pages.json next to
+	// report.json. PUT and DELETE on /api/pages/<id> are the only routes that
+	// accept anything but GET: editors only, same-origin only (see internal/pages).
+	pageStore := pages.Open(cfg.ReportDataDir)
+	api.Handle("/api/pages", pageStore.Handler(roles.Role))
+	api.Handle("/api/pages/", pageStore.Handler(roles.Role))
 	if historySource != nil {
 		// minute-by-minute replica history is part of the MLOps view
 		api.Handle("/api/history", roles.RequireEditor(historySource))
@@ -198,7 +205,7 @@ func main() {
 		Addr:              cfg.HTTPAddr,
 		Handler:           webui.New(guarded, cfg.WebDir),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second, // requests have no body
+		ReadTimeout:       15 * time.Second, // only a page edit has a body, at most 64 KiB
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,

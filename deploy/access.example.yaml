@@ -2,7 +2,7 @@
 #
 # Kullanım:
 #   1. Kopyalayın:      cp deploy/access.example.yaml deploy/access.prod.yaml
-#   2. Aşağıdaki iki listeyi kendi OpenShift gruplarınızla doldurun (mevcut gruplar: oc get groups).
+#   2. Aşağıdaki listeleri kendi OpenShift gruplarınızla doldurun (mevcut gruplar: oc get groups).
 #   3. Uygulayın:       oc apply -f deploy/access.prod.yaml
 #
 # Sonradan değiştirmek için dosyayı düzenleyip aynı komutu yeniden çalıştırın;
@@ -13,7 +13,10 @@
 #   - Herkes için tek satır yazılır:   - "*"     (giriş yapabilen her OpenShift kullanıcısı)
 #     "*" başka grup adlarıyla aynı listede olamaz.
 #   - Boş liste kimseye izin vermez:   viewers: []
-#   - Editör ayrıca viewers listesinde olmak zorunda değildir.
+#   - Bir kullanıcı, girdiği listelerin en yükseğindeki rolü alır: editors > managers > viewers.
+#     Kimsenin iki listeye yazılması gerekmez. managers listesi isteğe bağlıdır.
+#   - managers ile viewers aynı veriyi görür; fark yalnızca menüde hangi yönetici sayfalarının
+#     listelendiğidir (editörler "Kim görebilir" ile seçer). Bu bir veri sınırı değildir.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -24,9 +27,12 @@ data:
   access.yaml: |
     # Uygulamayı açabilir ve yalnızca Yönetici görünümünü görür.
     viewers:
-      - yonetim
       - risk-ekibi
 
-    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur ve düzenler.
+    # Viewers ile aynı veriyi görür; menüde editörlerin yöneticilere açtığı sayfalar listelenir.
+    managers:
+      - yonetim
+
+    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur, yönetici sayfalarını düzenler.
     editors:
       - mlops-team

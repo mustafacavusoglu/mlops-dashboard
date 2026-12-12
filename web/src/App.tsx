@@ -11,13 +11,17 @@ import { isDetailPage } from './lib/pages'
 import { DetailPageView, detailText } from './exec/Detail'
 import { managerProblemsOn } from './exec/figures'
 import { ProblemsAlert } from './exec/ProblemsAlert'
-import { SIGN_OUT, useMe } from './lib/useMe'
+import { SIGN_OUT, useMe, type Role } from './lib/useMe'
 import { ALL_NAMESPACES, knownNamespace, MODE_HOME, lastMode, pageMode, rememberMode, useRoute, type Page } from './lib/useRoute'
 import { EDIT, NewScreen, ScreenPage } from './exec/ScreenPage'
 import { KIND_LABEL, resolveScreen, screenRef } from './exec/screens'
 import { useInsight } from './exec/useInsight'
 import { useReport } from './exec/useReport'
 import { useScreens } from './exec/useScreens'
+import { usePages } from './exec/usePages'
+import { visiblePages } from './exec/pageSettings'
+import type { IconName } from './components/Icon'
+import type { ManagerPage } from './exec/validate'
 import { findWidget } from './exec/widgets'
 import { Batch } from './pages/Batch'
 import { Models } from './pages/Models'
@@ -40,6 +44,11 @@ const PAGE_TEXT: Partial<Record<Page, { title: string; subtitle: string }>> = {
 }
 const NEW_SCREEN = { title: 'Yeni ekran', subtitle: 'Kendi ekranınızı kurun ya da hazır bir ekranı içe aktarın' }
 const MISSING_SCREEN = { title: 'Ekran bulunamadı', subtitle: '' }
+/** The manager pages in the menu. */
+const MANAGER_NAV: Record<ManagerPage, { label: string; icon: IconName }> = {
+  exec: { label: 'Özet', icon: 'overview' }, 'exec-usage': { label: 'Kullanım', icon: 'activity' }, 'exec-capacity': { label: 'Kapasite', icon: 'gauge' },
+  'exec-inventory': { label: 'Envanter', icon: 'projects' }, 'exec-teams': { label: 'Takımlar', icon: 'team' },
+}
 
 function initialTheme(): Theme {
   try {
@@ -66,10 +75,11 @@ export default function App() {
       <p>OpenShift hesabınız{me.user ? ` (${me.user})` : ''} izin verilen gruplardan birinde değil. Erişim için MLOps ekibine başvurun.</p>
     </>}
   </main>
-  return <Shell editor={me.role === 'editor'} signin={me.signin} />
+  return <Shell role={me.role} signin={me.signin} />
 }
 
-function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
+function Shell({ role, signin }: { role: Role; signin: boolean }) {
+  const editor = role === 'editor'
   const { data, error, refreshing, refresh } = useDashboard()
   const [{ page, namespace: routeNamespace, filter, screen, item }, navigate] = useRoute()
   // the route's namespace is text anyone can put in a link: only one the data has is used (and shown)
@@ -83,15 +93,21 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
   // An editor has everything, and alone creates, copies and edits screens.
   const { shared: sharedScreens, personal: personalScreens } = useMemo(() => screensFor(editor, screens.shared.screens, screens.personal), [editor, screens.shared.screens, screens.personal])
   // A manager page is a built-in screen; the `screen` page shows a shared or personal one, or (no id) the "new screen" page.
-  const current = resolveScreen(page, screen, sharedScreens, personalScreens)
+  const pages = usePages()
+  // a manager or viewer is listed the pages /api/pages sent them; page visibility is no data boundary
+  const visible = useMemo(() => visiblePages(role, pages.settings), [role, pages.settings])
+  const current = resolveScreen(page, screen, sharedScreens, personalScreens, pages.settings?.pages)
   const screenPage = page === 'screen' || !!current
   const newScreen = editor && page === 'screen' && !screen
   const mode = !editor ? 'exec' : current ? (current.screen.audience === 'manager' ? 'exec' : 'mlops') : page === 'screen' ? lastMode() : pageMode(page)
   const execMode = mode === 'exec'
-  const editing = current?.kind === 'personal' && filter === EDIT
-  // a page a viewer may not open (typed or followed as a link) leads to the manager summary
-  const allowed = pageAllowed(editor, page, screen, !!current, !!screens.shared.loaded)
-  useEffect(() => { if (!allowed) navigate({ page: 'exec' }) }, [allowed, navigate])
+  const editing = filter === EDIT && (current?.kind === 'personal' || (editor && isManagerScreen(page)))
+  // a page the role may not open (typed or followed as a link) leads to the first page listed for it
+  const allowed = pageAllowed(editor, page, screen, !!current, !!screens.shared.loaded, visible)
+  const home = visible[0]
+  useEffect(() => { if (!allowed && home) navigate({ page: home }) }, [allowed, home, navigate])
+  // shared screens that still replace a page dropped in 0.0.45 are ignored; the editors are told
+  const retired = editor ? screens.shared.screens.filter((item) => item.replaces && !isManagerScreen(item.replaces)) : []
   const usesLite = !!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'litellm'))
   const lite = useLitellm(editor && (litellmPage || usesLite))
   // the manager screens and detail pages, the LLM page (engine figures) and the batch page (batch metrics) read Thanos
@@ -136,12 +152,11 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
       ...(editor ? [{ group, page: 'screen', screen: '', label: 'Yeni ekran', icon: 'plus' } satisfies NavItem] : []),
     ]
     if (execMode) return [
-      { group: view, page: 'exec', label: 'Özet', icon: 'overview', alerts: managerProblemsOn(data ?? undefined) ? problems(models) + batchProblems : undefined },
-      { group: view, page: 'exec-capacity', label: 'Kapasite', icon: 'gauge' },
-      { group: view, page: 'exec-usage', label: 'Kullanım', icon: 'activity' },
-      { group: view, page: 'exec-reliability', label: 'Güvenilirlik', icon: 'shield' },
-      { group: view, page: 'exec-inventory', label: 'Envanter', icon: 'projects', count: models.length + cronWorkflows.length },
-      { group: view, page: 'exec-teams', label: 'Takımlar', icon: 'team' },
+      ...visible.map((id): NavItem => ({
+        group: view, page: id, ...MANAGER_NAV[id],
+        alerts: id === 'exec' && managerProblemsOn(data ?? undefined) ? problems(models) + batchProblems : undefined,
+        count: id === 'exec-inventory' ? models.length + cronWorkflows.length : undefined,
+      })),
       ...own(view),
     ]
     return [
@@ -159,7 +174,7 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
       { group: gw, page: 'litellm-users', label: 'Kullanıcılar', icon: 'users', count: lists?.users.length },
       ...own('Ekranlar'),
     ]
-  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, personalScreens, editor])
+  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, personalScreens, editor, visible, data])
 
   const goTo = (item: NavItem) => {
     navigate({ page: item.page, screen: item.screen ?? '' })
@@ -177,7 +192,8 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
         theme={theme} onTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')} onMenu={() => setMenuOpen(true)} />
       <main className="content"><ErrorBoundary key={`${page}/${screen}/${item}`} label="Sayfa">
         {signin ? <div className="notice notice-warning" role="status">OpenShift oturum bilginiz okunamadı ya da süresi doldu; şu an yalnızca herkese açık görünümü görüyorsunuz. <a href={SIGN_OUT}>Yeniden giriş yapın</a>.</div> : null}
-        {!allowed ? <div className="loading">Yükleniyor…</div> : litellmPage ? <>
+        {!allowed ? (home ? <div className="loading">Yükleniyor…</div>
+          : <div className="notice notice-warning" role="status">Size açılmış bir yönetici sayfası yok. Erişim için MLOps ekibine başvurun.</div>) : litellmPage ? <>
           {lite.error ? <div className="notice" role="alert">LiteLLM verisi alınamadı: {lite.error}{lite.data ? ' · Son alınan veriler gösteriliyor.' : ''}</div> : null}
           {lite.data ? <LitellmApp lite={lite.data} page={page} filter={filter} navigate={navigate} />
             : lite.error ? null : <div className="loading">LiteLLM verileri yükleniyor…</div>}
@@ -187,12 +203,13 @@ function Shell({ editor, signin }: { editor: boolean; signin: boolean }) {
         {error ? <div className="notice" role="alert">Veri yenilenemedi: {error}{data ? ' · Son alınan veriler gösteriliyor.' : ''}</div> : null}
         {(current || detail) && insight.error && !insight.data ? <div className="notice notice-warning" role="status">Metrikler alınamadı: {insight.error}</div> : null}
         {usesInsight && insight.data?.health.state === 'degraded' ? <div className="notice notice-warning" role="status"><strong>Metrik sistemi (Thanos):</strong> {insight.data.health.error}</div> : null}
+        {retired.length && isManagerScreen(page) ? <div className="notice notice-warning" role="status"><strong>Ortak ekranlar:</strong> {retired.map((item) => `“${item.title}”`).join(', ')} 0.0.45’te kaldırılan bir yönetici sayfasının ({[...new Set(retired.map((item) => item.replaces))].join(', ')}) yerini alıyor ve gösterilmiyor. Ortak dosyadan kaldırılabilir.</div> : null}
         {screenPage && screens.shared.health?.error ? <div className="notice notice-warning" role="status"><strong>Ortak ekranlar:</strong> {screens.shared.health.error}</div> : null}
         {/* a manager page may be replaced by a shared screen: it waits for them instead of showing the built-in one first */}
         {!data ? (error ? null : <div className="loading">Veriler yükleniyor…</div>)
-          : isManagerScreen(page) && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
+          : isManagerScreen(page) && !(screens.shared.loaded && pages.loaded) ? <div className="loading">Ekran yükleniyor…</div>
           : detail ? <DetailPageView page={page} item={item} dashboard={data} insight={insight.data} insightOff={!!insight.off} editor={editor} navigate={navigate} problems={managerProblemsOn(data)} />
-          : current ? <ScreenPage key={`${current.kind}/${current.screen.id}`} screen={current.screen} kind={current.kind} filter={filter} screens={screens} navigate={navigate} canEdit={editor}
+          : current ? <ScreenPage key={`${current.kind}/${current.screen.id}`} screen={current.screen} kind={current.kind} filter={filter} screens={screens} pages={pages} navigate={navigate} canEdit={editor}
               data={{ dashboard: data, namespace, insight: insight.data, insightOff: !!insight.off, lite, liteOff: !editor || /ayarlı değil/.test(lite.error), liteDenied: !editor, report: report.data, reportOff: !!report.off }} />
           : newScreen ? <NewScreen audience={execMode ? 'manager' : 'mlops'} screens={screens} navigate={navigate} />
           : page === 'screen' && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>

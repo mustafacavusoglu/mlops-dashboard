@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"monitor/internal/datafile"
 )
 
 func TestMergeReplacesAnsweredMetricsAndKeepsTheRest(t *testing.T) {
@@ -130,7 +132,7 @@ func TestACorruptFileIsSetAsideNotOverwritten(t *testing.T) {
 	}
 	bad, _ := filepath.Glob(path + ".bad-*")
 	slices.Sort(bad)
-	if len(bad) != keptBadFiles || !strings.HasSuffix(bad[0], ".bad-10") || !strings.HasSuffix(bad[1], ".bad-1700000000") || !strings.HasSuffix(bad[2], ".bad-5") {
+	if len(bad) != datafile.KeptBadFiles || !strings.HasSuffix(bad[0], ".bad-10") || !strings.HasSuffix(bad[1], ".bad-1700000000") || !strings.HasSuffix(bad[2], ".bad-5") {
 		t.Fatalf("set-aside files = %v", bad)
 	}
 	if data, _ := os.ReadFile(bad[1]); !strings.Contains(string(data), "surprise") {

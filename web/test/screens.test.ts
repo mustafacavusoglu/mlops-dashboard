@@ -107,7 +107,7 @@ assert.equal(resolveScreen('screen', '~nope', shared, mine), undefined)
   const ops = { ...base, id: 'ops', audience: 'mlops' } as typeof manager
   assert.deepEqual(screensFor(false, [manager, ops], [ops]), { shared: [manager], personal: [] })
   assert.deepEqual(screensFor(true, [manager, ops], [ops]), { shared: [manager, ops], personal: [ops] })
-  for (const page of ['exec', 'exec-capacity', 'exec-usage', 'exec-reliability', 'exec-inventory', 'exec-teams', 'exec-batch', 'exec-model'] as const) assert.ok(pageAllowed(false, page, '', false, true), `a viewer on ${page}`)
+  for (const page of ['exec', 'exec-capacity', 'exec-usage', 'exec-inventory', 'exec-teams', 'exec-batch', 'exec-model'] as const) assert.ok(pageAllowed(false, page, '', false, true), `a viewer on ${page}`)
   for (const page of ['overview', 'llm', 'ml', 'custom', 'batch', 'projects', 'litellm', 'litellm-keys', 'litellm-users'] as const) {
     assert.equal(pageAllowed(false, page, '', false, true), false, `a viewer on ${page}`)
     assert.ok(pageAllowed(true, page, '', false, true))

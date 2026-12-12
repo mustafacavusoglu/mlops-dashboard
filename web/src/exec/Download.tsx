@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import type { ExportInfo } from '../lib/exportPage'
+import type { ExportFormat, ExportInfo } from '../lib/exportPage'
 import { TOPICS, topicOf, type TopicId } from './exportTopics'
 
 /** Elements with this class (buttons, switches) are left out of a downloaded page. */
@@ -24,7 +24,7 @@ function DownloadDialog({ page, info, onClose }: { page: HTMLElement; info: Omit
   const dialog = useRef<HTMLDialogElement>(null)
   const [topics] = useState(() => topicsOn(page))
   const [chosen, setChosen] = useState<Set<TopicId>>(() => new Set(topics.map((t) => t.id)))
-  const [format, setFormat] = useState<'pdf' | 'png'>('pdf')
+  const [format, setFormat] = useState<ExportFormat>('pdf')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -50,7 +50,7 @@ function DownloadDialog({ page, info, onClose }: { page: HTMLElement; info: Omit
   return <dialog ref={dialog} className="dialog export-dialog" aria-labelledby="download-title" onClose={onClose}>
     <header className="dialog-header">
       <div><h2 id="download-title">Sayfayı indir</h2>
-        <p className="muted">Her konu ayrı bölüm olur: PDF’te yeni sayfadan başlar, PNG’de ayrı görsel iner. Seçili dönem ve filtreler geçerlidir.</p></div>
+        <p className="muted">Seçilen konular tek dosyada birleşir (PDF’te her konu yeni sayfadan başlar) ya da her biri ayrı dosya olarak iner. Seçili dönem ve filtreler geçerlidir.</p></div>
       <button type="button" className="text-button" onClick={() => dialog.current?.close()}>Kapat</button>
     </header>
     {topics.length ? <>
@@ -60,8 +60,10 @@ function DownloadDialog({ page, info, onClose }: { page: HTMLElement; info: Omit
       </fieldset>
       <fieldset className="export-format">
         <legend>Biçim</legend>
-        <label><input type="radio" name="export-format" checked={format === 'pdf'} onChange={() => setFormat('pdf')} />PDF (tek dosya, A4 yatay)</label>
-        <label><input type="radio" name="export-format" checked={format === 'png'} onChange={() => setFormat('png')} />PNG (konu başına bir görsel)</label>
+        <label><input type="radio" name="export-format" checked={format === 'pdf'} onChange={() => setFormat('pdf')} />PDF · seçilenler tek dosyada (A4 yatay)</label>
+        <label><input type="radio" name="export-format" checked={format === 'pdf-each'} onChange={() => setFormat('pdf-each')} />PDF · her konu ayrı dosya</label>
+        <label><input type="radio" name="export-format" checked={format === 'png-one'} onChange={() => setFormat('png-one')} />PNG · seçilenler tek görselde</label>
+        <label><input type="radio" name="export-format" checked={format === 'png'} onChange={() => setFormat('png')} />PNG · her konu ayrı görsel</label>
       </fieldset>
       <div className="export-actions">
         <button type="button" className="button primary" disabled={busy || !chosen.size} onClick={() => void run()}>{busy ? 'Hazırlanıyor…' : 'İndir'}</button>

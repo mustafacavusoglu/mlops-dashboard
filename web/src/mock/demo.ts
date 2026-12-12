@@ -355,18 +355,41 @@ function scaleUp(d: DashboardResponse, copies: number): DashboardResponse {
 }
 
 /**
- * DEMO_SHAPE="teams=50,llm=20,ml=40,custom=30,batch=120": the large demo cut to
- * these counts per kind, with its models and jobs spread over that many teams.
+ * DEMO_SHAPE="teams=50,projects=190,llm=20,ml=60,custom=30,batch=80": the large demo cut to
+ * these counts per kind. Each namespace belongs to one team, and the teams are spread
+ * so that there are `teams` of them; projects without models or jobs fill up `projects`.
  */
 function shaped(d: DashboardResponse, spec: string): DashboardResponse {
   const want = Object.fromEntries(spec.split(',').map((part) => part.trim().split('=')).map(([key, value]) => [key, Number(value)])) as Record<string, number>
+  const take = (type: string) => d.models.filter((m) => m.type === type).slice(0, want[type] ?? Infinity)
+  const models = [...take('llm'), ...take('ml'), ...take('custom')]
+  const cronWorkflows = d.cronWorkflows.slice(0, want.batch ?? Infinity)
+  // more projects than the large demo has: copies of its projects in namespaces of their own, empty
+  const count = want.projects || d.projects.length
+  const projects = Array.from({ length: count }, (_, i) => {
+    const p = d.projects[i % d.projects.length]
+    const copy = Math.floor(i / d.projects.length)
+    return copy ? { ...p, key: `${p.key}_K${copy}`, namespace: `${p.namespace}-k${copy}`, environments: p.environments?.map(({ deploys: _d, ...e }) => ({ ...e, deployCount: 0 })) } : p
+  }).map((p) => ({
+    ...p, cronWorkflows: cronWorkflows.filter((w) => w.namespace === p.namespace).length,
+    inferenceServices: models.filter((m) => m.namespace === p.namespace && m.type === 'custom').length,
+  }))
+  // a namespace's team: its base team, numbered so the namespaces of a base team spread over teams/5 teams
   const perBase = Math.max(1, Math.ceil((want.teams || 5) / 5))
-  const spread = <T extends { team?: string }>(list: T[]) => list.map((item, i) => {
-    const base = item.team?.replace(/ \d+$/, '')
-    return base ? { ...item, team: i % perBase ? `${base} ${(i % perBase) + 1}` : base } : item
-  })
-  const take = (type: string) => spread(d.models.filter((m) => m.type === type).slice(0, want[type] ?? Infinity))
-  return { ...d, models: [...take('llm'), ...take('ml'), ...take('custom')], cronWorkflows: spread(d.cronWorkflows.slice(0, want.batch ?? Infinity)) }
+  const teamOf = new Map<string, string>()
+  const seen = new Map<string, number>()
+  for (const p of projects) {
+    const base = p.team?.replace(/ \d+$/, '')
+    if (!base) continue
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    teamOf.set(p.namespace, n % perBase ? `${base} ${(n % perBase) + 1}` : base)
+  }
+  const withTeam = <T extends { namespace: string; team?: string }>(item: T): T => (item.team ? { ...item, team: teamOf.get(item.namespace) ?? item.team } : item)
+  return {
+    ...d, models: models.map(withTeam), cronWorkflows: cronWorkflows.map(withTeam), projects: projects.map(withTeam),
+    namespaces: [...new Set([...models, ...cronWorkflows, ...projects].map((item) => item.namespace))].sort(),
+  }
 }
 
 export function createDemoDashboard(date: Date, scale = 1): DashboardResponse {

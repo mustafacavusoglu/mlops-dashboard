@@ -2,7 +2,7 @@
 export const PAGES = [
   'overview', 'llm', 'ml', 'custom', 'batch', 'projects',
   'litellm', 'litellm-keys', 'litellm-models', 'litellm-teams', 'litellm-users', 'litellm-tags',
-  'exec', 'exec-capacity', 'exec-usage', 'exec-reliability', 'exec-inventory', 'exec-teams',
+  'exec', 'exec-usage', 'exec-capacity', 'exec-inventory', 'exec-teams',
   'exec-batch', 'exec-model',
   'screen',
 ] as const

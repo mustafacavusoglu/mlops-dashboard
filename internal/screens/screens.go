@@ -63,7 +63,8 @@ type Screen struct {
 	Description string `json:"description,omitempty"`
 	Audience    string `json:"audience"` // "manager" or "mlops": the mode that lists it
 	// Replaces names a built-in manager page: the screen is shown in its
-	// place, for everyone. This is how the manager pages are edited.
+	// place, for everyone. A page editors saved in the app (internal/pages)
+	// wins over it.
 	Replaces   string   `json:"replaces,omitempty"`
 	Namespaces []string `json:"namespaces,omitempty"`
 	Widgets    []Widget `json:"widgets"`
@@ -104,7 +105,7 @@ func Parse(data []byte) (screens []Screen, metrics []Metric, skipped []string, e
 		Metrics []json.RawMessage `json:"metrics"`
 		Screens []json.RawMessage `json:"screens"`
 	}
-	if err := strict(data, &file); err != nil {
+	if err := Strict(data, &file); err != nil {
 		return nil, nil, nil, fmt.Errorf("screen file: %w", err)
 	}
 	if file.Version != 1 {
@@ -122,7 +123,7 @@ func Parse(data []byte) (screens []Screen, metrics []Metric, skipped []string, e
 			Query string `json:"query"`
 			Label string `json:"label"`
 		}
-		if err := strict(raw, &m); err == nil {
+		if err := Strict(raw, &m); err == nil {
 			m.Metric.Query, m.Metric.Label = strings.TrimSpace(m.Query), m.Label
 			err = checkMetric(m.Metric)
 			if err == nil && seen["m/"+m.ID] {
@@ -140,7 +141,7 @@ func Parse(data []byte) (screens []Screen, metrics []Metric, skipped []string, e
 	}
 	for i, raw := range file.Screens {
 		var s Screen
-		err := strict(raw, &s)
+		err := Strict(raw, &s)
 		if err == nil {
 			err = checkScreen(s)
 		}
@@ -160,9 +161,9 @@ func Parse(data []byte) (screens []Screen, metrics []Metric, skipped []string, e
 	return screens, metrics, skipped, nil
 }
 
-// strict decodes one JSON value and rejects unknown fields, so a misspelled
+// Strict decodes one JSON value and rejects unknown fields, so a misspelled
 // key is reported instead of silently ignored.
-func strict(data []byte, v any) error {
+func Strict(data []byte, v any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(v); err != nil {
@@ -208,8 +209,6 @@ func checkScreen(s Screen) error {
 		return fmt.Errorf("at most %d namespaces", maxNamespaces)
 	case len(s.Groups) > maxGroups:
 		return fmt.Errorf("at most %d groups", maxGroups)
-	case len(s.Widgets) == 0 || len(s.Widgets) > maxWidgets:
-		return fmt.Errorf("1 to %d widgets", maxWidgets)
 	}
 	for _, namespace := range s.Namespaces {
 		if !namespacePattern.MatchString(namespace) {
@@ -228,7 +227,17 @@ func checkScreen(s Screen) error {
 		}
 		seen[group] = true
 	}
-	for i, w := range s.Widgets {
+	return CheckWidgets(s.Widgets)
+}
+
+// CheckWidgets checks the shape of a screen's widget list: 1 to 40 items,
+// each a widget id, a width and a few plain options. The ids are not checked
+// against the UI's catalog (it shows an unknown one as a placeholder).
+func CheckWidgets(widgets []Widget) error {
+	if len(widgets) == 0 || len(widgets) > maxWidgets {
+		return fmt.Errorf("1 to %d widgets", maxWidgets)
+	}
+	for i, w := range widgets {
 		switch {
 		case !idPattern.MatchString(w.Widget):
 			return fmt.Errorf("widget %d: id must match %s", i+1, idPattern)

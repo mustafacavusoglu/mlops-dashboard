@@ -126,7 +126,7 @@ func render(t *testing.T) string {
 	if !found {
 		t.Fatal("access.example.yaml has no manifest")
 	}
-	out := header + "# Yetki: kim görebilir (viewers), kim düzenleyebilir (editors). OpenShift grup adları, birebir aynı yazımla.\n" +
+	out := header + "# Yetki: kim görebilir (viewers, managers), kim düzenleyebilir (editors). OpenShift grup adları, birebir aynı yazımla.\n" +
 		"# Herkes için tek satır:  - \"*\"   Boş liste kimseye izin vermez:  viewers: []\n" +
 		"apiVersion:" + groupLine.ReplaceAllString(accessManifest, "$1 # <-- DEĞİŞTİR")
 
@@ -212,13 +212,17 @@ func TestInstallExampleMatchesTheTemplate(t *testing.T) {
 }
 
 // The app only reads: it changes nothing in the cluster or in any system it
-// talks to (Azure Repos, Nexus, Thanos, LiteLLM). Its one write is the period
-// report's file, report.json, on its own volume. Four things make that so,
-// and this test holds them in place:
+// talks to (Azure Repos, Nexus, Thanos, LiteLLM). Its writes are two files on
+// its own volume: the period report (report.json) and the manager pages
+// editors changed (pages.json). The only requests it accepts other than GET
+// are PUT and DELETE on /api/pages/<id>, from editors, which change
+// pages.json and nothing else. Four things make that so, and this test holds
+// them in place:
 //
 //   - the ClusterRole grants nothing but list and watch;
 //   - every mount is read-only but the report volume, which only the
-//     dashboard container mounts, and only internal/report/store.go writes files;
+//     dashboard container mounts, and only internal/datafile writes files;
+//   - only internal/pages handles a method other than GET (inbound);
 //   - every HTTP and Kubernetes client is built on readonly.Transport, which
 //     refuses any request other than GET and HEAD before it is sent (tested
 //     in internal/readonly) - this, not the search below, is the guarantee;
@@ -343,10 +347,13 @@ func TestTheAppOnlyReads(t *testing.T) {
 		`\.(Create|Update|UpdateStatus|Patch|Delete|DeleteCollection|Apply|Evict)\(|` +
 		`\.(UpdateScale|ApplyScale|ApplyStatus|CreateToken|Verb|Post|Put)\(|` +
 		`os\.(WriteFile|Create|CreateTemp|OpenFile|Remove|RemoveAll|Mkdir|MkdirAll|MkdirTemp|Rename|Chmod|Chown|Symlink|Link|Truncate)\(|"os/exec"|ioutil\.WriteFile`)
-	// the report's file is written here and nowhere else
-	const reportStore = "../internal/report/store.go"
-	fileWrite := regexp.MustCompile(`^os\.(CreateTemp|Rename|Remove)\($`)
-	storeWrites := 0
+	// files are written here and nowhere else; PUT and DELETE are accepted
+	// (never sent: internal/pages makes no client) there and nowhere else
+	allowed := map[string]*regexp.Regexp{
+		"../internal/datafile/datafile.go": regexp.MustCompile(`^os\.(CreateTemp|Rename|Remove)\($`),
+		"../internal/pages/pages.go":       regexp.MustCompile(`^http\.Method(Put|Delete)$`),
+	}
+	allowedUsed := map[string]int{}
 	// whoever makes a client makes it on the read-only transport
 	makesClient := regexp.MustCompile(`http\.Client\{|rest\.InClusterConfig\(|rest\.TransportFor\(|http\.DefaultClient|http\.Get\(|http\.Head\(`)
 	checked, clients := 0, 0
@@ -368,8 +375,8 @@ func TestTheAppOnlyReads(t *testing.T) {
 			}
 			for number, line := range strings.Split(string(source), "\n") {
 				if found := writes.FindString(line); found != "" && !strings.HasPrefix(strings.TrimSpace(line), "//") {
-					if filepath.ToSlash(path) == reportStore && fileWrite.MatchString(found) {
-						storeWrites++
+					if allow := allowed[filepath.ToSlash(path)]; allow != nil && allow.MatchString(found) {
+						allowedUsed[filepath.ToSlash(path)]++
 						continue
 					}
 					t.Errorf("%s:%d has %q: the app must not change anything, here or elsewhere", path, number+1, found)
@@ -381,8 +388,10 @@ func TestTheAppOnlyReads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if storeWrites == 0 {
-		t.Errorf("%s writes nothing: the allowance for it is stale", reportStore)
+	for path := range allowed {
+		if allowedUsed[path] == 0 {
+			t.Errorf("%s has no write: the allowance for it is stale", path)
+		}
 	}
 	if checked < 20 || clients < 6 {
 		t.Fatalf("%d source files read, %d of them make a client: the test no longer looks at the program", checked, clients)

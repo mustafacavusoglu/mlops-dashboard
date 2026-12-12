@@ -34,7 +34,7 @@ stringData:
   AZURE_TOKEN: DEGISTIR-AZURE-PAT # <-- DEĞİŞTİR
   LITELLM_MASTER_KEY: DEGISTIR-LITELLM-ANAHTARI # <-- DEĞİŞTİR
 ---
-# Yetki: kim görebilir (viewers), kim düzenleyebilir (editors). OpenShift grup adları, birebir aynı yazımla.
+# Yetki: kim görebilir (viewers, managers), kim düzenleyebilir (editors). OpenShift grup adları, birebir aynı yazımla.
 # Herkes için tek satır:  - "*"   Boş liste kimseye izin vermez:  viewers: []
 apiVersion: v1
 kind: ConfigMap
@@ -46,10 +46,13 @@ data:
   access.yaml: |
     # Uygulamayı açabilir ve yalnızca Yönetici görünümünü görür.
     viewers:
-      - yonetim # <-- DEĞİŞTİR
       - risk-ekibi # <-- DEĞİŞTİR
 
-    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur ve düzenler.
+    # Viewers ile aynı veriyi görür; menüde editörlerin yöneticilere açtığı sayfalar listelenir.
+    managers:
+      - yonetim # <-- DEĞİŞTİR
+
+    # Ayrıca MLOps görünümünü ve LiteLLM sayfalarını görür; ekran oluşturur, yönetici sayfalarını düzenler.
     editors:
       - mlops-team # <-- DEĞİŞTİR
 ---
@@ -175,7 +178,8 @@ roleRef:
   name: cluster-monitoring-view
 
 # The period report keeps its monthly figures here (report.json), so a year
-# can be reported when Thanos holds only weeks. The only place the app writes;
+# can be reported when Thanos holds only weeks, and the manager pages editors
+# changed are kept here (pages.json). The only place the app writes;
 # mounted into the dashboard container only. The cluster's default storage
 # class is used (see README, Dönem Raporu, to choose another).
 ---
@@ -220,7 +224,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dashboard
-          image: mustafa12/monitor:0.0.44 # <-- DEĞİŞTİR
+          image: mustafa12/monitor:0.0.45 # <-- DEĞİŞTİR
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:

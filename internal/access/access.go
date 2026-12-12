@@ -2,6 +2,8 @@
 // groups the user is in:
 //
 //   - a viewer opens the app and sees the manager view;
+//   - a manager sees what a viewer sees; the two differ only in which manager
+//     pages the UI lists (internal/pages), which is not a data boundary;
 //   - an editor also sees the MLOps view and the LiteLLM pages, and creates
 //     and edits screens.
 //
@@ -37,8 +39,9 @@ import (
 )
 
 const (
-	RoleEditor = "editor"
-	RoleViewer = "viewer"
+	RoleEditor  = "editor"
+	RoleManager = "manager"
+	RoleViewer  = "viewer"
 
 	// Everyone is the list entry that admits every signed-in user.
 	Everyone = "*"
@@ -128,16 +131,18 @@ func (g Groups) String() string {
 // Policy is the access file:
 //
 //	viewers:
-//	  - yonetim
 //	  - risk ekibi
+//	managers:
+//	  - yonetim
 //	editors:
 //	  - mlops-team
 //
 // Each list holds OpenShift group names, written exactly as in OpenShift, or
-// the single entry "*" for every signed-in user. An editor need not be listed
-// as a viewer.
+// the single entry "*" for every signed-in user. managers may be left out. A
+// user has the highest role a list gives them: editor, then manager, then
+// viewer; nobody need be listed twice.
 type Policy struct {
-	viewers, editors Groups
+	viewers, managers, editors Groups
 }
 
 // starAlone lets "- *" be written without quotes: on its own, * starts a YAML
@@ -147,8 +152,9 @@ type Policy struct {
 var starAlone = regexp.MustCompile(`(?m)^([ \t]*-[ \t]+)\*([ \t]*(?:[ \t]#.*)?\r?)$`)
 
 // ParsePolicy reads the access file. It is strict, because what it reads
-// must be what a person reading the file sees: exactly the two keys
-// "viewers" and "editors", each a list of text entries, in one document.
+// must be what a person reading the file sees: the keys "viewers" and
+// "editors", and "managers" if wanted, each a list of text entries, in one
+// document.
 func ParsePolicy(data []byte) (Policy, error) {
 	root, err := yamlsafe.Parse(starAlone.ReplaceAll(data, []byte(`${1}"*"${2}`)), maxPolicy, maxNodes)
 	if err != nil {
@@ -160,8 +166,8 @@ func ParsePolicy(data []byte) (Policy, error) {
 	}
 	lists := map[string][]string{}
 	for key, value := range file {
-		if key != "viewers" && key != "editors" {
-			return Policy{}, fmt.Errorf(`unknown key %.40q: only "viewers" and "editors" (lower case) are read`, key)
+		if key != "viewers" && key != "managers" && key != "editors" {
+			return Policy{}, fmt.Errorf(`unknown key %.40q: only "viewers", "managers" and "editors" (lower case) are read`, key)
 		}
 		items, ok := yamlsafe.List(value)
 		if !ok {
@@ -184,14 +190,20 @@ func ParsePolicy(data []byte) (Policy, error) {
 	if err != nil {
 		return Policy{}, fmt.Errorf("viewers: %w", err)
 	}
+	managers, err := newGroups(lists["managers"]) // absent: nobody
+	if err != nil {
+		return Policy{}, fmt.Errorf("managers: %w", err)
+	}
 	editors, err := newGroups(lists["editors"])
 	if err != nil {
 		return Policy{}, fmt.Errorf("editors: %w", err)
 	}
-	return Policy{viewers: viewers, editors: editors}, nil
+	return Policy{viewers: viewers, managers: managers, editors: editors}, nil
 }
 
-func (p Policy) String() string { return fmt.Sprintf("viewers %s, editors %s", p.viewers, p.editors) }
+func (p Policy) String() string {
+	return fmt.Sprintf("viewers %s, managers %s, editors %s", p.viewers, p.managers, p.editors)
+}
 
 // Checker answers, for the user behind a request, whether they may open the
 // app and whether they are an editor. A nil Checker admits nobody.
@@ -208,15 +220,16 @@ type Checker struct {
 	pending map[[sha256.Size]byte]chan struct{} // lookups under way, so one token is asked about once
 }
 
-// rights is what one user may do. An editor may also do what a viewer may.
+// rights is what one user may do. viewer means "may open the app": it is set
+// for managers and editors too. An editor may also do what a manager may.
 // expired: the groups could not be read because the user's token is missing
 // or no longer accepted; signing in again gives what they are due.
 // unknown: OpenShift could not be asked just now; asking again later may.
 // groups: the user's groups from the same lookup, bounded; nil when there was
 // no lookup or it failed. The slice is never changed after it is stored.
 type rights struct {
-	viewer, editor, expired, unknown bool
-	groups                           []string
+	viewer, manager, editor, expired, unknown bool
+	groups                                    []string
 }
 
 type answer struct {
@@ -312,7 +325,8 @@ func (c *Checker) of(r *http.Request) rights {
 	c.mu.Lock()
 	policy, version := c.policy, c.version
 	c.mu.Unlock()
-	open := rights{viewer: policy.viewers.everyone || policy.editors.everyone, editor: policy.editors.everyone}
+	open := rights{viewer: policy.viewers.everyone || policy.managers.everyone || policy.editors.everyone,
+		manager: policy.managers.everyone, editor: policy.editors.everyone}
 	if open.editor {
 		return open // nothing depends on the user's groups
 	}
@@ -360,8 +374,8 @@ func (c *Checker) of(r *http.Request) rights {
 		result.unknown = true
 		log.Printf("access: cannot read the user's groups: %v", err) // never the token
 	default:
-		editor := policy.editors.admits(groups)
-		result, ttl = rights{viewer: editor || policy.viewers.admits(groups), editor: editor, groups: keep(groups)}, cacheTTL
+		editor, manager := policy.editors.admits(groups), policy.managers.admits(groups)
+		result, ttl = rights{viewer: editor || manager || policy.viewers.admits(groups), manager: manager, editor: editor, groups: keep(groups)}, cacheTTL
 	}
 	c.mu.Lock()
 	if c.version != version {
@@ -457,11 +471,14 @@ func sameUser(name, email string) bool {
 	return email != "" && (email == name || (!strings.Contains(name, "@") && email == name+"@cluster.local"))
 }
 
-// Role is the role of the user behind r, or "" when they may not open the app.
+// Role is the highest role of the user behind r (editor, manager, viewer), or
+// "" when they may not open the app.
 func (c *Checker) Role(r *http.Request) string {
 	switch got := c.of(r); {
 	case got.editor:
 		return RoleEditor
+	case got.manager:
+		return RoleManager
 	case got.viewer:
 		return RoleViewer
 	}
@@ -484,7 +501,7 @@ func refuse(w http.ResponseWriter, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
-// Guard lets only viewers and editors reach next. It wraps the whole API, so
+// Guard lets only viewers, managers and editors reach next. It wraps the whole API, so
 // no endpoint answers a user who is in neither list.
 func (c *Checker) Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -517,11 +534,18 @@ func (c *Checker) Me() http.Handler {
 		if !webui.GetOnly(w, r) {
 			return
 		}
-		user := r.Header.Get(userHeader)
-		if len(user) > maxUserName {
-			user = user[:maxUserName]
-		}
 		got := c.of(r)
-		webui.WriteJSON(w, r, map[string]any{"user": strings.ToValidUTF8(user, ""), "role": c.Role(r), "signin": got.expired, "retry": got.unknown})
+		webui.WriteJSON(w, r, map[string]any{"user": User(r), "role": c.Role(r), "signin": got.expired, "retry": got.unknown})
 	})
+}
+
+// User is the user name the login proxy passed (X-Forwarded-User), bounded
+// and made valid UTF-8. It names the user in /api/me and in the audit log of
+// page edits; it decides nothing.
+func User(r *http.Request) string {
+	user := r.Header.Get(userHeader)
+	if len(user) > maxUserName {
+		user = user[:maxUserName]
+	}
+	return strings.ToValidUTF8(user, "")
 }

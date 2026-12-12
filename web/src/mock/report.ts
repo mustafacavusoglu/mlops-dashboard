@@ -59,6 +59,13 @@ export function createDemoReport(date: Date, scale = 1): ReportResponse {
   // a quarter of the models went live during these months
   const firstDay = (key: string) => (hash(`${key}:new`) < 0.25 ? Math.floor(hash(`${key}:from`) * total * 0.8) : 0)
 
+  // each model has its own course (some grow fast, some fade) and busy and quiet weeks, so shares
+  // and rankings move between periods as real use does
+  const drift = (key: string, i: number) => {
+    const slope = -0.7 + 2.2 * hash(`${key}:slope`)
+    const week = 0.5 + hash(`${key}:week:${Math.floor((total - 1 - i) / 7)}`)
+    return Math.max(0.05, 1 + (slope * (i - (total - 1))) / total) * week
+  }
   type DemoDay = { date: string; values: DayValues; gpu?: Totals }
   const days: DemoDay[] = []
   for (let i = 0; i < total; i++) {
@@ -73,11 +80,11 @@ export function createDemoReport(date: Date, scale = 1): ReportResponse {
     if (!backfilled) { values.rows = new Map(); values.requests = new Map(); values.tokens = new Map() }
     for (const key of batchKeys) {
       if (i < firstDay(key) || backfilled) continue
-      values.rows!.set(key, Math.round(60_000 * (0.2 + hash(key)) * growth * (weekday ? 1 : 0.85) * noise(key) * part))
+      values.rows!.set(key, Math.round(60_000 * (0.2 + hash(key)) * growth * drift(key, i) * (weekday ? 1 : 0.85) * noise(key) * part))
     }
     for (const { key, group, base, perRequest } of llm) {
       if (i < firstDay(key)) continue
-      const requests = Math.round(base * (growth / MONTHLY_GROWTH ** ((total - 1) / 30)) * (weekday ? 1 : 0.35) * noise(key) * part)
+      const requests = Math.round(base * (growth / MONTHLY_GROWTH ** ((total - 1) / 30)) * drift(key, i) * (weekday ? 1 : 0.35) * noise(key) * part)
       const tokens = Math.round(requests * perRequest)
       if (!backfilled) { values.requests!.set(key, requests); values.tokens!.set(key, tokens) }
       // about four in five requests come through the gateway; a group's price per 1K tokens is fixed

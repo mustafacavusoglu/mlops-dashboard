@@ -415,7 +415,7 @@ func TestExampleAccessFileIsValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := ParsePolicy([]byte(configMap.Data["access.yaml"]))
-	if err != nil || len(p.viewers.names) == 0 || len(p.editors.names) == 0 || p.viewers.everyone || p.editors.everyone {
+	if err != nil || len(p.viewers.names) == 0 || len(p.managers.names) == 0 || len(p.editors.names) == 0 || p.viewers.everyone || p.editors.everyone {
 		t.Fatalf("policy = %v, %v", p, err)
 	}
 }
@@ -534,5 +534,65 @@ func TestCheckerClientOnlyReads(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "only reads") || seen.Load() != 0 {
 		t.Fatalf("error %q, the server saw %d requests", err, seen.Load())
+	}
+}
+
+// managers is an optional third list; a user gets the highest role a list
+// gives them (editor > manager > viewer), and a manager passes Guard but not
+// RequireEditor.
+func TestManagersRole(t *testing.T) {
+	var calls, status atomic.Int64
+	srv := fakeOpenShift(t, &calls, &status)
+	for _, tc := range []struct {
+		file string
+		want map[string]string
+	}{
+		{"viewers: [platform]\nmanagers: [yonetim]\neditors: [mlops-team]\n",
+			map[string]string{"ayse": RoleEditor, "mehmet": RoleManager, "zeynep": RoleViewer, "misafir": ""}},
+		// listed as viewer and manager: the higher wins; as manager and editor: editor
+		{"viewers: [yonetim]\nmanagers: [yonetim, mlops-team]\neditors: [mlops-team]\n",
+			map[string]string{"ayse": RoleEditor, "mehmet": RoleManager, "zeynep": ""}},
+		{"viewers: []\nmanagers: ['*']\neditors: [mlops-team]\n",
+			map[string]string{"ayse": RoleEditor, "mehmet": RoleManager, "misafir": RoleManager, "": RoleManager}},
+		{"viewers: ['*']\nmanagers: [yonetim]\neditors: []\n",
+			map[string]string{"mehmet": RoleManager, "misafir": RoleViewer, "": RoleViewer}},
+		// managers left out: nobody is a manager
+		{"viewers: [yonetim]\neditors: [mlops-team]\n", map[string]string{"mehmet": RoleViewer}},
+	} {
+		p, err := ParsePolicy([]byte(tc.file))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.file, err)
+		}
+		c := New(srv.URL, http.DefaultTransport, p)
+		for token, want := range tc.want {
+			if got := c.Role(request(token)); got != want {
+				t.Errorf("%q: %q is %q, want %q", tc.file, token, got, want)
+			}
+		}
+	}
+	for name, text := range map[string]string{
+		"not a list":      "viewers: []\nmanagers: yonetim\neditors: []\n",
+		"star with names": "viewers: []\nmanagers: ['*', a]\neditors: []\n",
+		"misspelled":      "viewers: []\nmanager: [a]\neditors: []\n",
+	} {
+		if p, err := ParsePolicy([]byte(text)); err == nil {
+			t.Errorf("%s was accepted: %v", name, p)
+		}
+	}
+
+	p, _ := ParsePolicy([]byte("viewers: []\nmanagers: [yonetim]\neditors: [mlops-team]\n"))
+	c := New(srv.URL, http.DefaultTransport, p)
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("data")) })
+	for i, want := range []int{http.StatusOK, http.StatusForbidden} {
+		rec := httptest.NewRecorder()
+		[]http.Handler{c.Guard(inner), c.RequireEditor(inner)}[i].ServeHTTP(rec, request("mehmet"))
+		if rec.Code != want {
+			t.Errorf("manager, guard %d: %d", i, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	c.Me().ServeHTTP(rec, request("mehmet"))
+	if !strings.Contains(rec.Body.String(), `"role":"manager"`) {
+		t.Fatalf("me = %s", rec.Body)
 	}
 }

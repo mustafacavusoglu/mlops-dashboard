@@ -7,9 +7,12 @@
 import { PAGES } from '../lib/pages.ts'
 
 export type Audience = 'manager' | 'mlops'
-/** The built-in pages of the manager view (the server's parser has the same list). */
-export const MANAGER_PAGES = ['exec', 'exec-capacity', 'exec-usage', 'exec-reliability', 'exec-inventory', 'exec-teams'] as const
+/** The built-in pages of the manager view, in menu order (the server's parser has the same list). */
+export const MANAGER_PAGES = ['exec', 'exec-usage', 'exec-capacity', 'exec-inventory', 'exec-teams'] as const
+/** Pages dropped in 0.0.45: an old shared screen that replaces one still loads, and is ignored with a notice. */
+export const RETIRED_PAGES = ['exec-reliability'] as const
 export type ManagerPage = (typeof MANAGER_PAGES)[number]
+const REPLACEABLE: readonly unknown[] = [...MANAGER_PAGES, ...RETIRED_PAGES]
 export type Width = 'kpi' | 'half' | 'full'
 export type WidgetOptions = Record<string, string | number | boolean>
 export type ScreenWidget = { widget: string; width?: Width; options?: WidgetOptions }
@@ -24,7 +27,7 @@ export type Screen = {
    * with it is what everyone sees on that page; on a personal screen it is a
    * draft and replaces nothing until it is in the central file.
    */
-  replaces?: ManagerPage
+  replaces?: ManagerPage | (typeof RETIRED_PAGES)[number]
   /** Fixed namespaces; without them the screen follows the namespace picker. */
   namespaces?: string[]
   /**
@@ -79,7 +82,7 @@ export function validateScreen(input: unknown): { screen?: Screen; errors: strin
     errors.push(`description: en çok ${LIMITS.description} karakterlik metin olmalı.`)
   }
   if (!AUDIENCES.includes(input.audience as Audience)) errors.push('audience: "manager" ya da "mlops" olmalı.')
-  if (input.replaces !== undefined && (!(MANAGER_PAGES as readonly unknown[]).includes(input.replaces) || input.audience !== 'manager')) {
+  if (input.replaces !== undefined && (!REPLACEABLE.includes(input.replaces) || input.audience !== 'manager')) {
     errors.push(`replaces: ${MANAGER_PAGES.join(', ')} sayfalarından biri olmalı ve yalnızca "manager" ekranında bulunabilir.`)
   }
 
@@ -128,7 +131,7 @@ export function validateScreen(input: unknown): { screen?: Screen; errors: strin
   const description = (input.description as string | undefined)?.trim()
   return {
     errors,
-    screen: { id: input.id as string, title, ...(description ? { description } : {}), audience: input.audience as Audience, ...(input.replaces ? { replaces: input.replaces as ManagerPage } : {}), ...(namespaces ? { namespaces } : {}), ...(groups ? { groups } : {}), widgets },
+    screen: { id: input.id as string, title, ...(description ? { description } : {}), audience: input.audience as Audience, ...(input.replaces ? { replaces: input.replaces as Screen['replaces'] } : {}), ...(namespaces ? { namespaces } : {}), ...(groups ? { groups } : {}), widgets },
   }
 }
 

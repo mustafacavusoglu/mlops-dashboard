@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-/** `none`: signed in to OpenShift but in neither access group. */
-export type Role = 'editor' | 'viewer' | 'none'
+/** `none`: signed in to OpenShift but in no access group. A manager is a viewer who may be shown other manager pages. */
+export type Role = 'editor' | 'manager' | 'viewer' | 'none'
 export type Me = {
   loaded: boolean; role: Role; user: string
   /** The server could not read the user's groups because their OpenShift token is missing or expired: signing in again gives what they are due. */
@@ -35,7 +35,7 @@ export function useMe(): Me {
         const retry = body?.retry === true
         setMe({
           loaded: true,
-          role: body?.role === 'editor' ? 'editor' : body?.role === 'viewer' ? 'viewer' : 'none',
+          role: body?.role === 'editor' || body?.role === 'manager' || body?.role === 'viewer' ? body.role : 'none',
           user: typeof body?.user === 'string' ? body.user.slice(0, 120) : '',
           signin: body?.signin === true,
           retry,

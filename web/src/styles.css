@@ -490,6 +490,11 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
 .screen-form .select { max-width: none; width: 100%; }
 .screen-form .chip-list { align-items: center; margin-top: 4px; }
 .screen-form .chip-list .select { width: 200px; }
+/* "Kim görebilir" of a manager page in edit mode */
+.page-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 0; }
+.page-roles legend { float: left; margin-right: 6px; padding: 0; font-weight: 600; font-size: 13px; }
+.page-roles label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.page-roles small { flex-basis: 100%; }
 .edit-card { display: flex; flex-direction: column; min-width: 0; border: 1px dashed var(--accent); border-radius: var(--radius); background: var(--accent-soft); }
 .edit-card > :last-child { flex: 1; border-top-left-radius: 0; border-top-right-radius: 0; }
 .edit-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 8px 10px; }
@@ -737,8 +742,9 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .hl-track { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .hl-track > span { display: block; height: 100%; background: var(--kind, var(--accent)); }
 .period-spend-grid { align-items: start; }
+@media (min-width: 1025px) { .period-spend-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } }
 .period-spend-grid .table-wrap { margin: 0; border: 1px solid var(--border); border-radius: 8px; }
-.period-spend-grid td strong { white-space: nowrap; }
+.period-spend-grid td, .period-spend-grid th { white-space: nowrap; }
 .download { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; }
 .download .button { height: 28px; padding: 0 10px; }
 .download-error { color: var(--critical-ink); }
@@ -784,6 +790,7 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .section-head h2 { margin: 0; font-size: 19px; letter-spacing: -.01em; }
 .section-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
 .section-head .period-block { margin: 0; }
+.edit-card > .section-head { margin: 0; padding: 12px; border-top: 0; }
 
 /* the manager view's open problems in the top bar (ProblemsAlert.tsx) */
 .problems-alert { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 0; border-radius: 8px;

@@ -2,23 +2,20 @@ package report
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
+
+	"monitor/internal/datafile"
 )
 
-// This file holds the only write of the app: report.json in REPORT_DATA_DIR,
-// the directory of its own volume. Nothing else is written, here or anywhere.
+// report.json in REPORT_DATA_DIR is written through internal/datafile, the
+// one place the app writes files.
 
 const (
 	fileName = "report.json"
@@ -182,83 +179,20 @@ func decode(data []byte) (*state, error) {
 	return s, nil
 }
 
-// keptBadFiles is how many report.json.bad-* files are kept, newest first.
-const keptBadFiles = 3
-
-// load reads dir/report.json. A missing file is an empty start. Leftover
-// temporary files of an interrupted save are removed first. A file decode
-// refuses is not used and never overwritten: it is renamed to
-// report.json.bad-<unix> (of such files the keptBadFiles newest are kept)
-// and the report starts empty. writable is false when the file is still in
-// the way (it could not be read or set aside): then nothing is written until
-// the next start.
-func load(dir string, now time.Time) (s *state, writable bool, err error) {
-	temps, _ := filepath.Glob(filepath.Join(dir, "."+fileName+"-*.tmp"))
-	for _, name := range temps {
-		if removeErr := os.Remove(name); removeErr != nil {
-			log.Printf("report: %v", removeErr)
+// load reads dir/report.json (see datafile.Load): a missing file is an empty
+// start, a file decode refuses is set aside as report.json.bad-<unix> and the
+// report starts empty.
+func load(dir string, now time.Time) (*state, bool, error) {
+	s := newState()
+	writable, err := datafile.Load(dir, fileName, maxFile, now, func(data []byte) error {
+		decoded, err := decode(data)
+		if err == nil {
+			s = decoded
 		}
-	}
-	path := filepath.Join(dir, fileName)
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return newState(), true, nil
-	}
-	if err != nil {
-		return newState(), false, err
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxFile+1))
-	file.Close()
-	if err != nil {
-		return newState(), false, err
-	}
-	if s, err = decode(data); err == nil {
-		return s, true, nil
-	}
-	log.Printf("report: %s is not a valid report file (%v); starting empty", path, err)
-	bad := path + ".bad-" + strconv.FormatInt(now.Unix(), 10)
-	if renameErr := os.Rename(path, bad); renameErr != nil {
-		return newState(), false, fmt.Errorf("invalid file, and setting it aside failed: %w", renameErr)
-	}
-	old, _ := filepath.Glob(path + ".bad-*")
-	slices.SortFunc(old, func(a, b string) int { return cmp.Compare(badTime(b), badTime(a)) })
-	for _, name := range old[min(len(old), keptBadFiles):] {
-		if removeErr := os.Remove(name); removeErr != nil {
-			log.Printf("report: %v", removeErr)
-		}
-	}
-	return newState(), true, fmt.Errorf("invalid file, set aside as %s: %w", filepath.Base(bad), err)
-}
-
-// badTime is the unix time in a report.json.bad-<unix> name (0 if none).
-func badTime(name string) int64 {
-	n, _ := strconv.ParseInt(name[strings.LastIndex(name, "-")+1:], 10, 64)
-	return n
-}
-
-// save writes data as dir/report.json: a temporary file in the same directory
-// (0600, created by os.CreateTemp), synced, then renamed over the old one, so
-// a crash leaves the old file or the new one, never half of one.
-func save(dir string, data []byte) error {
-	if len(data) > maxFile {
-		return fmt.Errorf("report is %d bytes, more than %d MiB", len(data), maxFile>>20)
-	}
-	temp, err := os.CreateTemp(dir, "."+fileName+"-*.tmp")
-	if err != nil {
 		return err
-	}
-	_, err = temp.Write(data)
-	if err == nil {
-		err = temp.Sync()
-	}
-	if closeErr := temp.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(temp.Name(), filepath.Join(dir, fileName))
-	}
-	if err != nil {
-		_ = os.Remove(temp.Name())
-	}
-	return err
+	})
+	return s, writable, err
 }
+
+// save writes data as dir/report.json, atomically (see datafile.Save).
+func save(dir string, data []byte) error { return datafile.Save(dir, fileName, maxFile, data) }

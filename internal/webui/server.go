@@ -92,7 +92,7 @@ func isFile(path string) bool {
 }
 
 // GetOnly answers every other method with 405 and reports whether the request
-// may go on. The API has no write operation.
+// may go on. Every route but /api/pages/<id> (internal/pages, editors only) uses it.
 func GetOnly(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method == http.MethodGet {
 		return true

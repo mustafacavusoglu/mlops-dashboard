@@ -3,18 +3,28 @@ import react from '@vitejs/plugin-react'
 import { createDemoDashboard, createDemoHistory, forViewer } from './src/mock/demo.ts'
 import { createDemoInsight, createDemoScreens } from './src/mock/exec.ts'
 import { createDemoLitellm } from './src/mock/litellm.ts'
+import { pagePayload, PAGE_ROLES, rolesOf, type PageSetting } from './src/exec/pageSettings.ts'
+import { MANAGER_PAGES } from './src/exec/validate.ts'
 import { createDemoReport } from './src/mock/report.ts'
 
 /**
  * `DEMO_THANOS=off npm run dev` shows the app as it is without THANOS_URL: no scaling history, no /api/insight, no /api/report.
- * `DEMO_SCREENS=off` shows it without the central screens file.
- * `DEMO_SCALE=large` multiplies the demo (about 25 teams, 300 models, 200 jobs, 75 namespaces) to show long lists.
+ * `DEMO_SCREENS=on` adds the example shared screens (RAG ekibi, Risk takımı); off by default.
+ * The demo has the shape `DEMO_SHAPE` names (default below: 50 teams, 190 projects, 20 LLM, 60 ML,
+ * 30 custom serve, 80 batch); `DEMO_SHAPE= npm run dev` (empty) gives the small hand-written demo,
+ * `DEMO_SCALE=large` with an empty DEMO_SHAPE multiplies it.
  * `DEMO_PROBLEMS=off` shows the manager view as with MANAGER_SHOW_PROBLEMS=off: no problem lists or counts.
- * `DEMO_ROLE=viewer` shows it as a viewer sees it, `DEMO_ROLE=none` as a user in neither access group.
+ * `DEMO_ROLE=manager|viewer` shows it as that role sees it, `DEMO_ROLE=none` as a user in no access group (default: editor).
+ * /api/pages keeps the page settings in memory, until the dev server stops; `DEMO_PAGE_ROLES=exec-usage=manager,exec-teams=manager+viewer` seeds roles.
  */
+process.env.DEMO_SHAPE ??= 'teams=50,projects=190,llm=20,ml=60,custom=30,batch=80'
 const thanosOff = process.env.DEMO_THANOS === 'off'
-const role = process.env.DEMO_ROLE === 'viewer' ? 'viewer' : process.env.DEMO_ROLE === 'none' ? '' : 'editor'
+const role = process.env.DEMO_ROLE === 'none' ? '' : (['manager', 'viewer'] as const).find((name) => name === process.env.DEMO_ROLE) ?? 'editor'
 const viewer = role !== 'editor'
+/** The demo's page settings (as pages.json holds them), in memory. `DEMO_PAGE_ROLES="exec-usage=manager,exec-teams="` starts with those roles. */
+const savedPages: Record<string, PageSetting> = Object.fromEntries((process.env.DEMO_PAGE_ROLES ?? '').split(',').filter(Boolean)
+  .map((part) => part.split('=')).map(([page, roles = '']) => [page, { roles: PAGE_ROLES.filter((r) => roles.split('+').includes(r)) }]))
+const PAGE_BODY_LIMIT = 64 * 1024
 const scale = process.env.DEMO_SCALE === 'large' ? 10 : 1
 
 /** The Go server's Content-Security-Policy (internal/webui/server.go), sent by `vite preview` so the built app is tried under it. */
@@ -34,7 +44,46 @@ const demoApi = (): Plugin => ({
 function mount(server: { middlewares: Connect.Server }) {
   server.middlewares.use('/api/me', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.end(JSON.stringify({ user: viewer ? 'yonetici' : 'mlops', role }))
+    res.end(JSON.stringify({ user: role === 'editor' ? 'mlops' : role === 'manager' ? 'yonetici' : 'izleyici', role }))
+  })
+  // the server's rules in short: an editor gets every page with its roles, others the pages for their role;
+  // writes are the editor's, carry the app's header and a JSON body of at most 64 KiB
+  server.middlewares.use('/api/pages', (req, res) => {
+    const reply = (status: number, body?: unknown) => {
+      res.statusCode = status
+      if (body !== undefined) res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.end(body === undefined ? undefined : JSON.stringify(body))
+    }
+    const id = (req.url ?? '/').split('?')[0].replace(/^\//, '')
+    if (req.method === 'GET' && !id) {
+      const pages = Object.fromEntries(MANAGER_PAGES.flatMap((page) => {
+        const saved = savedPages[page]
+        const roles = rolesOf(saved)
+        if (viewer && !roles.includes(role as (typeof PAGE_ROLES)[number])) return []
+        return [[page, { ...(saved?.widgets ? { widgets: saved.widgets } : {}), ...(viewer ? {} : { roles }) }]]
+      }))
+      return reply(200, { editable: true, pages })
+    }
+    if (!id || (req.method !== 'PUT' && req.method !== 'DELETE')) return reply(405, { error: id ? 'yalnız PUT ve DELETE' : 'yalnız GET' })
+    if (viewer) return reply(403, { error: 'Sayfaları yalnız editörler düzenler.' })
+    if (req.headers['x-mlops-monitor'] !== '1') return reply(403, { error: 'X-MLOps-Monitor başlığı eksik' })
+    if (!(MANAGER_PAGES as readonly string[]).includes(id)) return reply(404, { error: 'bilinmeyen sayfa' })
+    if (req.method === 'DELETE') { delete savedPages[id]; return reply(204) }
+    if (!String(req.headers['content-type']).startsWith('application/json')) return reply(415, { error: 'Content-Type application/json olmalı' })
+    let body = ''
+    let tooLarge = false
+    req.on('data', (chunk: Buffer) => { body += chunk; if (body.length > PAGE_BODY_LIMIT) tooLarge = true })
+    req.on('end', () => {
+      if (tooLarge) return reply(413, { error: 'gövde 64 KiB’tan büyük' })
+      let parsed: { widgets?: unknown; roles?: unknown }
+      try { parsed = JSON.parse(body) } catch { return reply(400, { error: 'gövde JSON değil' }) }
+      const roles = Array.isArray(parsed?.roles) ? parsed.roles : undefined
+      const { body: page, errors } = pagePayload(parsed?.widgets as never, roles ?? [])
+      if (!page || !roles || roles.length !== page.roles.length) return reply(400, { error: errors[0] ?? 'roles: yalnız "manager" ve "viewer" olabilir' })
+      // without widgets only the roles change; the page keeps the cards it had
+      savedPages[id] = { ...(page.widgets ? { widgets: page.widgets } : savedPages[id]?.widgets ? { widgets: savedPages[id].widgets } : {}), roles: page.roles }
+      reply(204)
+    })
   })
   server.middlewares.use('/api/dashboard', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -65,7 +114,7 @@ function mount(server: { middlewares: Connect.Server }) {
   })
   server.middlewares.use('/api/screens', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.end(JSON.stringify(process.env.DEMO_SCREENS === 'off' ? { enabled: false, health: { state: 'ready' }, screens: [], metrics: [] } : createDemoScreens(new Date())))
+    res.end(JSON.stringify(process.env.DEMO_SCREENS !== 'on' ? { enabled: false, health: { state: 'ready' }, screens: [], metrics: [] } : createDemoScreens(new Date())))
   })
   server.middlewares.use('/api/litellm', (_req, res) => {
     res.statusCode = viewer ? 403 : 200
