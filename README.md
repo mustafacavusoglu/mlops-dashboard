@@ -130,6 +130,19 @@ LiteLLM günlük harcamayı kendi veritabanında uzun süre tutar. Bu yüzden uy
 
 **Disk İzinleri.** PVC’nin yazılabilir olması, restricted SCC’nin pod’a `fsGroup` atamasına dayanır. Kurulumdan sonra dönem raporunun kaynak durumunda rapor dosyası hatası görünüyorsa önce disk izinlerine bakın: pod’un SCC’si (`oc get pod -n mlops-apps -o yaml | grep scc`) ve bağlanan dizinin grup izni. `REPORT_STORAGE_SIZE` varsayılanı `10Gi` kalır; dosyanın kendisi küçüktür (en çok birkaç on MiB).
 
+### Sayfayı İndirme
+
+Her yönetici sayfasında **İndir…** bir pencere açar: sayfadaki konular (Özet, Dil Modelleri, Batch Modeller, LiteLLM Harcaması, GPU ve Kapasite, Genel Durum) seçilir ve biçim belirlenir:
+
+| Seçenek | Sonuç |
+|---|---|
+| PDF · seçilenler tek dosyada | Tek PDF (A4 yatay); her konu yeni sayfadan başlar, kartlar sayfa arasında bölünmez. |
+| PDF · her konu ayrı dosya | Konu başına bir PDF. |
+| PNG · seçilenler tek görselde | Konular alt alta, her biri kendi başlığıyla tek görselde. |
+| PNG · her konu ayrı görsel | Konu başına bir görsel. |
+
+Her sayfanın ya da görselin başında konu, seçili dönem ve tarihleri, oluşturulma zamanı ve (PDF’te) sayfa numarası yazar; seçili filtreler geçerlidir, butonlar ve seçiciler çıktıya girmez. Dosya tarayıcıda hazırlanır (sunucuya bir şey gönderilmez) ve hazır olunca indirme başlar. Hazırlık birkaç saniye sürdüğü için bazı tarayıcılar bu indirmeyi kullanıcının tıklaması saymayıp bekletir; pencere açık kalır ve altında dosyanın bağlantısı gösterilir, ona tıklamak yeter. Brave’de indirme simgesinde onay bekleyen bir dosya da görünebilir.
+
 ## Özel Ekranlar
 
 Kullanıcı, kart kataloğundan kendi ekranını kurar: hangi veriler görünecek, hangi sırada, hangi namespace’ler için. Ekranlar üç türdür: uygulamayla gelen **Hazır**, Azure Repos’taki bir JSON dosyasından herkese gelen **Ortak** ve tarayıcıda saklanan **Kişisel**. Yönetici görünümünün hazır sayfalarını (Özet, Kullanım, Kapasite, Envanter, Takımlar; `exec`, `exec-usage`, `exec-capacity`, `exec-inventory`, `exec-teams`) editör doğrudan uygulamada düzenler ([Yönetici Görünümü](#yönetici-görünümü)); ortak dosyada bir sayfanın yerine geçen ekran (`replaces`) da çalışmaya devam eder, ama uygulamada kaydedilmiş sayfa ondan önce gelir. Ortak bir ekran `groups` alanıyla OpenShift gruplarına sınırlanabilir: o ekranı yalnızca bu grupların üyeleri ve editörler alır; viewer grup listesini hiçbir zaman görmez. Katalogda olmayan bir veri, ortak dosyada PromQL ile **özel metrik** olarak tanımlanır; görünümü `kpi`, `table`, `trend` ya da `bar` (yatay çubuklar) olabilir. Katalog, dosya biçimi ve güvenlik sınırları: [docs/ekranlar.md](docs/ekranlar.md).
@@ -298,13 +311,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.45 docker://registry.example.com/mlops/monitor:0.0.45
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.45
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.46 docker://registry.example.com/mlops/monitor:0.0.46
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.46
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.45 registry.example.com/mlops/monitor:0.0.45 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.46 registry.example.com/mlops/monitor:0.0.46 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.45 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.46 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -477,7 +490,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.45` | Bu Template. Üç rol (`editors`, `managers`, `viewers`); editör yönetici sayfalarını doğrudan düzenler ve hangi rolün hangi sayfayı göreceğini seçer (`pages.json`, uygulamanın kendi diskinde; uygulamanın ilk ve tek gelen yazma isteği, yalnızca editörden `/api/pages`’e); sadeleştirilmiş beş yönetici sayfası; indirmede PDF ve PNG için tek dosya ya da konu başına ayrı dosya. Yetki dosyasına `managers:` eklenecekse önce imaj güncellenmelidir (eski imaj bu listeyi tanımaz ve açılmaz). Çok mimarili (amd64, arm64) imajın digest’i: `sha256:bf3e3134f6f22167d4ebe5a710fb0afee01c01a33c57d3ac66a7beebddf6f59a` |
+| `0.0.46` | Bu Template. İndirme düzeltmesi: dosya blob adresiyle iner (büyük PDF’ler de), hazır olunca pencere açık kalır ve dosya bağlantısı gösterilir; tarayıcı otomatik indirmeyi bekletirse bağlantıya tıklamak yeter. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0046` |
+| `0.0.45` | Bu Template ile çalışır. Üç rol (`editors`, `managers`, `viewers`); editör yönetici sayfalarını doğrudan düzenler ve hangi rolün hangi sayfayı göreceğini seçer (`pages.json`, uygulamanın kendi diskinde; uygulamanın ilk ve tek gelen yazma isteği, yalnızca editörden `/api/pages`’e); sadeleştirilmiş beş yönetici sayfası; indirmede PDF ve PNG için tek dosya ya da konu başına ayrı dosya. Yetki dosyasına `managers:` eklenecekse önce imaj güncellenmelidir (eski imaj bu listeyi tanımaz ve açılmaz). Çok mimarili (amd64, arm64) imajın digest’i: `sha256:bf3e3134f6f22167d4ebe5a710fb0afee01c01a33c57d3ac66a7beebddf6f59a` |
 | `0.0.44` | Bu Template ile çalışır (`managers:` listesi olmadan). Dışa aktarma konu başlıklı ve sayfalı: Özet, Dil Modelleri, Batch Modeller, LiteLLM Harcaması, GPU ve Kapasite, Genel Durum; PDF’te her konu yeni sayfada (yatay A4, başlık ve sayfa numarasıyla, kutular bölünmeden), PNG’de konu başına bir görsel. Dönemde verisi olmayan bir metrik 0 ve “bu dönemde veri yok” olarak gösterilir. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:67868ab0530007d60a14203803f6852d239c7193f669a36197e79b935b60195a` |
 | `0.0.43` | Bu Template ile çalışır. Dönemler bugünü de kapsar (önceki dönem geçen süreye ölçeklenerek karşılaştırılır); sayılar “bin, milyon, milyar” diye yazılır; dönem seçici kapsadığı tarihlerle bir blokta; yönetici özeti “Dönemsel Rapor” ve “Genel Durum” bölümlerine ayrıldı; açık sorunlar üst barda turuncu bir butonda (üzerine gelince özet, tıklayınca liste). Çok mimarili (amd64, arm64) imajın digest’i: `sha256:d194c5b352de5386dfcb66c082e8854476530fa2b23dfb97edae253049135c3a` |
 | `0.0.42` | Bu Template ile çalışır. Sayılar (istek, token, satır, harcama) zaman içinde sütun grafikle, seviyeler (GPU kullanımı) çizgiyle gösterilir. `GPU_FULL_NAME` varsayılanı `GH200`, `GPU_SHOWN_PROFILES` varsayılanı `1g.20gb,2g.20gb,4g.40gb`. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:18da84378df3e1c03306ac2e70b0216caed2e0f985f8dd9a0fb782171d862502` |
@@ -587,7 +601,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.45` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.46` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |

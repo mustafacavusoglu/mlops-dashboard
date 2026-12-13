@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import type { ExportFormat, ExportInfo } from '../lib/exportPage'
+import type { ExportFile, ExportFormat, ExportInfo } from '../lib/exportPage'
 import { TOPICS, topicOf, type TopicId } from './exportTopics'
 
 /** Elements with this class (buttons, switches) are left out of a downloaded page. */
@@ -27,6 +27,10 @@ function DownloadDialog({ page, info, onClose }: { page: HTMLElement; info: Omit
   const [format, setFormat] = useState<ExportFormat>('pdf')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [files, setFiles] = useState<ExportFile[]>([])
+  // the files' object URLs are freed when the dialog closes
+  const made = useRef<ExportFile[]>([])
+  useEffect(() => () => { for (const file of made.current) URL.revokeObjectURL(file.url) }, [])
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null
     dialog.current?.showModal()
@@ -38,9 +42,12 @@ function DownloadDialog({ page, info, onClose }: { page: HTMLElement; info: Omit
     setError('')
     try {
       // loaded on first use: the drawing library stays out of the page's own script
-      const { exportTopics } = await import('../lib/exportPage')
-      await exportTopics(page, [...chosen], format, { ...info, skip: NO_EXPORT })
-      dialog.current?.close()
+      const { download, exportTopics } = await import('../lib/exportPage')
+      for (const old of made.current) URL.revokeObjectURL(old.url)
+      made.current = await exportTopics(page, [...chosen], format, { ...info, skip: NO_EXPORT })
+      setFiles(made.current)
+      // tried at once; the links below stay for a browser that blocks a download this long after the click
+      for (const file of made.current) download(file, dialog.current ?? document.body)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Dosya oluşturulamadı.')
     } finally {
@@ -69,6 +76,10 @@ function DownloadDialog({ page, info, onClose }: { page: HTMLElement; info: Omit
         <button type="button" className="button primary" disabled={busy || !chosen.size} onClick={() => void run()}>{busy ? 'Hazırlanıyor…' : 'İndir'}</button>
         {error ? <span className="download-error" role="alert">İndirilemedi: {error}</span> : null}
       </div>
+      {files.length ? <div className="export-files" role="status">
+        <p>Hazır. İndirme başlamadıysa dosyaya tıklayın:</p>
+        <ul>{files.map((f) => <li key={f.url}><a href={f.url} download={f.name}>{f.name}</a> <span className="muted">{(f.size / 1024 / 1024).toLocaleString('tr-TR', { maximumFractionDigits: 1 })} MB</span></li>)}</ul>
+      </div> : null}
     </> : <p className="chart-empty">Bu sayfada indirilecek kart yok.</p>}
   </dialog>
 }

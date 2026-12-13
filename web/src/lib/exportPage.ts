@@ -153,18 +153,28 @@ function header(ctx: CanvasRenderingContext2D, width: number, info: ExportInfo, 
 const blobOf = (canvas: HTMLCanvasElement, type: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Görsel oluşturulamadı.'))), type, quality))
 
-/** Saves the blob under the name through a download link to a data: URL (no blob: URL, which the CSP does not list). */
-async function save(blob: Blob, name: string) {
-  const url = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('Dosya hazırlanamadı.'))
-    reader.readAsDataURL(blob)
-  })
+/** A finished file: its name and an object URL to download it from. */
+export type ExportFile = { name: string; url: string; size: number }
+
+/**
+ * Keeps a file as an object URL (a data: URL is dropped silently by Chromium
+ * browsers over 2 MB). The caller downloads it and shows a link to it as well:
+ * the drawing takes seconds, after which a browser may no longer count the
+ * click as the user's and block an automatic download.
+ */
+const fileOf = (blob: Blob, name: string): ExportFile => ({ name, url: URL.createObjectURL(blob), size: blob.size })
+
+/**
+ * Starts the download of a file. The link is put inside `host` (the open
+ * dialog): while a modal dialog is open the rest of the page is inert, and a
+ * click on a link there does nothing.
+ */
+export function download(file: ExportFile, host: HTMLElement) {
   const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  document.body.append(link)
+  link.href = file.url
+  link.download = file.name
+  link.hidden = true
+  host.append(link)
   link.click()
   link.remove()
 }
@@ -173,7 +183,7 @@ async function save(blob: Blob, name: string) {
 /** pdf: one file with every topic; pdf-each: one PDF per topic; png-one: every topic in one image; png: one image per topic. */
 export type ExportFormat = 'pdf' | 'pdf-each' | 'png-one' | 'png'
 
-export async function exportTopics(page: HTMLElement, topics: TopicId[], format: ExportFormat, info: ExportInfo, now = new Date()) {
+export async function exportTopics(page: HTMLElement, topics: TopicId[], format: ExportFormat, info: ExportInfo, now = new Date()): Promise<ExportFile[]> {
   const root = document.documentElement
   const theme = root.dataset.theme
   root.dataset.theme = 'light'
@@ -200,29 +210,25 @@ export async function exportTopics(page: HTMLElement, topics: TopicId[], format:
       ctx.drawImage(d.body, MARGIN * RATIO, (y + HEADER) * RATIO)
       y += HEADER + d.height + MARGIN
     }
-    await save(await blobOf(out, 'image/png'), fileName(info.page, 'png', now))
-    return
+    return [fileOf(await blobOf(out, 'image/png'), fileName(info.page, 'png', now))]
   }
+  const files: ExportFile[] = []
   if (format === 'png') {
-    for (const [i, d] of drawn.entries()) {
+    for (const d of drawn) {
       const out = canvas((d.width + 2 * MARGIN) * RATIO, (HEADER + d.height + MARGIN) * RATIO)
       const ctx = out.getContext('2d')!
       header(ctx, d.width + 2 * MARGIN, info, d.title, now)
       ctx.drawImage(d.body, MARGIN * RATIO, HEADER * RATIO)
-      if (i) await new Promise((resolve) => setTimeout(resolve, 400)) // one download at a time
-      await save(await blobOf(out, 'image/png'), fileName(`${info.page}-${d.topic}`, 'png', now))
+      files.push(fileOf(await blobOf(out, 'image/png'), fileName(`${info.page}-${d.topic}`, 'png', now)))
     }
-    return
+    return files
   }
 
   if (format === 'pdf-each') {
-    for (const [i, d] of drawn.entries()) {
-      if (i) await new Promise((resolve) => setTimeout(resolve, 400)) // one download at a time
-      await save(await pdfOf([d], info, now), fileName(`${info.page}-${d.topic}`, 'pdf', now))
-    }
-    return
+    for (const d of drawn) files.push(fileOf(await pdfOf([d], info, now), fileName(`${info.page}-${d.topic}`, 'pdf', now)))
+    return files
   }
-  await save(await pdfOf(drawn, info, now), fileName(info.page, 'pdf', now))
+  return [fileOf(await pdfOf(drawn, info, now), fileName(info.page, 'pdf', now))]
 }
 
 /** The topics as one PDF: every topic from a new page, as many rows of cards on a page as fit under the header. */

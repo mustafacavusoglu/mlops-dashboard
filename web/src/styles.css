@@ -803,3 +803,7 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
   color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
 .problems-alert-detail strong { color: var(--text); font-size: 13px; }
 .problems-alert-wrap:hover .problems-alert-detail, .problems-alert-wrap:focus-within .problems-alert-detail { display: flex; }
+
+.export-files { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 13px; }
+.export-files p { margin: 0 0 6px; color: var(--text-2); }
+.export-files ul { margin: 0; padding-left: 18px; }
