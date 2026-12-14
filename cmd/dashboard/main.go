@@ -135,7 +135,10 @@ func main() {
 	}
 	// a viewer gets the manager view's share of each answer, an editor all of it
 	sources.Editor = roles.Editor
-	api.Handle("/api/dashboard", dashboard.NewHandler(sources, cfg))
+	dashboardHandler := dashboard.NewHandler(sources, cfg)
+	api.Handle("/api/dashboard", dashboardHandler)
+	// what a share link reads: the viewer answers, nothing else (internal/pages)
+	shareViews := pages.Views{Dashboard: func(ctx context.Context) any { return dashboardHandler.Viewer(ctx) }}
 	// keys, teams and users of the gateway are for editors only
 	api.Handle("/api/litellm", roles.RequireEditor(litellm.NewHandler(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout)))
 	// The manager pages as editors changed them and the screens they published,
@@ -143,6 +146,7 @@ func main() {
 	// and /api/pages/screens/<id> are the only routes that accept anything but
 	// GET: editors only, same-origin only (see internal/pages).
 	pageStore := pages.Open(cfg.ReportDataDir)
+	pageStore.ShareLinks = cfg.ShareLinks
 	api.Handle("/api/pages", pageStore.Handler(roles.Role, roles.Groups, screenSource.Snapshot))
 	api.Handle("/api/pages/", pageStore.Handler(roles.Role, roles.Groups, screenSource.Snapshot))
 	// the custom metrics of the published screens a manager or viewer sees
@@ -176,6 +180,7 @@ func main() {
 				return custom
 			})
 		go insightSource.Run(ctx)
+		shareViews.Insight = func(metrics map[string]bool) any { return insightSource.Viewer(metrics) }
 		api.Handle("/api/insight", insightSource.Handler(roles.Editor, func(r *http.Request) map[string]bool {
 			shown := screenSource.ManagerMetrics(roles.Groups(r))
 			maps.Copy(shown, publishedMetrics(r))
@@ -197,21 +202,28 @@ func main() {
 		reportSource := report.NewSource(thanosClient, litellmClient, cfg.Serving, cfg.ReportTimezone, cfg.ReportDataDir)
 		go reportSource.Run(ctx)
 		api.Handle("/api/report", reportSource)
+		shareViews.Report = func() any { return reportSource.Current() }
 	}
 	if historySource != nil {
 		// minute-by-minute replica history is part of the MLOps view
 		api.Handle("/api/history", roles.RequireEditor(historySource))
 	}
 	// Every API route is behind the guard: a user in neither setting gets
-	// nothing. Only /api/me is outside, so such a user can be told why.
+	// nothing. Only /api/me is outside, so such a user can be told why, and
+	// the share links' routes (/api/share/meta, /dashboard, /insight and
+	// /report, the token in the X-Share-Token header, never in the path),
+	// which answer whoever holds a valid link (and 404 to everyone with
+	// SHARE_LINKS off); the login proxy lets only these through without login
+	// (deploy/openshift.yaml, --skip-auth-regex).
 	guarded := http.NewServeMux()
 	guarded.Handle("/api/me", roles.Me())
+	guarded.Handle("/api/share/", pageStore.Public(screenSource.Snapshot, shareViews))
 	guarded.Handle("/api/", roles.Guard(api))
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           webui.New(guarded, cfg.WebDir),
+		Handler:           webui.New(guarded, cfg.WebDir, cfg.ShareLinks, cfg.EmbedAllowedOrigins),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second, // only a page edit has a body, at most 64 KiB
+		ReadTimeout:       15 * time.Second, // only a page edit or a new share link has a body, at most 64 KiB
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,

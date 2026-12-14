@@ -79,7 +79,8 @@ Bu cluster’ın ortamındaki kayıtların `imageId` değeri ayrıca Nexus’ta 
 | Yönetici · Takımlar | Görür | Varsayılan: görür | Varsayılan: görür |
 | Ortak ekranlar (ekran dosyası) | Görür | Ekranın `groups` listesindeki gruptaysa | Ekranın `groups` listesindeki gruptaysa |
 | Yayındaki ekranlar ([Ekran Yayınlama](#ekran-yayınlama)) | Görür | “Yönetici” işaretliyse ya da ekranın gruplarından birindeyse | “İzleyici” işaretliyse ya da ekranın gruplarından birindeyse |
-| Yönetici sayfasını düzenleme, “Kim görebilir” ayarı, ekran yayınlama | Yapar | Yapamaz | Yapamaz |
+| Paylaşılan sayfa ([Paylaşım Bağlantısı](#paylaşım-bağlantısı-ve-power-bi), `SHARE_LINKS=on`) | Paylaşım bağlantısını bilen herkes görür: girişsiz, rolsüz, uygulamanın kullanıcısı olmayanlar da | Paylaşım bağlantısını bilen herkes | Paylaşım bağlantısını bilen herkes |
+| Yönetici sayfasını düzenleme, “Kim görebilir” ayarı, ekran yayınlama, paylaşım bağlantısı oluşturma ve iptal etme | Yapar | Yapamaz | Yapamaz |
 
 - **Editör her ekranı görür.** “Kim görebilir” ayarı editörü kapsamaz; bir sayfayı editörden gizlemenin yolu yoktur.
 - **“Varsayılan: görür”**, editörün bir sayfayı düzenlerken “Kim görebilir” kutularından Yönetici ya da İzleyici’yi kaldırmadığı sürece geçerlidir. Kaldırılırsa sayfa o rolün menüsünden çıkar; adresi doğrudan açan, kendi ilk sayfasına yönlendirilir. Bir rolün hiç sayfası kalmazsa o roldekiler “Size açılmış bir yönetici sayfası yok. Erişim için MLOps ekibine başvurun.” uyarısını görür.
@@ -114,6 +115,53 @@ Yönetici verisi sistemi yormaz: sunucu sabit bir sorgu listesini kendi zamanlam
 **Batch metrikleri.** Batch işlerinin kendi yayımladığı metrikler, iş başına (`model_name` etiketi, değeri namespace adıdır) okunur: `mlops_batch_input_max_id` (girdideki en büyük kimlik), `mlops_batch_current_offset` (işlenen konum), `mlops_batch_current_processed` (bu çalışmada işlenen), `mlops_batch_total_predicted_rows` (bu çalışmada tahmin edilen satır), `mlops_batch_cumulative_predicted_rows_total` (toplam tahmin edilen satır) ve `mlops_batch_job_status` (0 başarısız, 1 başarılı). Durum `min by (model_name) (...)`, diğerleri `max by (model_name) (...)` ile sorulur: aynı iş için “başarılı” diyen ikinci bir seri, gerçek bir başarısızlığı gizleyemez. Etiketi geçerli bir namespace adı olmayan satır atılır. `BATCH_METRICS_NAMESPACE` verilirse yalnızca o namespace’te (platformun batch metrik exporter’ı) toplanan seriler okunur; boşsa metrik yayımlayabilen her iş yükü başka bir namespace’in işi için rakam yazabilir.
 
 **GPU profilleri.** Kapasite sayfası GPU’yu profil başına gösterir: tam GPU (`GPU_RESOURCE_NAME`, ekranda `GPU_FULL_NAME` adıyla, ör. `GH200`) ve her MIG dilimi (`1g.20gb` gibi). Kapasite `kube_node_status_allocatable`, ayrılan `kube_pod_container_resource_requests` metriğinden (yalnızca çalışan pod’lar) okunur; her profil için namespace başına ayrılan miktar da listelenir. `GPU_SHOWN_PROFILES` verilirse yalnızca o MIG profilleri gösterilir; boşsa hepsi.
+
+## Paylaşım Bağlantısı Ve Power BI
+
+Editör bir yönetici sayfasını (ör. **Özet**) ya da yayındaki bir yönetici ekranını, uygulamaya giriş yapamayan birine de bir bağlantıyla gösterebilir; bağlantı bir Power BI panosuna da konabilir. Açık gelir (`SHARE_LINKS=on`), ama bir editör bağlantı oluşturana kadar girişsiz açılan bir şey yoktur; `SHARE_LINKS=off` kapatır.
+
+**Bağlantı neyi gösterir.** O sayfanın **izleyicinin (viewer) gördüğü** hâlini, salt okunur: sayfa başlığı, dönem bloğu, kartlar ve altta “MLOps Monitoring · paylaşılan görünüm · <saat>”. Veri, izleyiciye giden verinin aynısıdır (`/api/dashboard` için yönetici kısmı, `/api/insight` için yönetici kısmı, `/api/report`); editöre özel hiçbir alan gönderilmez. Özel metriklerden yalnızca paylaşılan sayfanın metrik kartlarındakiler gönderilir. Menü, üst bar, düzenleme, indirme ve detay sayfalarına geçiş yoktur. Sayfa, açık olduğu sürece normal görünüm gibi yenilenir.
+
+**Oluşturma.** Editör sayfada **Paylaş**’a basar, isterse bir etiket (en çok 60 karakter) ve süre seçer (**Süresiz** varsayılan; 7, 30, 90 gün ya da bir tarih, en çok 2 yıl) ve **Bağlantı oluştur**’a basar. Bağlantı (`https://<uygulama adresi>/share#<anahtar>`) ve Power BI için hazır `<iframe>` kodu **yalnızca bir kez** gösterilir: sunucu anahtarın kendisini saklamaz, kaybedilirse yenisi oluşturulur. En çok 100 bağlantı olabilir; süresi dolanlar yeni bağlantıya yer açar.
+
+**Anahtar neden `#`’ten sonra.** Adresin `#`’ten sonraki kısmı (fragment) tarayıcıda kalır, hiçbir sunucuya gönderilmez. Paylaşım sayfası anahtarı oradan okur ve veriyi sabit adreslerden (`/api/share/meta`, `/dashboard`, `/insight`, `/report`) anahtarı `X-Share-Token` başlığında göndererek ister. Böylece anahtar hiçbir istek yolunda ya da sorgusunda yer almaz ve hiçbir erişim logu (OpenShift router, oauth-proxy, uygulama) onu yazamaz. Sayfa yeniden yüklendiğinde (çerçevede de) anahtar adreste durduğu için çalışmaya devam eder.
+
+**İptal ve süre.** Aynı pencerede sayfanın bağlantıları (etiket, oluşturan, oluşturma zamanı, bitiş) listelenir; **İptal et** bağlantıyı hemen geçersiz kılar. Süresi dolan, iptal edilen ya da sayfası kalmayan (ekran yayından kaldırıldı ya da artık yönetici ekranı değil) bağlantı “Bu bağlantı geçersiz ya da süresi dolmuş.” der; sunucu bu durumların hepsine aynı `404` yanıtını verir. Yayından kaldırılan ekranın bağlantıları silinir; aynı kimlikle yeniden yayınlanan ekran eski bağlantılarla açılmaz.
+
+**Power BI panosuna koyma.**
+
+1. Özellik varsayılan olarak açıktır (`SHARE_LINKS=on`, `EMBED_ALLOWED_ORIGINS=https://app.powerbi.com`); başka bir site için `EMBED_ALLOWED_ORIGINS`’i değiştirin, kapatmak için `SHARE_LINKS=off` verin (ConfigMap’te iki anahtar; pod yeniden başlatılır).
+2. Uygulamada sayfayı açın, **Paylaş** ile bağlantı oluşturun ve `<iframe>` kodunu kopyalayın:
+
+   ```html
+   <iframe src="https://mlops-dashboard.apps.CLUSTER.DOMAIN/share#<anahtar>" width="100%" height="900" style="border:0"></iframe>
+   ```
+
+3. Power BI’da panoyu (dashboard) düzenleyin: **Kutucuk ekle** (Add tile) → **Web içeriği** (Web content) → kodu **Ekleme kodu** (Embed code) alanına yapıştırın, başlık verin, **Uygula**. Kutucuğun boyutunu sayfaya göre büyütün.
+
+Bilinmesi gerekenler:
+
+- **Bağlantıyı açan tarayıcı uygulamanın Route’una erişebilmelidir.** Power BI kutucuğu içeriği Power BI sunucusundan değil, panoyu görüntüleyen kişinin tarayıcısından yükler. Route yalnızca kurum ağından erişilebiliyorsa kutucuk da yalnızca kurum ağında (ya da VPN’de) dolar; dışarıdan bakan boş bir çerçeve görür.
+- **`EMBED_ALLOWED_ORIGINS`** paylaşım sayfasını çerçevede gösterebilecek siteleri, tam `https://alan-adı[:port]` olarak, virgülle listeler (küçük harf, yol yok, `*` yok, en çok 10). Boşsa paylaşım sayfası da hiçbir sitede çerçevelenemez (bağlantı yalnızca doğrudan açılır). Kutucuk boş kalır ve tarayıcı konsolunda `frame-ancestors` hatası görünürse, hatanın adını verdiği Power BI adresi bu listeye eklenir. Uygulamanın diğer bütün sayfaları her durumda çerçevelenemez (`frame-ancestors 'none'`, `X-Frame-Options: DENY`).
+- Bağlantının açtığı sayfada giriş istenmez; uygulamanın kullanıcısı olmayan ve OpenShift hesabı olmayan da görür. Bağlantı adresi bir parola gibidir: parola gibi saklayın, sızdıysa hemen iptal edin.
+- Anahtar hiçbir sunucuya istek yolunda gitmez (`#`’ten sonra durur, veri isteklerinde başlıktadır); router, oauth-proxy ve uygulama logları onu göremez.
+- **Power BI bağlantıyı saklar.** Web içeriği kutucuğunun ekleme kodu, anahtarıyla birlikte panonun ayarlarında durur; panoyu düzenleyebilen herkes kodu, dolayısıyla bağlantıyı görebilir. Panoyu düzenleme yetkisini sınırlı tutun; pano paylaşılırken bağlantı da paylaşılmış sayılır.
+
+**Güvenlik ekibi için.** Bu, uygulamanın girişsiz veri veren ilk ve tek yoludur. Sınırları:
+
+| Konu | Nasıl |
+|---|---|
+| Varsayılan | Açık (`SHARE_LINKS=on`), ama bir editör bağlantı oluşturana kadar girişsiz açılan hiçbir şey yoktur. `SHARE_LINKS=off`: bütün paylaşım adresleri `404` verir, arayüz **Paylaş**’ı göstermez, `/api/pages` bağlantı sunmaz. |
+| Girişsiz geçen adresler | oauth-proxy yalnızca şu üç kalıbı girişsiz geçirir: `^/share$`, `^/api/share/(meta\|dashboard\|insight\|report)$` ve uygulamanın kendi betik ve stil dosyaları `^/assets/[A-Za-z0-9_-][A-Za-z0-9._-]*$` (veri içermez; kaynak kodu zaten açıktır). İlk ikisi tam adreslerdir, içlerinde anahtar yoktur: başka bir adres eşleşemez (`deploy/install_test.go` ve `deploy/skipauth_attack_test.go` bunu sınar). `/share/<herhangi bir şey>` her zaman `404`’tür. `SHARE_LINKS=off` iken bu satırlar Template’te durur ama uygulama bu adreslere `404` verir. |
+| Anahtar | `crypto/rand` ile 32 bayt (256 bit), base64url (43 karakter). Tahmin edilemez; bu yüzden ayrıca bir istek sınırı konmadı. |
+| Saklama | Sunucu anahtarı değil yalnızca SHA-256 özetini `pages.json` içinde tutar. Editörler bağlantıyı özetin ilk 12 hanesiyle görür ve iptal eder; süresi dolanlar listelenmez ve dosyadan silinir. |
+| Loglar | Anahtar hiçbir istek yolunda ya da sorgusunda yoktur: bağlantıda `#`’ten sonra durur (tarayıcı göndermez), veri isteklerinde `X-Share-Token` başlığındadır. Router, oauth-proxy ve uygulama erişim logları yolu yazsa da anahtarı yazamaz. Ek olarak oauth-proxy istek logu kapalıdır (`--request-logging=false`) ve uygulama, bir istemcinin uydurduğu `/share/<43 karakter>` biçimini log satırlarında maskeler. |
+| Gönderilen veri | İzleyicinin (viewer) aldığının aynısı, kod olarak da aynı fonksiyonlarla üretilir; özel metriklerden yalnızca paylaşılan sayfadakiler. Kim oluşturdu, etiket, roller ve gruplar paylaşım yanıtında yoktur. |
+| Geçersiz bağlantı | Başlığı olmayan, biçimi bozuk (tam 43 karakter base64url değil; sunucu özet almadan önce denetler), bilinmeyen, süresi dolmuş, iptal edilmiş ya da sayfası kalmamış bağlantı aynı `404` yanıtını alır; yanıt hangi bağlantıların var olduğunu ele vermez. |
+| Kim oluşturur | Yalnızca editör (sunucuda denetlenir, `403`). `POST` ve `DELETE /api/pages/shares` diğer yazmalarla aynı CSRF korumalarından geçer (`X-MLOps-Monitor: 1`, `Sec-Fetch-Site`, `Origin`, JSON, 64 KiB). |
+| Denetim | Her oluşturma ve iptal pod loguna bir satır yazar: kullanıcı, bağlantı kimliği (12 hane), sayfa ve bitiş (`pages: audit: user "…" created share link 1a2b3c4d5e6f (page exec, expires never)`); anahtar yazılmaz. |
+| Başlıklar | `/share` ve `/api/share/*` `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex` alır, veri yanıtları ayrıca `Vary: X-Share-Token`; CSP aynıdır, yalnızca `frame-ancestors` `EMBED_ALLOWED_ORIGINS` olur ve `X-Frame-Options` gönderilmez (site adı alamaz). Diğer bütün adresler `frame-ancestors 'none'` ve `X-Frame-Options: DENY` alır. |
+| Kabul edilen risk | Bağlantıyı bilen herkes, iptal edilene ya da süresi dolana kadar sayfanın yönetici verisini görür; bağlantının kime iletildiği uygulamanın denetiminde değildir. Bir gruba sınırlı yayındaki ekran paylaşılırsa bu sınır bağlantı için geçerli değildir. Süreli bağlantı tercih edilmeli, kullanılmayan bağlantılar iptal edilmelidir. |
 
 ## Dönem Raporu
 
@@ -197,7 +245,7 @@ Veri, bir LiteLLM sayfası açıldığında ve “Yenile”ye basıldığında i
 
 ## Konfigürasyon
 
-Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametreleridir; Template bunları `<APP_NAME>-config` ConfigMap’ine yazar. Kodda varsayılan değer yoktur; eksik veya hatalı anahtarlar açılışta tek bir hata mesajında listelenir ve servis başlamaz. 0.0.40’ta eklenen üç anahtar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) ve 0.0.41’de eklenen iki anahtar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) isteğe bağlıdır: eski bir ConfigMap’te yoklarsa uygulama yine başlar.
+Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametreleridir; Template bunları `<APP_NAME>-config` ConfigMap’ine yazar. Kodda varsayılan değer yoktur; eksik veya hatalı anahtarlar açılışta tek bir hata mesajında listelenir ve servis başlamaz. 0.0.40’ta eklenen üç anahtar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) 0.0.41’de eklenen iki anahtar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) ve 0.0.48’de eklenen iki anahtar (`SHARE_LINKS`, `EMBED_ALLOWED_ORIGINS`) isteğe bağlıdır: eski bir ConfigMap’te yoklarsa uygulama yine başlar.
 
 | Anahtar | Açıklama |
 |---|---|
@@ -211,6 +259,8 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametr
 | `AZURE_VALUES_OTHER_BRANCHES` | İsteğe bağlı. Diğer ortamların dalları, virgülle (ör. `PROD,PROD2`); her projede okunur. Dalı ya da dosyası olmayan proje o ortamda “yok” görünür, hata sayılmaz. Dal adlarında yalnızca harf, rakam ve `._-/` bulunabilir (en çok 100 karakter, en çok 10 dal). Boşsa yalnızca `AZURE_VALUES_BRANCH` okunur. |
 | `AZURE_SCREENS_PATH` | Ortak ekran dosyasının aynı depodaki yolu. Boşsa ortak ekranlar kapalıdır; yönetici sayfalarının herkes için düzenlenebilmesi de bu dosyaya bağlıdır. |
 | `MANAGER_SHOW_PROBLEMS` | İsteğe bağlı, `on` (varsayılan; yoksa ya da boşsa da) ya da `off`; başka değer açılış hatasıdır. `off` ise Yönetici görünümünde sorun listesi, sorun sayıları ve sorun rozeti gösterilmez; MLOps görünümü değişmez. Sunucu yalnızca ayarı bildirir (`managerProblems`), gizlemeyi arayüz yapar. |
+| `SHARE_LINKS` | İsteğe bağlı, `on` (varsayılan; yoksa ya da boşsa da) ya da `off`; başka değer açılış hatasıdır. `on` ise editörler girişsiz açılan [paylaşım bağlantısı](#paylaşım-bağlantısı-ve-power-bi) oluşturabilir. `off` iken bütün paylaşım adresleri `404` verir. |
+| `EMBED_ALLOWED_ORIGINS` | İsteğe bağlı. Paylaşım sayfasını çerçevede (`<iframe>`) gösterebilecek siteler, tam origin olarak, virgülle (ör. `https://app.powerbi.com`): `https`, küçük harfli ASCII alan adı (uluslararası ad `xn--` biçiminde), port verilirse 1–65535, yol, `*` ve boşluk yok, en çok 10; uymayan değer açılış hatasıdır. Boşsa paylaşım sayfası da çerçevelenemez. Uygulamanın diğer sayfalarını etkilemez. |
 | `CUSTOM_METRICS` | `on` ise ekran dosyasındaki özel metrikler (PromQL) çalıştırılır; varsayılan kapalıdır. Açmadan önce bkz. [docs/ekranlar.md](docs/ekranlar.md#özel-metrikler). |
 | `PROJECT_REFRESH_INTERVAL` | Proje JSON’unun ve ekran dosyasının yenilenme aralığı. |
 | `NEXUS_MANIFEST_URL_TEMPLATE` | `{namespace}` ve `{imageId}` içeren manifest URL şablonu. |
@@ -254,22 +304,22 @@ CronWorkflow spec’indeki her `image:` alanı okunur. Adında CronWorkflow’un
 
 ## Salt Okunur Çalışma
 
-Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Yazdığı yalnızca kendi diskindeki iki dosyadır: [dönem raporu](#dönem-raporu) (`report.json`) ve editörlerin düzenlediği [yönetici sayfaları](#yönetici-görünümü) ile [yayınladığı ekranlar](#ekran-yayınlama) (`pages.json`); `REPORT_DATA_DIR` boşsa ikisi de yoktur. Bu dört katmanda sağlanır:
+Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Yazdığı yalnızca kendi diskindeki iki dosyadır: [dönem raporu](#dönem-raporu) (`report.json`) ve editörlerin düzenlediği [yönetici sayfaları](#yönetici-görünümü), [yayınladığı ekranlar](#ekran-yayınlama) ile oluşturduğu [paylaşım bağlantıları](#paylaşım-bağlantısı-ve-power-bi) (`pages.json`); `REPORT_DATA_DIR` boşsa ikisi de yoktur. Bu dört katmanda sağlanır:
 
 | Katman | Nasıl |
 |---|---|
 | Cluster yetkisi | ServiceAccount’un ClusterRole’ünde yalnızca `list` ve `watch` vardır ([RBAC](#rbac)); `create`, `update`, `patch`, `delete` yoktur, kod istese de API sunucusu reddeder. İkinci bağlama OpenShift’in salt okunur `cluster-monitoring-view` rolüdür. |
-| Çalışan program | Bütün HTTP ve Kubernetes istemcileri tek bir taşıyıcı üzerine kuruludur (`internal/readonly`): `GET` ve `HEAD` dışındaki her istek gönderilmeden reddedilir. Yani ileride yanlışlıkla bir yazma çağrısı eklense bile istek çıkmaz. Uygulamanın kendi API’si yalnızca `GET` kabul eder; tek istisna `PUT` ve `DELETE /api/pages/<id>` ile `/api/pages/screens/<id>`’dir (aşağıda). |
+| Çalışan program | Bütün HTTP ve Kubernetes istemcileri tek bir taşıyıcı üzerine kuruludur (`internal/readonly`): `GET` ve `HEAD` dışındaki her istek gönderilmeden reddedilir. Yani ileride yanlışlıkla bir yazma çağrısı eklense bile istek çıkmaz. Uygulamanın kendi API’si yalnızca `GET` kabul eder; tek istisna `PUT` ve `DELETE /api/pages/<id>` ile `/api/pages/screens/<id>`, `POST /api/pages/shares` ve `DELETE /api/pages/shares/<id>`’dir (aşağıda). |
 | Disk | Container’ın dosya sistemi salt okunurdur. Yazılabilir tek bağlama, yalnızca `dashboard` container’ına bağlanan `<APP_NAME>-report` PVC’sidir; program orada yalnızca `report.json` ve `pages.json` dosyalarını (ve onları yazarken bir geçici dosyayı, bozuk bir dosyayı kenara alırken `*.bad-*` dosyasını) oluşturur; dosya yazan tek yer `internal/datafile`’dır. Dosyalar diske yazılır, hiçbir sisteme gönderilmez. Bu PVC kurulumun oluşturduğu bir nesnedir; uygulama cluster’da PVC ya da başka bir nesne oluşturmaz. |
 | Kullanıcı token’ı | Giriş proxy’sinin uygulamaya ilettiği token’ın kapsamı `user:info`’dur: kullanıcının adını ve gruplarını okumaktan başka işe yaramaz. `OAUTH_SCOPE` daha geniş bir kapsamla (`user:full`) değiştirilmemelidir. |
 
-Nexus’a imaj `HEAD` ile sorulur; manifest aktarılmaz. Nexus’un bunu “son indirilme” sayıp saymadığı Nexus’a bağlıdır ([Nexus Image Kontrolü](#nexus-image-kontrolü)). `TestTheAppOnlyReads` ve `internal/readonly` testleri bu katmanları yerinde tutar: Template’e başka bir yetki, yazılabilir başka bir bağlama ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse, `internal/datafile` dışında bir dosya yazma çağrısı ya da `internal/pages` dışında `PUT`/`DELETE` yazılırsa test kırılır; her istemcinin kurucu fonksiyonla kurulduğunda da `POST` göndermediği ayrıca sınanır.
+Nexus’a imaj `HEAD` ile sorulur; manifest aktarılmaz. Nexus’un bunu “son indirilme” sayıp saymadığı Nexus’a bağlıdır ([Nexus Image Kontrolü](#nexus-image-kontrolü)). `TestTheAppOnlyReads` ve `internal/readonly` testleri bu katmanları yerinde tutar: Template’e başka bir yetki, yazılabilir başka bir bağlama ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse, `internal/datafile` dışında bir dosya yazma çağrısı ya da `internal/pages/pages.go` dışında `PUT`/`DELETE`/`POST` yazılırsa test kırılır; her istemcinin kurucu fonksiyonla kurulduğunda da `POST` göndermediği ayrıca sınanır.
 
-**Gelen tek yazma isteği.** Uygulamanın kabul ettiği `GET` dışındaki tek istek, editörün yönetici sayfasını kaydetmesi (`PUT /api/pages/<id>`) ya da varsayılana döndürmesi (`DELETE /api/pages/<id>`) ve bir ekranı yayınlaması (`PUT /api/pages/screens/<id>`) ya da yayından kaldırmasıdır (`DELETE /api/pages/screens/<id>`). Bu istekler yalnızca `pages.json` dosyasını değiştirir; cluster’a, Azure’a, Thanos’a, LiteLLM’e ya da Nexus’a hiçbir şey yazılmaz ve dışarıya giden istekler yine yalnızca `GET`/`HEAD` olabilir. Korumalar:
+**Gelen tek yazma isteği.** Uygulamanın kabul ettiği `GET` dışındaki tek istek, editörün yönetici sayfasını kaydetmesi (`PUT /api/pages/<id>`) ya da varsayılana döndürmesi (`DELETE /api/pages/<id>`) , bir ekranı yayınlaması (`PUT /api/pages/screens/<id>`) ya da yayından kaldırması (`DELETE /api/pages/screens/<id>`) ve bir paylaşım bağlantısı oluşturması (`POST /api/pages/shares`) ya da iptal etmesidir (`DELETE /api/pages/shares/<id>`). Bu istekler yalnızca `pages.json` dosyasını değiştirir; cluster’a, Azure’a, Thanos’a, LiteLLM’e ya da Nexus’a hiçbir şey yazılmaz ve dışarıya giden istekler yine yalnızca `GET`/`HEAD` olabilir. Korumalar:
 
 - Rol sunucuda denetlenir: yalnızca editör (`403` diğerlerine). Sayfa kimliği yalnızca beş hazır yönetici sayfasından biri olabilir (`404`). Yayınlanan ekran ortak ekran dosyasının kurallarıyla doğrulanır; kimliği bir sayfa adı ya da ortak dosyadaki bir ekran olamaz, en çok 50 ekran yayınlanabilir, metrik kartı yalnızca ortak dosyadaki bir metriği gösterebilir (sorgu taşıyamaz).
 - Tarayıcıdan sahte istek (CSRF) engellenir: `X-MLOps-Monitor: 1` başlığı zorunludur (başka bir site bu başlığı ön kontrol olmadan ekleyemez, uygulama da ön kontrole yanıt vermez); `Sec-Fetch-Site` varsa `same-origin`, `Origin` varsa uygulamanın kendi adresi olmalıdır (`403`).
-- `PUT` gövdesi: `Content-Type: application/json` (`415`), en çok 64 KiB (`413`), bilinmeyen alan kabul etmeyen katı JSON; kartlar ortak ekran dosyasıyla aynı kurallarla (en çok 40 kart, kart kimliği deseni, genişlik, seçenekler) ve roller yalnızca `manager`/`viewer` olarak doğrulanır (`400`).
+- `PUT` ve `POST` gövdesi: `Content-Type: application/json` (`415`), en çok 64 KiB (`413`), bilinmeyen alan kabul etmeyen katı JSON; kartlar ortak ekran dosyasıyla aynı kurallarla (en çok 40 kart, kart kimliği deseni, genişlik, seçenekler) ve roller yalnızca `manager`/`viewer` olarak doğrulanır (`400`).
 - Aynı anda tek yazma yapılır; dosya `0600` izniyle, geçici dosyaya yazılıp yerine taşınarak yazılır, en çok 256 KiB’tır. Açılışta bozuk bulunan dosya üzerine yazılmaz, `pages.json.bad-<unix zamanı>` adıyla kenara alınır.
 - Her yazma pod loguna bir denetim satırı bırakır: kullanıcı adı, sayfa, işlem ve kart sayısı (`pages: audit: user "…" saved page exec (5 widgets, roles ["manager"])`, `… published screen gpu-takibi (2 widgets, roles [], 1 groups)`); gövde yazılmaz.
 
@@ -329,13 +379,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.47 docker://registry.example.com/mlops/monitor:0.0.47
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.47
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.48 docker://registry.example.com/mlops/monitor:0.0.48
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.48
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.47 registry.example.com/mlops/monitor:0.0.47 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.48 registry.example.com/mlops/monitor:0.0.48 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.47 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.48 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -508,7 +558,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.47` | Bu Template. Editör kişisel ekranını doğrudan yayınlar (rollere ya da OpenShift gruplarına; `pages.json`); yeni sürümü açılamayıp eski sürümü hizmet veren modeller “Eski sürüm çalışıyor” olarak gösterilir; `values.yaml`’da açık dağıtımı olmayan projeler hata yerine “Dağıtım kapalı” görünür; telefonda üst bar düzeltildi. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:3eeaecea7fc0563a26e2bb1cee41ed188ba58bfda6334cb14d7e41dea362b80b` |
+| `0.0.48` | Bu Template. Editör, bir yönetici sayfası ya da yayındaki yönetici ekranı için girişsiz açılan, süreli ya da süresiz paylaşım bağlantısı oluşturur ve Power BI panosuna web içeriği kutucuğu olarak koyabilir (`SHARE_LINKS`, `EMBED_ALLOWED_ORIGINS`, varsayılan açık ama bağlantı oluşturulana kadar girişsiz açılan bir şey yok; bağlantı `/share#<anahtar>`, anahtar hiçbir istek yolunda yer almaz; oauth-proxy’ye üç `--skip-auth-regex` satırı ve `--request-logging=false`). Tüm bağlantılar MLOps görünümündeki **Paylaşım bağlantıları** sayfasında listelenir ve iptal edilir. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0048` |
+| `0.0.47` | Bu Template ile çalışır (paylaşım bağlantısı yoktur; `SHARE_LINKS`’i okumaz). Editör kişisel ekranını doğrudan yayınlar (rollere ya da OpenShift gruplarına; `pages.json`); yeni sürümü açılamayıp eski sürümü hizmet veren modeller “Eski sürüm çalışıyor” olarak gösterilir; `values.yaml`’da açık dağıtımı olmayan projeler hata yerine “Dağıtım kapalı” görünür; telefonda üst bar düzeltildi. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:3eeaecea7fc0563a26e2bb1cee41ed188ba58bfda6334cb14d7e41dea362b80b` |
 | `0.0.46` | Bu Template ile çalışır. İndirme düzeltmesi: dosya blob adresiyle iner (büyük PDF’ler de), hazır olunca pencere açık kalır ve dosya bağlantısı gösterilir; tarayıcı otomatik indirmeyi bekletirse bağlantıya tıklamak yeter. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:71974a88d90dae9d134a03a8d2547b712875316fd55ae8d4369ba8e4823d200f` |
 | `0.0.45` | Bu Template ile çalışır. Üç rol (`editors`, `managers`, `viewers`); editör yönetici sayfalarını doğrudan düzenler ve hangi rolün hangi sayfayı göreceğini seçer (`pages.json`, uygulamanın kendi diskinde; uygulamanın ilk ve tek gelen yazma isteği, yalnızca editörden `/api/pages`’e); sadeleştirilmiş beş yönetici sayfası; indirmede PDF ve PNG için tek dosya ya da konu başına ayrı dosya. Yetki dosyasına `managers:` eklenecekse önce imaj güncellenmelidir (eski imaj bu listeyi tanımaz ve açılmaz). Çok mimarili (amd64, arm64) imajın digest’i: `sha256:bf3e3134f6f22167d4ebe5a710fb0afee01c01a33c57d3ac66a7beebddf6f59a` |
 | `0.0.44` | Bu Template ile çalışır (`managers:` listesi olmadan). Dışa aktarma konu başlıklı ve sayfalı: Özet, Dil Modelleri, Batch Modeller, LiteLLM Harcaması, GPU ve Kapasite, Genel Durum; PDF’te her konu yeni sayfada (yatay A4, başlık ve sayfa numarasıyla, kutular bölünmeden), PNG’de konu başına bir görsel. Dönemde verisi olmayan bir metrik 0 ve “bu dönemde veri yok” olarak gösterilir. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:67868ab0530007d60a14203803f6852d239c7193f669a36197e79b935b60195a` |
@@ -620,7 +671,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.47` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.48` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |
@@ -637,6 +688,8 @@ Sık değiştirilen diğerleri:
 | `AZURE_SCREENS_PATH` | (boş) | Ortak ekran dosyası; boşsa ortak ekranlar kapalıdır. |
 | `CUSTOM_METRICS` | `off` | `on` ise ekran dosyasındaki özel metrikler çalışır. |
 | `MANAGER_SHOW_PROBLEMS` | `on` | `off` ise Yönetici görünümünde sorunlar (liste, sayı, rozet) gösterilmez. |
+| `SHARE_LINKS` | `on` | Editörler girişsiz açılan paylaşım bağlantısı oluşturabilir; `off` kapatır ([Paylaşım Bağlantısı Ve Power BI](#paylaşım-bağlantısı-ve-power-bi)). |
+| `EMBED_ALLOWED_ORIGINS` | `https://app.powerbi.com` | Paylaşım sayfasını çerçeveleyebilecek siteler; boşsa hiçbiri. |
 | `SESSION_DURATION` | `8h0m0s` | Oturum süresi. |
 | `COOKIE_SECRET` | her `oc process`’te üretilir | Sabit verilirse yeniden kurulumda oturumlar korunur. |
 | `OAUTH_PROXY_IMAGE` | cluster’ın `openshift/oauth-proxy:v4.4` ImageStream’i | Mirror varsa digest ile sabitleyin. |
@@ -707,11 +760,11 @@ oc delete -f deploy/access.prod.yaml
 
 ### Erişim Ve Yetki
 
-- **Giriş.** Uygulama yalnızca pod içinde `127.0.0.1` üzerinde dinler; dışarıdan tek giriş oauth-proxy’dir. Kullanıcı OpenShift hesabıyla giriş yapar.
+- **Giriş.** Uygulama yalnızca pod içinde `127.0.0.1` üzerinde dinler; dışarıdan tek giriş oauth-proxy’dir. Kullanıcı OpenShift hesabıyla giriş yapar. Tek istisna, `SHARE_LINKS=on` iken geçerli bir [paylaşım bağlantısının](#paylaşım-bağlantısı-ve-power-bi) adresleridir: girişsiz açılır ve yalnızca o sayfanın izleyici verisini verir.
 - **Yetki.** Proxy, kullanıcının OpenShift oturum token’ını uygulamaya iletir; uygulama bu token ile OpenShift’e kullanıcının kim olduğunu sorar (`users/~`) ve yanıttaki grupları yetki dosyasındaki listelerle karşılaştırır. Token’ın, proxy’nin giriş yaptırdığı kullanıcıya ait olması gerekir; başkasının token’ı kabul edilmez. Token yalnızca bu soru için kullanılır; loglanmaz ve saklanmaz. Kapsamı `user:info` olduğundan kullanıcının kimliğini okumaktan başka bir işe yaramaz. Yanıt bir dakika saklanır. OpenShift’e ulaşılamazsa kullanıcı yalnızca `*` ile herkese verilmiş olanı alır ve arayüz yeniden dener; token’ın süresi dolmuşsa arayüz yeniden giriş ister.
 - **Sunucunun viewer’a vermediği.** Yönetici (`managers`) her konuda viewer gibi işlem görür. Listelerin hiçbirinde olmayan kullanıcıya hiçbir veri ucu yanıt vermez (`403`). Viewer’a `/api/litellm` (anahtarlar, takımlar, kullanıcılar) ve `/api/history` (dakikalık replika geçmişi) kapalıdır; `/api/dashboard` yanıtından imajlar, storage adresleri, veritabanı sunucuları, işlerin deney kimliği ve satır sınırı, proje açıklamaları ve `values.yaml` kayıtları, node adları, cluster’ın ham hata metinleri, console bağlantıları ve registry adresleri çıkarılır; `/api/screens` yalnızca yöneticiler için hazırlanmış ve kullanıcının gruplarına açık ekranları, grup listesi olmadan verir; `/api/insight` özel metriklerden yalnızca o ekranlardakileri verir. Yani viewer, API’yi doğrudan çağırsa da Yönetici görünümünün gösterdiğinden fazlasını alamaz.
 - **Viewer’ın gördüğü.** Model ve iş adları, namespace’leri, ekipleri, durumları, replika ve GPU sayıları, ölçek planı, kullanım ve erişilebilirlik rakamları, modellerin endpoint adresleri, işlerin tablo adları (sunucusuz) ya da tablolarının belirsiz olduğu, projelerin hangi ortamlarda kurulu olduğu, batch metrikleri, dönem raporunun toplamları (model ve model grubu başına satır, istek, token ve harcama): Yönetici görünümünün içeriği. `viewers` listesine `*` yazmak bu bilgiyi giriş yapabilen herkese açar.
-- **Arayüz kuralı olan.** Kişisel ekranlar tarayıcıda durduğu için “ekranı yalnızca editör oluşturur” kuralı arayüz kuralıdır. Hangi yönetici sayfasının hangi rolün menüsünde görüneceği de bir düzen kuralıdır, veri sınırı değildir: sunucu `/api/pages` yanıtında sayfayı gizler, ama sayfanın kullandığı veri uçları yönetici ve viewer’a aynı veriyi verir. Sunucudaki tek yazma ucu (`PUT`/`DELETE /api/pages/<id>`) yalnızca editöre açıktır.
+- **Arayüz kuralı olan.** Kişisel ekranlar tarayıcıda durduğu için “ekranı yalnızca editör oluşturur” kuralı arayüz kuralıdır. Hangi yönetici sayfasının hangi rolün menüsünde görüneceği de bir düzen kuralıdır, veri sınırı değildir: sunucu `/api/pages` yanıtında sayfayı gizler, ama sayfanın kullandığı veri uçları yönetici ve viewer’a aynı veriyi verir. Sunucudaki yazma uçları (`/api/pages/<id>`, `/api/pages/screens/<id>`, `/api/pages/shares`) yalnızca editöre açıktır.
 - **Oturum.** `SESSION_DURATION` kadar sürer (varsayılan 8 saat); süre dolunca açık sayfanın yenilenmesi gerekir. Gruptan çıkarılan kullanıcı yetkisini en geç bir dakikada kaybeder.
 - **Ağ.** Route TLS (reencrypt) ve HSTS ile yayınlanır. NetworkPolicy pod’a yalnızca OpenShift router’dan ve yalnızca proxy portundan erişim verir. Çıkış trafiği kısıtlanmaz; isteniyorsa EgressFirewall ile API sunucusu, OAuth adresi, Azure DevOps, Nexus ve DNS’e izin verin.
 
@@ -730,9 +783,9 @@ Metrikler için ServiceAccount ayrıca OpenShift’in hazır `cluster-monitoring
 
 Kod, imaj ve kurulum bağımsız bir güvenlik incelemesinden geçirildi; bulgular, yapılan düzeltmeler, kabul edilen riskler ve her düzeltmenin testi [docs/guvenlik-incelemesi.md](docs/guvenlik-incelemesi.md) içindedir. Özet:
 
-- Giriş OpenShift OAuth ile zorunludur; erişim OpenShift gruplarıyla verilir ve LiteLLM verisi (dönem raporundaki model grubu toplamları dışında) yalnızca editörlere açıktır; uygulama salt okunurdur: dışarıya yalnızca `GET`/`HEAD` gönderebilir, `GET` dışında yalnızca editörün yönetici sayfası kaydını ve ekran yayınlamasını (`PUT`/`DELETE /api/pages/<id>` ve `/api/pages/screens/<id>`, CSRF korumalı) kabul eder ve yazdığı yalnızca kendi diskindeki iki dosyadır, `report.json` ve `pages.json` ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
+- Giriş OpenShift OAuth ile zorunludur (tek istisna, açıkça açılırsa paylaşım bağlantılarıdır: [Paylaşım Bağlantısı Ve Power BI](#paylaşım-bağlantısı-ve-power-bi)); erişim OpenShift gruplarıyla verilir ve LiteLLM verisi (dönem raporundaki model grubu toplamları dışında) yalnızca editörlere açıktır; uygulama salt okunurdur: dışarıya yalnızca `GET`/`HEAD` gönderebilir, `GET` dışında yalnızca editörün yönetici sayfası kaydını, ekran yayınlamasını ve paylaşım bağlantılarını (`PUT`/`DELETE /api/pages/<id>` ve `/api/pages/screens/<id>`, `POST`/`DELETE /api/pages/shares`, CSRF korumalı) kabul eder ve yazdığı yalnızca kendi diskindeki iki dosyadır, `report.json` ve `pages.json` ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
 - Tarayıcıdan gelen hiçbir değer bir PromQL sorgusuna, başka bir sistemin adresine ya da HTML’e ulaşmaz.
-- Her yanıtta Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY` ve `Referrer-Policy` başlıkları vardır.
+- Her yanıtta Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY` ve `Referrer-Policy` başlıkları vardır; tek fark, paylaşım adreslerinin `EMBED_ALLOWED_ORIGINS`’teki sitelerce çerçevelenebilmesidir (orada `X-Frame-Options` yoktur).
 - İmaj distroless, root olmayan kullanıcıyla ve salt okunur dosya sistemiyle çalışır; base image’lar digest ile sabitlenmiştir.
 
 ## Geliştirme

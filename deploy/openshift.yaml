@@ -28,7 +28,7 @@ parameters:
     value: mlops-dashboard
   - name: IMAGE
     description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
-    value: mustafa12/monitor:0.0.47
+    value: mustafa12/monitor:0.0.48
   - name: IMAGE_PULL_POLICY
     description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent
@@ -143,6 +143,12 @@ parameters:
   - name: BATCH_METRICS_NAMESPACE
     description: Namespace of the exporter that publishes the batch metrics (mlops_batch_*). When set, only series scraped in that namespace are read; empty reads them from any namespace, so any workload that can publish metrics can put figures on another namespace's job.
     value: ""
+  - name: SHARE_LINKS
+    description: on or off. On lets editors make share links - an address that shows one manager page, as a viewer sees it, to whoever holds it, WITHOUT login (e.g. in a Power BI dashboard). Off, every share address answers 404. Read README, Paylaşım Bağlantısı Ve Power BI. On by default; no link exists until an editor makes one.
+    value: "on"
+  - name: EMBED_ALLOWED_ORIGINS
+    description: Comma list of the exact https origins that may show a share page in a frame, e.g. https://app.powerbi.com (lower case, no path, no wildcard, at most 10). Empty - share pages cannot be framed. Every other page of the app can never be framed.
+    value: https://app.powerbi.com
   - name: REPORT_TIMEZONE
     description: IANA time zone whose calendar days the period report counts in (weekly, monthly and yearly figures), e.g. Europe/Istanbul. Empty counts UTC days. LiteLLM spend days are always UTC days.
     value: Europe/Istanbul
@@ -213,6 +219,8 @@ objects:
       LITELLM_URL: "${LITELLM_URL}"
       THANOS_URL: "${THANOS_URL}"
       REPORT_TIMEZONE: "${REPORT_TIMEZONE}"
+      SHARE_LINKS: "${SHARE_LINKS}"
+      EMBED_ALLOWED_ORIGINS: "${EMBED_ALLOWED_ORIGINS}"
       # The volume below; empty writes nothing and reports only what Thanos and LiteLLM still hold.
       REPORT_DATA_DIR: /var/lib/mlops-monitor/report
 
@@ -412,6 +420,18 @@ objects:
                 # token, which can read who the user is and nothing else.
                 - --pass-access-token=true
                 - "--scope=${OAUTH_SCOPE}"
+                # A share link's token is never in a path (it travels in the URL
+                # fragment and the X-Share-Token header), but the request log
+                # stays off: no path a client sends ends up in a log.
+                - --request-logging=false
+                # Share links: these exact paths, and only these, pass without
+                # login: the share page and its four data routes. No token in any
+                # of them. The app answers them 404 unless SHARE_LINKS is on and
+                # the X-Share-Token header holds a valid link; the assets are the
+                # app's own script and style, no data.
+                - "--skip-auth-regex=^/share$"
+                - "--skip-auth-regex=^/api/share/(meta|dashboard|insight|report)$"
+                - "--skip-auth-regex=^/assets/[A-Za-z0-9_-][A-Za-z0-9._-]*$"
               ports:
                 - name: https
                   containerPort: 8443

@@ -100,6 +100,8 @@ data:
   LITELLM_URL: "http://litellm:4000" # <-- DEĞİŞTİR
   THANOS_URL: "https://thanos-querier.openshift-monitoring.svc:9091" # <-- DEĞİŞTİR
   REPORT_TIMEZONE: "Europe/Istanbul"
+  SHARE_LINKS: "on"
+  EMBED_ALLOWED_ORIGINS: "https://app.powerbi.com"
   # The volume below; empty writes nothing and reports only what Thanos and LiteLLM still hold.
   REPORT_DATA_DIR: /var/lib/mlops-monitor/report
 
@@ -224,7 +226,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dashboard
-          image: mustafa12/monitor:0.0.47 # <-- DEĞİŞTİR
+          image: mustafa12/monitor:0.0.48 # <-- DEĞİŞTİR
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
@@ -306,6 +308,18 @@ spec:
             # token, which can read who the user is and nothing else.
             - --pass-access-token=true
             - "--scope=user:info"
+            # A share link's token is never in a path (it travels in the URL
+            # fragment and the X-Share-Token header), but the request log
+            # stays off: no path a client sends ends up in a log.
+            - --request-logging=false
+            # Share links: these exact paths, and only these, pass without
+            # login: the share page and its four data routes. No token in any
+            # of them. The app answers them 404 unless SHARE_LINKS is on and
+            # the X-Share-Token header holds a valid link; the assets are the
+            # app's own script and style, no data.
+            - "--skip-auth-regex=^/share$"
+            - "--skip-auth-regex=^/api/share/(meta|dashboard|insight|report)$"
+            - "--skip-auth-regex=^/assets/[A-Za-z0-9_-][A-Za-z0-9._-]*$"
           ports:
             - name: https
               containerPort: 8443

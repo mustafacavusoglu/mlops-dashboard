@@ -15,10 +15,10 @@ const isSettling = (data: DashboardResponse) =>
   data.cronWorkflows.some((workflow) => workflow.images.some((image) => image.status === 'checking'))
 
 /**
- * Polls /api/dashboard. Polling pauses while the tab is hidden and resumes
+ * Polls /api/dashboard (a share page: its own URL and headers). Polling pauses while the tab is hidden and resumes
  * with an immediate refresh when it becomes visible again.
  */
-export function useDashboard() {
+export function useDashboard(url = '/api/dashboard', headers?: Record<string, string>) {
   const [data, setData] = useState<DashboardResponse | null>(null)
   const [error, setError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
@@ -40,7 +40,7 @@ export function useDashboard() {
     setRefreshing(true)
     let next = RETRY_MS
     try {
-      const response = await fetchDashboard(current.signal)
+      const response = await fetchDashboard(current.signal, url, headers)
       setData(response)
       loaded.current = true
       setError('')
@@ -52,7 +52,7 @@ export function useDashboard() {
       if (controller.current === current) setRefreshing(false)
     }
     timer.current = window.setTimeout(() => void refresh(), next)
-  }, [])
+  }, [url, headers])
 
   useEffect(() => {
     void refresh()

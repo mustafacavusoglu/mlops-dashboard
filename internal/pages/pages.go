@@ -88,22 +88,15 @@ func (p Published) shownTo(role string, groups []string) bool {
 }
 
 // metrics are the custom metric ids the screen's metric cards show.
-func (p Published) metrics() []string {
-	var out []string
-	for _, w := range p.Widgets {
-		if id, ok := w.Options["metric"].(string); ok && w.Widget == "metric" {
-			out = append(out, id)
-		}
-	}
-	return out
-}
+func (p Published) metrics() []string { return metricIDs(p.Widgets) }
 
-// file is pages.json. Screens came in 0.0.47 and may be absent, so the
-// version stays 1.
+// file is pages.json. Screens came in 0.0.47 and shares (share links, by the
+// hex SHA-256 of the token) in 0.0.48; both may be absent, so the version stays 1.
 type file struct {
 	Version int                  `json:"version"`
 	Pages   map[string]Page      `json:"pages"`
 	Screens map[string]Published `json:"screens,omitempty"`
+	Shares  map[string]Share     `json:"shares,omitempty"`
 }
 
 // put is the body of PUT /api/pages/<id>; roles must be sent, [] included.
@@ -182,11 +175,25 @@ func decode(data []byte) (file, error) {
 			return f, fmt.Errorf("screen %s: %w", id, err)
 		}
 	}
+	if len(f.Shares) > maxShares {
+		return f, fmt.Errorf("at most %d share links", maxShares)
+	}
+	for key, sh := range f.Shares {
+		if !shareKey.MatchString(key) {
+			return f, errors.New("a share link is not kept under a SHA-256 in hex")
+		}
+		if err := checkShare(sh); err != nil {
+			return f, fmt.Errorf("share %s: %w", key[:shareIDLength], err)
+		}
+	}
 	if f.Pages == nil {
 		f.Pages = map[string]Page{}
 	}
 	if f.Screens == nil {
 		f.Screens = map[string]Published{}
+	}
+	if f.Shares == nil {
+		f.Shares = map[string]Share{}
 	}
 	return f, nil
 }
@@ -195,6 +202,9 @@ func decode(data []byte) (file, error) {
 type Store struct {
 	dir      string
 	editable bool // set once by Open
+	// ShareLinks turns share links on (SHARE_LINKS); set it before serving.
+	// Off, every share route answers 404 and /api/pages does not offer them.
+	ShareLinks bool
 
 	mu   sync.Mutex   // one write at a time, held across the file write
 	read sync.RWMutex // guards data only, so readers never wait for a disk write
@@ -204,15 +214,18 @@ type Store struct {
 // Open reads dir/pages.json. An empty dir turns editing off. A file that is
 // not valid is set aside as pages.json.bad-<unix> and every page starts as
 // the built-in one; a file that cannot be read or set aside turns editing off
-// until the next start, so it is never overwritten.
+// until the next start, so it is never overwritten. Expired share links are
+// dropped; the file loses them on its next write.
 func Open(dir string) *Store {
-	s := &Store{dir: dir, data: file{Version: 1, Pages: map[string]Page{}, Screens: map[string]Published{}}}
+	s := &Store{dir: dir, data: file{Version: 1, Pages: map[string]Page{}, Screens: map[string]Published{}, Shares: map[string]Share{}}}
 	if dir == "" {
 		return s
 	}
 	writable, err := datafile.Load(dir, fileName, maxFile, time.Now(), func(data []byte) error {
 		f, err := decode(data)
 		if err == nil {
+			now := time.Now()
+			maps.DeleteFunc(f.Shares, func(_ string, sh Share) bool { return sh.expired(now) })
 			s.data = f
 		}
 		return err
@@ -279,13 +292,19 @@ func (s *Store) answer(role string, groups []string) map[string]any {
 			}{page.Widgets}
 		}
 	}
-	return map[string]any{"editable": s.editable, "pages": out, "screens": s.visible(role, groups)}
+	answer := map[string]any{"editable": s.editable, "pages": out, "screens": s.visible(role, groups)}
+	if s.ShareLinks && role == access.RoleEditor {
+		answer["shareLinks"] = true // editors make the links
+	}
+	return answer
 }
 
 var (
 	errTooLarge = errors.New("too large")
 	errTooMany  = errors.New("too many screens")
 	errNotFound = errors.New("not found")
+	errNoShare  = errors.New("no such share link")
+	errShares   = errors.New("too many share links")
 )
 
 // write applies change to a copy of the data, then saves it in the file first
@@ -294,7 +313,7 @@ func (s *Store) write(change func(f *file) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur := s.snapshot()
-	next := file{Version: 1, Pages: maps.Clone(cur.Pages), Screens: maps.Clone(cur.Screens)}
+	next := file{Version: 1, Pages: maps.Clone(cur.Pages), Screens: maps.Clone(cur.Screens), Shares: maps.Clone(cur.Shares)}
 	if err := change(&next); err != nil {
 		return err
 	}
@@ -356,6 +375,10 @@ func (s *Store) Handler(role func(*http.Request) string, groups func(*http.Reque
 		id, found := strings.CutPrefix(r.URL.Path, "/api/pages/")
 		if !found {
 			http.NotFound(w, r)
+			return
+		}
+		if id == "shares" || strings.HasPrefix(id, "shares/") {
+			s.shares(w, r, role, strings.TrimPrefix(strings.TrimPrefix(id, "shares"), "/"))
 			return
 		}
 		screenID, isScreen := strings.CutPrefix(id, "screens/")
@@ -426,6 +449,10 @@ func saved(w http.ResponseWriter, what string, err error) bool {
 		fail(w, http.StatusConflict, fmt.Sprintf("En çok %d ekran yayınlanabilir.", maxPublished))
 	case errors.Is(err, errNotFound):
 		fail(w, http.StatusNotFound, "Böyle bir yayınlanmış ekran yok.")
+	case errors.Is(err, errNoShare):
+		fail(w, http.StatusNotFound, "Böyle bir paylaşım bağlantısı yok.")
+	case errors.Is(err, errShares):
+		fail(w, http.StatusConflict, fmt.Sprintf("En çok %d paylaşım bağlantısı olabilir; önce birini iptal edin.", maxShares))
 	default:
 		log.Printf("pages: write %s: %v", what, err)
 		fail(w, http.StatusInternalServerError, "Kaydedilemedi.")
@@ -502,6 +529,8 @@ func (s *Store) writeScreen(w http.ResponseWriter, r *http.Request, id string, d
 			return errNotFound
 		case screen == nil:
 			delete(f.Screens, id)
+			// its links go with it: a screen published again under the id is another screen
+			maps.DeleteFunc(f.Shares, func(_ string, sh Share) bool { return sh.Target == Target{Kind: "screen", ID: id} })
 		case !exists && len(f.Screens) >= maxPublished:
 			return errTooMany
 		default:
@@ -518,4 +547,150 @@ func (s *Store) writeScreen(w http.ResponseWriter, r *http.Request, id string, d
 	} else {
 		log.Printf("pages: audit: user %q published screen %s (%d widgets, roles %q, %d groups)", access.User(r), id, len(screen.Widgets), screen.Roles, len(screen.Groups))
 	}
+}
+
+// newShare is the body of POST /api/pages/shares.
+type newShare struct {
+	Target    Target     `json:"target"`
+	Label     string     `json:"label"`
+	ExpiresAt *time.Time `json:"expiresAt"`
+}
+
+// shares answers the editors' routes of share links: GET /api/pages/shares
+// (the list), POST /api/pages/shares (a new link, its token in the answer and
+// nowhere else) and DELETE /api/pages/shares/<id> (revoke). Writes have the
+// guards of every other write; every route is 404 when links are off.
+func (s *Store) shares(w http.ResponseWriter, r *http.Request, role func(*http.Request) string, id string) {
+	if !s.ShareLinks {
+		http.NotFound(w, r)
+		return
+	}
+	allowed := []string{http.MethodGet, http.MethodPost}
+	if id != "" {
+		allowed = []string{http.MethodDelete}
+	}
+	if !slices.Contains(allowed, r.Method) {
+		w.Header().Set("Allow", strings.Join(allowed, ", "))
+		fail(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if role(r) != access.RoleEditor {
+		fail(w, http.StatusForbidden, "Paylaşım bağlantılarını yalnızca editörler yönetebilir.")
+		return
+	}
+	if r.Method == http.MethodGet {
+		webui.WriteJSON(w, r, s.listShares(time.Now()))
+		return
+	}
+	if !sameOrigin(r) {
+		fail(w, http.StatusForbidden, "İstek uygulamanın kendi sayfasından gelmedi.")
+		return
+	}
+	if !s.editable {
+		fail(w, http.StatusConflict, "Düzenleme kapalı: rapor diski (REPORT_DATA_DIR) yok ya da okunamadı.")
+		return
+	}
+	user := access.User(r)
+	if !screens.Text(user, 0, maxUser) {
+		user = "" // it is kept in the file, whose check would refuse it
+	}
+	if r.Method == http.MethodDelete {
+		if !shareID.MatchString(id) {
+			fail(w, http.StatusNotFound, "Böyle bir paylaşım bağlantısı yok.")
+			return
+		}
+		var gone Share
+		err := s.write(func(f *file) error {
+			for key, sh := range f.Shares {
+				if key[:shareIDLength] == id {
+					gone = sh
+					delete(f.Shares, key)
+					return nil
+				}
+			}
+			return errNoShare
+		})
+		if saved(w, "share "+id, err) {
+			log.Printf("pages: audit: user %q revoked share link %s (%s %s)", user, id, gone.Target.Kind, gone.Target.ID)
+		}
+		return
+	}
+	data, ok := readBody(w, r)
+	if !ok {
+		return
+	}
+	var body newShare
+	now := time.Now().UTC().Truncate(time.Second)
+	err := screens.Strict(data, &body)
+	if err == nil {
+		err = checkTarget(body.Target)
+	}
+	if err == nil && !screens.Text(body.Label, 0, maxLabel) {
+		err = fmt.Errorf("label must be at most %d characters, without control characters", maxLabel)
+	}
+	if err == nil && body.ExpiresAt != nil && (!body.ExpiresAt.After(now) || body.ExpiresAt.After(maxLife(now))) {
+		err = errors.New("expiresAt must be in the future and at most two years away")
+	}
+	if err != nil {
+		fail(w, http.StatusBadRequest, "Bağlantı geçersiz: "+err.Error())
+		return
+	}
+	if body.ExpiresAt != nil {
+		expires := body.ExpiresAt.UTC()
+		body.ExpiresAt = &expires
+	}
+	sh := Share{Target: body.Target, Label: body.Label, CreatedBy: user, CreatedAt: now, ExpiresAt: body.ExpiresAt}
+	var token, key string
+	err = s.write(func(f *file) error {
+		if !s.shows(*f, sh.Target) {
+			return errNotFound
+		}
+		// expired links make room; they show nothing any more
+		maps.DeleteFunc(f.Shares, func(_ string, old Share) bool { return old.expired(now) })
+		if len(f.Shares) >= maxShares {
+			return errShares
+		}
+		// the short id names one link only (a clash is about 1 in 2^41 here)
+		taken := func(key string) bool {
+			for k := range f.Shares {
+				if k[:shareIDLength] == key[:shareIDLength] {
+					return true
+				}
+			}
+			return false
+		}
+		for token == "" || taken(key) {
+			token, key = newToken()
+		}
+		f.Shares[key] = sh
+		return nil
+	})
+	if errors.Is(err, errNotFound) {
+		fail(w, http.StatusNotFound, "Paylaşılacak sayfa yok ya da yönetici ekranı değil.")
+		return
+	}
+	if err != nil {
+		saved(w, "share", err)
+		return
+	}
+	expiry := "never"
+	if sh.ExpiresAt != nil {
+		expiry = sh.ExpiresAt.Format(time.RFC3339)
+	}
+	// the audit line: who, which link, of what, until when; never the token
+	log.Printf("pages: audit: user %q created share link %s (%s %s, expires %s)", user, key[:shareIDLength], sh.Target.Kind, sh.Target.ID, expiry)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]string{"id": key[:shareIDLength], "token": token, "url": "/share#" + token})
+}
+
+// shows reports whether target can be shared: a manager page, or a published
+// manager screen.
+func (s *Store) shows(f file, target Target) bool {
+	if target.Kind == "page" {
+		return true // checkTarget checked the id
+	}
+	screen, found := f.Screens[target.ID]
+	return found && screen.Audience == "manager"
 }

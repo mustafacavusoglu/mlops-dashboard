@@ -80,6 +80,14 @@ type Config struct {
 	// ManagerShowProblems lets the manager view show problems (lists, counts,
 	// badges). The UI does the hiding; the server only reports the setting.
 	ManagerShowProblems bool
+
+	// ShareLinks turns on share links: editors make links that show a manager
+	// page without login. On unless SHARE_LINKS=off; no link exists until an
+	// editor makes one.
+	ShareLinks bool
+	// EmbedAllowedOrigins are the sites (exact https origins) that may show a
+	// share page in a frame, e.g. https://app.powerbi.com. Empty: none.
+	EmbedAllowedOrigins []string
 }
 
 // ServingRules classifies KServe InferenceServices by their ServingRuntime image.
@@ -178,6 +186,23 @@ func Load() (Config, error) {
 	default:
 		e.fail("MANAGER_SHOW_PROBLEMS must be on or off, got %.20q", value)
 	}
+	switch value := strings.TrimSpace(os.Getenv("SHARE_LINKS")); value {
+	case "", "on":
+		cfg.ShareLinks = true
+	case "off":
+	default:
+		e.fail("SHARE_LINKS must be on or off, got %.20q", value)
+	}
+	// they go into the Content-Security-Policy header: an exact origin and nothing else
+	cfg.EmbedAllowedOrigins = optionalList("EMBED_ALLOWED_ORIGINS")
+	for _, origin := range cfg.EmbedAllowedOrigins {
+		if !validEmbedOrigin(origin) {
+			e.fail("EMBED_ALLOWED_ORIGINS takes exact origins such as https://app.powerbi.com (https, lower case, no path, no wildcard), got %.110q", origin)
+		}
+	}
+	if len(cfg.EmbedAllowedOrigins) > maxEmbedOrigins {
+		e.fail("EMBED_ALLOWED_ORIGINS names at most %d origins", maxEmbedOrigins)
+	}
 	if (cfg.LiteLLMURL == "") != (cfg.LiteLLMMasterKey == "") {
 		e.fail("LITELLM_URL and LITELLM_MASTER_KEY must be set together")
 	}
@@ -259,9 +284,19 @@ var (
 	// a MIG profile as NVIDIA names it: 1g.20gb, 1c.3g.20gb, 1g.10gb+me (which
 	// kube-state-metrics turns into 1g_10gb_me, read back as 1g.10gb.me)
 	migProfile = regexp.MustCompile(`^([0-9]{1,2}c\.)?[0-9]{1,2}g\.[0-9]{1,4}gb([.+][a-z]{1,10})?$`)
+	// embedOrigin is an https origin: lower-case DNS labels and an optional port, nothing else.
+	embedOrigin = regexp.MustCompile(`^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[1-9][0-9]{0,4})?$`)
 	// namespaceName is a Kubernetes namespace: a DNS label.
 	namespaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
+
+// validEmbedOrigin: an https origin of ASCII DNS labels (an IDN as xn--) and,
+// optionally, a port from 1 to 65535.
+func validEmbedOrigin(origin string) bool {
+	_, port, hasPort := strings.Cut(strings.TrimPrefix(origin, "https://"), ":")
+	n, err := strconv.Atoi(port)
+	return embedOrigin.MatchString(origin) && (!hasPort || err == nil && n <= 65535)
+}
 
 // ValidMIGProfile reports whether name can be a MIG profile name such as
 // 1g.20gb: the rule for GPU_SHOWN_PROFILES, and for a profile name taken
@@ -271,6 +306,8 @@ func ValidMIGProfile(name string) bool { return migProfile.MatchString(name) }
 const (
 	maxBranches = 10
 	maxProfiles = 32
+	// maxEmbedOrigins bounds EMBED_ALLOWED_ORIGINS
+	maxEmbedOrigins = 10
 )
 
 // optionalList is a comma list that may be missing: a key added after a

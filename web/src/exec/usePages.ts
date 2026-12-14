@@ -1,19 +1,40 @@
 import { useCallback, useEffect, useState } from 'react'
 import { readPageSettings, WRITE_HEADERS, type PageSettings, type PublishedScreen } from './pageSettings'
 import type { ManagerPage, ScreenWidget } from './validate'
+import { readShares, TOKEN_PATTERN, type ShareLink, type sharePayload } from './share'
 
-/** Why a write failed, in Turkish; undefined when it worked. `path` is "<page>" or "screens/<id>". */
-async function write(method: 'PUT' | 'DELETE', path: string, body?: unknown): Promise<string | undefined> {
+/** A request to /api/pages/<path>: the answer's JSON (if any), or why it failed, in Turkish. */
+async function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<{ error?: string; data?: unknown }> {
   try {
-    const response = await fetch(`/api/pages/${path}`, { method, headers: WRITE_HEADERS, body: body === undefined ? undefined : JSON.stringify(body) })
-    if (response.ok) return undefined
-    const text = (await response.text()).slice(0, 300)
+    const response = await fetch(`/api/pages/${path}`, { method, headers: method === 'GET' ? { Accept: 'application/json' } : WRITE_HEADERS, body: body === undefined ? undefined : JSON.stringify(body) })
+    const text = (await response.text()).slice(0, response.ok ? undefined : 300)
+    if (response.ok) {
+      try { return { data: text ? JSON.parse(text) : undefined } } catch { return { error: 'sunucunun yanıtı JSON değil' } }
+    }
     let message = text
     try { message = String((JSON.parse(text) as { error?: unknown }).error ?? text) } catch { /* plain text */ }
-    return message || `HTTP ${response.status}`
+    return { error: message || `HTTP ${response.status}` }
   } catch {
-    return 'sunucuya ulaşılamadı'
+    return { error: 'sunucuya ulaşılamadı' }
   }
+}
+
+/** Why a write failed, in Turkish; undefined when it worked. `path` is "<page>" or "screens/<id>". */
+const write = async (method: 'PUT' | 'DELETE', path: string, body?: unknown) => (await request(method, path, body)).error
+
+/** The editor's share links (/api/pages/shares): list, create (the token comes back once), revoke. */
+export const shares = {
+  list: async (): Promise<{ links?: ShareLink[]; error?: string }> => {
+    const { data, error } = await request('GET', 'shares')
+    return error ? { error } : { links: readShares(data) }
+  },
+  /** The new link's token, only when it has the exact token shape; the dialog builds the link from it. */
+  create: async (body: NonNullable<ReturnType<typeof sharePayload>['body']>): Promise<{ token?: string; error?: string }> => {
+    const { data, error } = await request('POST', 'shares', body)
+    const token = typeof data === 'object' && data !== null ? (data as { token?: unknown }).token : undefined
+    return error ? { error } : typeof token === 'string' && TOKEN_PATTERN.test(token) ? { token } : { error: 'sunucu bağlantıyı vermedi' }
+  },
+  revoke: (id: string) => write('DELETE', `shares/${encodeURIComponent(id)}`),
 }
 
 /**

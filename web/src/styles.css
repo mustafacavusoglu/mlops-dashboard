@@ -813,3 +813,18 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .export-files { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 13px; }
 .export-files p { margin: 0 0 6px; color: var(--text-2); }
 .export-files ul { margin: 0; padding-left: 18px; }
+
+/* Share links: the bare page a link opens (no menu, no top bar) and the editor's "Paylaş" dialog */
+.share-page { display: flex; flex-direction: column; gap: 16px; max-width: 1600px; margin: 0 auto; padding: 20px 28px 24px; }
+.share-head h1 { font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
+.share-head p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.share-foot { padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+@media (max-width: 720px) { .share-page { padding: 14px 14px 18px; } }
+.share-dialog { width: min(720px, calc(100vw - 32px)); }
+.share-copy { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 10px; }
+.share-copy label { flex: 1; display: flex; flex-direction: column; gap: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+.share-copy .code-area { margin: 0; resize: none; word-break: break-all; }
+.share-result > p { margin: 0 0 6px; font-size: 12.5px; }
+.share-list-title { margin: 18px 0 8px; font-size: 14px; }
+.share-result .text-button { padding: 0; }
+.link-cell { height: auto; padding: 0; text-align: left; white-space: normal; }

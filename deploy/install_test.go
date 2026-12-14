@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -211,14 +212,106 @@ func TestInstallExampleMatchesTheTemplate(t *testing.T) {
 	}
 }
 
+// skipAuth are the only addresses the login proxy lets through without
+// login: the share page, its four data routes and the app's script and style
+// (internal/pages, internal/webui). Exact paths: a share link's token is in
+// the URL fragment and the X-Share-Token header, never in a path.
+var skipAuth = []string{
+	`^/share$`,
+	`^/api/share/(meta|dashboard|insight|report)$`,
+	`^/assets/[A-Za-z0-9_-][A-Za-z0-9._-]*$`,
+}
+
+func TestOnlyShareLinksPassTheLoginProxyWithoutLogin(t *testing.T) {
+	template, err := os.ReadFile("openshift.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Objects []struct {
+			Kind string `json:"kind"`
+			Spec struct {
+				Template struct {
+					Spec struct {
+						Containers []struct {
+							Name string   `json:"name"`
+							Args []string `json:"args"`
+						} `json:"containers"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
+		} `json:"objects"`
+	}
+	if err := yaml.Unmarshal(template, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	var skipped []string
+	proxies := 0
+	for _, object := range parsed.Objects {
+		for _, container := range object.Spec.Template.Spec.Containers {
+			if container.Name == "oauth-proxy" {
+				proxies++
+				// oauth-proxy 4.4 logs every request path; none holds a token, but a made-up one may
+				if !slices.Contains(container.Args, "--request-logging=false") {
+					t.Error("oauth-proxy: --request-logging=false is missing; it would log every request path")
+				}
+			}
+			for _, arg := range container.Args {
+				regex, isSkip := strings.CutPrefix(arg, "--skip-auth-regex=")
+				switch {
+				case isSkip && container.Name == "oauth-proxy":
+					skipped = append(skipped, regex)
+				// any other way to let a request through without login
+				case strings.Contains(arg, "skip-auth") || strings.Contains(arg, "bypass-auth") || strings.Contains(arg, "skip-jwt") ||
+					strings.Contains(arg, "openshift-delegate") || strings.Contains(arg, "htpasswd"):
+					t.Errorf("%s: %q lets requests in another way", container.Name, arg)
+				}
+			}
+		}
+	}
+	if proxies != 1 || strings.Join(skipped, "\n") != strings.Join(skipAuth, "\n") {
+		t.Fatalf("%d proxies; skipped without login:\n%s\nwant exactly:\n%s", proxies, strings.Join(skipped, "\n"), strings.Join(skipAuth, "\n"))
+	}
+	token := strings.Repeat("aZ0_-", 8) + "abc"
+	pass := []string{"/share", "/api/share/meta", "/api/share/dashboard", "/api/share/insight", "/api/share/report",
+		"/assets/index-D6scyW2l.js", "/assets/index-DFt-9oa8.css", "/assets/index-D6scyW2l.js.gz"}
+	block := []string{"/", "/exec", "/api/me", "/api/pages", "/api/pages/shares", "/api/dashboard", "/api/insight", "/api/report", "/api/litellm", "/healthz",
+		// no token in a path: the old /share/<token> and /api/share/<token>[/part] forms, and anything after /share/
+		"/share/", "/share/" + token, "/share/" + token[:42], "/share/" + token + "/", "/share/x", "/share/" + token + "/../../api/dashboard",
+		"/api/share/" + token, "/api/share/" + token + "/dashboard", "/api/share/" + token + "/insight", "/api/share/" + token + "/report",
+		// the exact share paths and nothing longer, shorter or different in case
+		"/share?x", "/share#" + token, "/share?t=" + token, "/sharex", "/Share", "/SHARE", "/share.html", "//share", "/x/share",
+		"/api/share", "/api/share/", "/api/share/meta/", "/api/share/meta/x", "/api/share/metax", "/api/share/Meta", "/api/share/pages",
+		"/api/share/dashboard/", "/api/share/dashboard/../../dashboard", "/api/share/meta/../../../api/pages", "/api/share/meta?x", "/api/sharex/meta",
+		"/assets/", "/assets/..", "/assets/../api/dashboard", "/assets/.hidden", "/assets/a/b.js", "/x/assets/a.js"}
+	matches := func(path string) bool {
+		for _, regex := range skipped {
+			if regexp.MustCompile(regex).MatchString(path) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, path := range pass {
+		if !matches(path) {
+			t.Errorf("%s needs login: the share page cannot load", path)
+		}
+	}
+	for _, path := range block {
+		if matches(path) {
+			t.Errorf("%s passes the login proxy without login", path)
+		}
+	}
+}
+
 // The app only reads: it changes nothing in the cluster or in any system it
 // talks to (Azure Repos, Nexus, Thanos, LiteLLM). Its writes are two files on
 // its own volume: the period report (report.json) and the manager pages
-// editors changed and the screens they published (pages.json). The only
-// requests it accepts other than GET are PUT and DELETE on /api/pages/<id>
-// and /api/pages/screens/<id>, from editors, which change pages.json and
-// nothing else. Four things make that so, and this test holds
-// them in place:
+// editors changed, the screens they published and the share links they made
+// (pages.json). The only requests it accepts other than GET are PUT and
+// DELETE on /api/pages/<id> and /api/pages/screens/<id>, and POST and DELETE
+// on /api/pages/shares, from editors, which change pages.json and nothing
+// else. Four things make that so, and this test holds them in place:
 //
 //   - the ClusterRole grants nothing but list and watch;
 //   - every mount is read-only but the report volume, which only the
@@ -258,7 +351,8 @@ func TestTheAppOnlyReads(t *testing.T) {
 				Template struct {
 					Spec struct {
 						Containers []struct {
-							Name         string `json:"name"`
+							Name         string   `json:"name"`
+							Args         []string `json:"args"`
 							VolumeMounts []struct {
 								Name      string `json:"name"`
 								MountPath string `json:"mountPath"`
@@ -352,7 +446,7 @@ func TestTheAppOnlyReads(t *testing.T) {
 	// (never sent: internal/pages makes no client) there and nowhere else
 	allowed := map[string]*regexp.Regexp{
 		"../internal/datafile/datafile.go": regexp.MustCompile(`^os\.(CreateTemp|Rename|Remove)\($`),
-		"../internal/pages/pages.go":       regexp.MustCompile(`^http\.Method(Put|Delete)$`),
+		"../internal/pages/pages.go":       regexp.MustCompile(`^http\.Method(Put|Delete|Post)$`),
 	}
 	allowedUsed := map[string]int{}
 	// whoever makes a client makes it on the read-only transport

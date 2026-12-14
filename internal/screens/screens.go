@@ -270,6 +270,9 @@ func CheckWidgets(widgets []Widget) error {
 	return nil
 }
 
+// Text is text, for the labels of share links (internal/pages).
+func Text(s string, min, max int) bool { return text(s, min, max) }
+
 // text accepts printable text of min to max characters: no control characters,
 // which have no use in a title and can forge log lines.
 func text(s string, min, max int) bool {

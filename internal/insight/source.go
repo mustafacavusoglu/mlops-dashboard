@@ -698,22 +698,30 @@ func (s *Source) Handler(editor func(*http.Request) bool, managerMetrics func(*h
 		if !webui.GetOnly(w, r) {
 			return
 		}
-		snap := s.Snapshot(time.Now().UTC())
 		if editor != nil && !editor(r) {
-			snap.Health.Error = ""
-			shown := managerMetrics(r)
-			custom := make(map[string]CustomResult, len(shown))
-			for id, result := range snap.Custom {
-				if !shown[id] {
-					continue
-				}
-				if result.Error != "" {
-					result.Error = "okunamadı"
-				}
-				custom[id] = result
-			}
-			snap.Custom = custom
+			webui.WriteJSON(w, r, s.Viewer(managerMetrics(r)))
+			return
 		}
-		webui.WriteJSON(w, r, snap)
+		webui.WriteJSON(w, r, s.Snapshot(time.Now().UTC()))
 	})
+}
+
+// Viewer is what a viewer gets: no error text from Thanos, and of the custom
+// metrics only those in shown, with "okunamadı" for a failed one. A share
+// link (internal/pages) answers with it, shown being its screen's metrics.
+func (s *Source) Viewer(shown map[string]bool) Snapshot {
+	snap := s.Snapshot(time.Now().UTC())
+	snap.Health.Error = ""
+	custom := make(map[string]CustomResult, len(shown))
+	for id, result := range snap.Custom {
+		if !shown[id] {
+			continue
+		}
+		if result.Error != "" {
+			result.Error = "okunamadı"
+		}
+		custom[id] = result
+	}
+	snap.Custom = custom
+	return snap
 }

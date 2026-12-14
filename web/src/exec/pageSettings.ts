@@ -13,7 +13,11 @@ export const PAGE_ROLE_LABEL: Record<PageRole, string> = { manager: 'Yönetici',
 export type PageSetting = { widgets?: ScreenWidget[]; roles?: PageRole[] }
 /** A screen an editor published (/api/pages/screens/<id>); roles and groups are sent to editors only. */
 export type PublishedScreen = Screen & { roles?: PageRole[] }
-export type PageSettings = { editable: boolean; pages: Partial<Record<ManagerPage, PageSetting>>; screens: PublishedScreen[] }
+export type PageSettings = {
+  editable: boolean; pages: Partial<Record<ManagerPage, PageSetting>>; screens: PublishedScreen[]
+  /** The server makes share links (SHARE_LINKS=on): the editor gets "Paylaş". Absent: off. */
+  shareLinks?: true
+}
 /** As many published screens as the shared file may hold (the server's limit). */
 export const MAX_PUBLISHED = 50
 
@@ -46,7 +50,7 @@ export function readPageSettings(body: unknown): PageSettings {
     const roles = isRecord(item) ? cleanRoles(item.roles) : undefined
     return [roles?.length ? { ...screen, roles } : screen]
   })
-  return { editable: raw.editable === true, pages, screens }
+  return { editable: raw.editable === true, pages, screens, ...(raw.shareLinks === true ? { shareLinks: true as const } : {}) }
 }
 
 /**

@@ -237,3 +237,49 @@ func TestReportKeysAreOptionalAndValidated(t *testing.T) {
 		}
 	}
 }
+
+// Share links (0.0.48) are on unless SHARE_LINKS=off; the embedding origins
+// go into a CSP header, so only exact https origins pass.
+func TestShareKeysAreOptionalAndStrict(t *testing.T) {
+	setEnv(t, map[string]string{"SHARE_LINKS": "", "EMBED_ALLOWED_ORIGINS": ""})
+	cfg, err := Load()
+	if err != nil || !cfg.ShareLinks || cfg.EmbedAllowedOrigins != nil {
+		t.Fatalf("without the keys: %v %q, %v", cfg.ShareLinks, cfg.EmbedAllowedOrigins, err)
+	}
+	setEnv(t, map[string]string{"SHARE_LINKS": "off"})
+	if cfg, err = Load(); err != nil || cfg.ShareLinks {
+		t.Fatalf("off: %v, %v", cfg.ShareLinks, err)
+	}
+	setEnv(t, map[string]string{"SHARE_LINKS": "on", "EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com, https://bi.example.test:65535, https://xn--bak-iua.example.test"})
+	cfg, err = Load()
+	if err != nil || !cfg.ShareLinks || strings.Join(cfg.EmbedAllowedOrigins, " ") != "https://app.powerbi.com https://bi.example.test:65535 https://xn--bak-iua.example.test" {
+		t.Fatalf("with the keys: %v %q, %v", cfg.ShareLinks, cfg.EmbedAllowedOrigins, err)
+	}
+	for _, bad := range []map[string]string{
+		{"SHARE_LINKS": "yes"},
+		{"EMBED_ALLOWED_ORIGINS": "http://app.powerbi.com"},
+		{"EMBED_ALLOWED_ORIGINS": "https://*.powerbi.com"},
+		{"EMBED_ALLOWED_ORIGINS": "*"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com/"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com/groups"},
+		{"EMBED_ALLOWED_ORIGINS": "https://App.PowerBI.com"},
+		{"EMBED_ALLOWED_ORIGINS": "https://user@app.powerbi.com"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com; script-src *"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com 'self'"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com?x=1"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com:0"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com:00"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com:65536"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com:99999"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbi.com:"},
+		{"EMBED_ALLOWED_ORIGINS": "https://bıçak.example.test"},
+		{"EMBED_ALLOWED_ORIGINS": "https://app.powerbі.com"}, // Cyrillic і
+		{"EMBED_ALLOWED_ORIGINS": "'none'"},
+		{"EMBED_ALLOWED_ORIGINS": strings.Repeat("https://a.example.test,", 11)},
+	} {
+		setEnv(t, bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

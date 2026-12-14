@@ -22,7 +22,7 @@ func TestServesPrecompressedAssetsAndSPAFallback(t *testing.T) {
 	write("index.html", "<html></html>")
 	write("assets/app-123.js", "plain")
 	write("assets/app-123.js.gz", "zipped")
-	handler := New(http.NotFoundHandler(), dir)
+	handler := New(http.NotFoundHandler(), dir, false, nil)
 
 	get := func(path, encoding string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

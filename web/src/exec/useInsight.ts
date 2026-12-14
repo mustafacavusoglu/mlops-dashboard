@@ -3,13 +3,14 @@ import type { Insight } from './types'
 import { readHealth } from './useScreens'
 
 const POLL_MS = 60_000 // the server reads Thanos once a minute; asking more often returns the same
+const ACCEPT = { Accept: 'application/json' }
 const RETRY_MS = 10_000
 
 /**
- * Polls /api/insight while a manager page is open. `off` means the server has
+ * Polls /api/insight (a share page: its own URL and headers) while a manager page is open. `off` means the server has
  * no Thanos (THANOS_URL empty): the pages then show what the cluster alone tells.
  */
-export function useInsight(active: boolean) {
+export function useInsight(active: boolean, url = '/api/insight', headers: Record<string, string> = ACCEPT) {
   const [state, setState] = useState<{ data?: Insight; off?: boolean; error?: string }>({})
   useEffect(() => {
     if (!active) return
@@ -22,7 +23,7 @@ export function useInsight(active: boolean) {
       try {
         // the first load always runs; later ones skip a hidden tab
         if (!loaded || !document.hidden) {
-          const response = await fetch('/api/insight', { headers: { Accept: 'application/json' }, signal: abort.signal })
+          const response = await fetch(url, { headers, signal: abort.signal })
           if (response.status === 404) { setState({ off: true }); again = false }
           else if (!response.ok) throw new Error(`Insight API HTTP ${response.status}`)
           else { const data = await response.json() as Insight; setState({ data: { ...data, health: readHealth(data?.health) } }); loaded = true }
@@ -36,6 +37,6 @@ export function useInsight(active: boolean) {
     }
     void load()
     return () => { abort.abort(); window.clearTimeout(timer) }
-  }, [active])
+  }, [active, url, headers])
   return state
 }

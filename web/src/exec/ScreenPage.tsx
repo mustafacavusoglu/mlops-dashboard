@@ -11,9 +11,11 @@ import { BUILTIN_SCREENS, KIND_LABEL, PERSONAL_PREFIX, type ScreenKind } from '.
 import { PAGE_ROLE_LABEL, PAGE_ROLES, pagePayload, publishPayload, rolesOf, type PageRole, type PublishedScreen } from './pageSettings'
 import type { Pages } from './usePages'
 import { ScreenView } from './ScreenView'
+import { ShareDialog } from './ShareDialog'
+import type { ShareTarget } from './share'
 import type { Screens } from './useScreens'
-import { AUDIENCES, freeScreenId, LIMITS, validateScreen, type Audience, type ManagerPage, type Screen } from './validate'
-import type { WidgetContext } from './widget'
+import { AUDIENCES, freeScreenId, LIMITS, validateScreen, type Audience, type ManagerPage, type Screen, type ScreenWidget } from './validate'
+import type { MetricDef, WidgetContext } from './widget'
 import { managerProblemsOn } from './figures'
 import { applyPageFilters, PAGE_FILTERS } from './pageFilters'
 import { filtersOf, findWidget } from './widgets'
@@ -171,6 +173,33 @@ export type ScreenData = {
 }
 
 /**
+ * What a screen's widgets read: the data narrowed to the screen's namespaces and
+ * its page filters. A manager screen (not while editing: `widgets` undefined)
+ * gets one filter bar with the filters its cards understand.
+ */
+export function useWidgetContext({ data, fixed, audience, widgets, filter, metrics, navigate }: {
+  data: ScreenData; fixed?: string[]; audience: Audience; widgets?: ScreenWidget[]; filter: string; metrics: MetricDef[]; navigate: Navigate
+}) {
+  const filterKeys = useMemo(() => (audience === 'manager' && widgets ? [...new Set(widgets.flatMap((item) => filtersOf(item.widget)))] : []), [audience, widgets])
+  return useMemo(() => {
+    const { dashboard, namespace } = data
+    const baseScope = fixed?.length ? (name: string) => fixed.includes(name) : (name: string) => namespace === ALL_NAMESPACES || name === namespace
+    const scoped = <T extends { namespace: string }>(items: T[]) => items.filter((item) => baseScope(item.namespace))
+    const problems = audience !== 'manager' || managerProblemsOn(dashboard)
+    const wholeName = data.insight?.gpu.profiles?.find((p) => p.whole)?.profile
+    const page = applyPageFilters(filterKeys, decodeSelection(filter, PAGE_FILTERS), {
+      models: scoped(dashboard.models), cronWorkflows: scoped(dashboard.cronWorkflows), projects: scoped(dashboard.projects), insight: data.insight, inScope: baseScope,
+    }, problems, wholeName)
+    const ctx: WidgetContext = {
+      ...data, insight: page.insight, inScope: page.inScope, scoped: !!fixed?.length || namespace !== ALL_NAMESPACES || !!Object.keys(page.sel).length, metrics, navigate,
+      models: page.models, cronWorkflows: page.cronWorkflows, projects: page.projects,
+      now: Date.parse(dashboard.generatedAt), problems, filter, pageSelection: page.sel, gpuName: wholeName,
+    }
+    return { ctx, bar: { views: page.views, sel: page.sel } }
+  }, [data, fixed, metrics, navigate, audience, filter, filterKeys])
+}
+
+/**
  * One screen with its bar: what kind it is, and what can be done with it.
  * `filter === 'edit'` in the route is edit mode. An editor edits a manager page
  * in place: its widgets and who sees it are saved on the server (/api/pages).
@@ -193,25 +222,8 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
   const fixed = (editing ? draft : screen).namespaces
   const audience = (editing ? draft : screen).audience
   const shownWidgets = (editing ? draft : screen).widgets
-  // a manager screen (not while editing) gets one filter bar with the filters its cards understand
-  const filterKeys = useMemo(() => (audience === 'manager' && !editing ? [...new Set(shownWidgets.flatMap((item) => filtersOf(item.widget)))] : []), [audience, editing, shownWidgets])
-  const { ctx, bar } = useMemo(() => {
-    const { dashboard, namespace } = data
-    const baseScope = fixed?.length ? (name: string) => fixed.includes(name) : (name: string) => namespace === ALL_NAMESPACES || name === namespace
-    const scoped = <T extends { namespace: string }>(items: T[]) => items.filter((item) => baseScope(item.namespace))
-    const problems = audience !== 'manager' || managerProblemsOn(dashboard)
-    const wholeName = data.insight?.gpu.profiles?.find((p) => p.whole)?.profile
-    const page = applyPageFilters(filterKeys, decodeSelection(filter, PAGE_FILTERS), {
-      models: scoped(dashboard.models), cronWorkflows: scoped(dashboard.cronWorkflows), projects: scoped(dashboard.projects), insight: data.insight, inScope: baseScope,
-    }, problems, wholeName)
-    const ctx: WidgetContext = {
-      ...data, insight: page.insight, inScope: page.inScope, scoped: !!fixed?.length || namespace !== ALL_NAMESPACES || !!Object.keys(page.sel).length, metrics: screens.shared.metrics, navigate,
-      models: page.models, cronWorkflows: page.cronWorkflows, projects: page.projects,
-      now: Date.parse(dashboard.generatedAt), problems, filter, pageSelection: page.sel, gpuName: wholeName,
-    }
-    return { ctx, bar: { views: page.views, sel: page.sel } }
-  }, [data, fixed, screens.shared.metrics, navigate, audience, filter, filterKeys])
-  const [dialog, setDialog] = useState<'catalog' | 'export' | 'publish' | null>(null)
+  const { ctx, bar } = useWidgetContext({ data, fixed, audience, widgets: editing ? undefined : shownWidgets, filter, metrics: screens.shared.metrics, navigate })
+  const [dialog, setDialog] = useState<'catalog' | 'export' | 'publish' | 'share' | null>(null)
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   // entering edit mode (or opening another screen) starts from what is saved
@@ -278,6 +290,9 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
   // why a page cannot be edited here; empty when it can
   const editOff = !pages.settings ? 'sunucu sayfa ayarlarını vermedi' : !pages.settings.editable ? 'rapor diski yok (REPORT_DATA_DIR tanımlı değil)' : ''
   const seenBy = rolesOf(setting).map((role) => PAGE_ROLE_LABEL[role])
+  // a manager page or published manager screen can be opened by a link without a login (SHARE_LINKS=on)
+  const shareTarget: ShareTarget | undefined = !canEdit || editing || !pages.settings?.shareLinks || screen.audience !== 'manager' ? undefined
+    : managerPage ? { kind: 'page', id: managerPage } : published ? { kind: 'screen', id: published.id } : undefined
   // who sees a published screen, for the editor
   const publishedTo = published ? [...(published.roles ?? []).map((role) => PAGE_ROLE_LABEL[role]), ...(published.groups ?? []).map((group) => `${group} grubu`)] : []
 
@@ -325,6 +340,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
             <button type="button" className="text-button danger" onClick={remove}>Sil</button>
           </> : null}
         </>}
+        {shareTarget ? <button type="button" className="button" onClick={() => setDialog('share')}>Paylaş</button> : null}
         {!editing && audience === 'manager' ? <Download target={pageRef} info={{ title: screen.title, period, page: screen.id }} /> : null}
       </span>
     </div>
@@ -350,6 +366,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
     {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
       onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}
     {dialog === 'publish' ? <PublishDialog screen={screen} onPublish={publish} onClose={() => setDialog(null)} /> : null}
+    {dialog === 'share' && shareTarget ? <ShareDialog target={shareTarget} title={screen.title} onClose={() => setDialog(null)} /> : null}
     {dialog === 'export' ? <ExportDialog screen={screen} sharedOn={screens.shared.enabled} onClose={() => setDialog(null)} /> : null}
   </div>
 }

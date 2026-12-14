@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import type { ReportResponse } from './report'
 
 const POLL_MS = 5 * 60_000 // the server refreshes the report every 15 minutes
+const ACCEPT = { Accept: 'application/json' }
 const RETRY_MS = 30_000
 
 /**
- * Polls /api/report while a page that shows it is open. `off` means the server
+ * Polls /api/report (a share page: its own URL and headers) while a page that shows it is open. `off` means the server
  * has neither Thanos nor LiteLLM (404): the report cards are left out.
  */
-export function useReport(active: boolean) {
+export function useReport(active: boolean, url = '/api/report', headers: Record<string, string> = ACCEPT) {
   const [state, setState] = useState<{ data?: ReportResponse; off?: boolean; error?: string }>({})
   useEffect(() => {
     if (!active) return
@@ -20,7 +21,7 @@ export function useReport(active: boolean) {
       let wait = POLL_MS
       try {
         if (!loaded || !document.hidden) {
-          const response = await fetch('/api/report', { headers: { Accept: 'application/json' }, signal: abort.signal })
+          const response = await fetch(url, { headers, signal: abort.signal })
           if (response.status === 404) { setState({ off: true }); again = false }
           else if (!response.ok) throw new Error(`Report API HTTP ${response.status}`)
           else { setState({ data: readReport(await response.json()) }); loaded = true }
@@ -34,7 +35,7 @@ export function useReport(active: boolean) {
     }
     void load()
     return () => { abort.abort(); window.clearTimeout(timer) }
-  }, [active])
+  }, [active, url, headers])
   return state
 }
 

@@ -266,8 +266,12 @@ func (s *Source) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !webui.GetOnly(w, r) {
 		return
 	}
-	webui.WriteJSON(w, r, s.cachedResponse(time.Now()))
+	webui.WriteJSON(w, r, s.Current())
 }
+
+// Current is the answer of /api/report, the same for every role; a share link
+// (internal/pages) answers with it too.
+func (s *Source) Current() Response { return s.cachedResponse(time.Now()) }
 
 // cacheTTL is how long one built response answers every request, so a client
 // looping on /api/report cannot make the server rebuild it each time.

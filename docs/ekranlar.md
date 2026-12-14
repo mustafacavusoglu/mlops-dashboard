@@ -254,6 +254,22 @@ Kartlar sayfadaki genişlikleriyle, açık temada ve iki kat çözünürlükte �
 
 Dönem kartlarında: raporun başka günlerde verisi olan bir ölçümün seçilen dönemde hiç verisi yoksa (ör. ayda bir çalışan batch işi, haftalık dönemde) kart **0** ve “bu dönemde tahmin yok” / “bu dönemde veri yok” gösterir; “kaynak bağlı değil” yalnız ölçüm raporun hiçbir yerinde yoksa yazılır. Ortalama olan GPU kartları bu durumda 0 yerine “–” gösterir.
 
+## Paylaşım Bağlantıları
+
+`SHARE_LINKS=on` ise editör, bir yönetici sayfasında ya da yayınlanmış bir yönetici ekranında **Paylaş** düğmesini görür (kapalıyken düğme yoktur). Açılan pencerede:
+
+- **Etiket** (isteğe bağlı, en çok 60 karakter) ve **Süre**: Süresiz (varsayılan), 7 gün, 30 gün, 90 gün ya da **Tarih seç** (seçilen günün sonuna kadar, en çok iki yıl).
+- **Bağlantı oluştur** tam bağlantıyı ve gömme kodunu (`<iframe src="…" width="100%" height="900" style="border:0"></iframe>`) kopyalama düğmeleriyle gösterir. Bağlantı **bir kez** gösterilir; sunucu yalnız özetini saklar, kaybedilen bağlantı yeniden gösterilemez, yenisi oluşturulur.
+- Altta bu sayfanın bağlantıları listelenir (etiket, oluşturan, oluşturulma, bitiş); **İptal et** onaydan sonra bağlantıyı hemen geçersiz kılar.
+
+`/share#<token>` bağlantısı giriş istemez ve sayfayı bir **izleyicinin** gördüğü gibi gösterir: başlık, dönem seçici, kartlar ve altta “MLOps Monitoring · paylaşılan görünüm · <veri zamanı>”. Menü, üst çubuk, düzenleme ve **İndir** yoktur; ayrıntı sayfasına götüren tıklamalar bir şey yapmaz. Dönem ve filtre seçimi yalnız o pencerede kalır. Veriler normal görünüm gibi yenilenir ve yalnız `/api/share/meta`, `/dashboard`, `/insight` ve `/report` adreslerinden, anahtar `X-Share-Token` başlığında gönderilerek okunur; anahtar hiçbir istek adresinde yer almaz. Açık temayla açılır; `?theme=dark` koyu temayı seçer. Bilinmeyen, süresi dolmuş ya da iptal edilmiş bağlantı (açık sayfada da sıradaki yenilemede) yalnız “Bu bağlantı geçersiz ya da süresi dolmuş.” yazar.
+
+Power BI’da **Web içeriği** kutucuğuna gömme kodu yapıştırılır. Sayfanın çerçeve içinde açılması için Power BI’ın adresi `EMBED_ALLOWED_ORIGINS` içinde olmalıdır (ör. `https://app.powerbi.com`); boşsa paylaşılan sayfa hiçbir sitede çerçeve içinde açılmaz.
+
+**Paylaşım bağlantıları** sayfası (MLOps görünümü, Ekranlar menüsü; yalnız editör, `SHARE_LINKS=on` değilse menüde yoktur) tüm bağlantıları tek tabloda listeler: sayfa/ekran (tıklayınca açılır), etiket, oluşturan, oluşturulma, bitiş (“Süresiz” olabilir) ve durum (“Etkin” ya da “Süresi doldu”). En yeni üstte; etiket, sayfa ve oluşturana göre aranır. **İptal et** onaydan sonra bağlantıyı geçersiz kılar. Bağlantının kendisi hiçbir yerde gösterilmez.
+
+Demo sunucusu (`npm run dev`) bağlantıları bellekte tutar, açılışta üç örnek bağlantı (biri süresi dolmuş) koyar; `DEMO_SHARE=off` paylaşımı kapatır.
+
 ## Kart Kataloğu
 
 Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenShift, her zaman açık), **Thanos** (`THANOS_URL` gerekir), **LiteLLM** (`LITELLM_URL` gerekir), **Dönem raporu** (ikisinden biri yeter). Kaynağı kapalı olan kartlar ekranda gizlenir ve ekranın altında kaç kartın gösterilmediği yazar.

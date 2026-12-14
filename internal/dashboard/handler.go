@@ -77,6 +77,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	webui.WriteJSON(w, r, h.current(r.Context(), h.sources.Editor == nil || h.sources.Editor(r)))
 }
 
+// Viewer is the snapshot a viewer gets (forViewer), from the same cache as
+// /api/dashboard; a share link (internal/pages) answers with it.
+func (h *Handler) Viewer(ctx context.Context) model.DashboardResponse { return h.current(ctx, false) }
+
 // current returns the snapshot for an editor or for a viewer, building a new
 // one when the last is older than snapshotTTL. Requests that arrive while one
 // is being built wait for it.

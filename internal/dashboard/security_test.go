@@ -4,6 +4,7 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -125,6 +126,10 @@ func TestViewerGetsTheManagerShareOnly(t *testing.T) {
 		"llama-predictor-00001", "llama-predictor-00002", `"revision":"7d9f8b6c5"`,
 	}
 	editor, viewer := get("editor"), get("viewer")
+	// a share link (internal/pages) answers with Viewer: exactly the viewer's answer
+	if share, err := json.Marshal(api.Viewer(context.Background())); err != nil || string(share)+"\n" != viewer {
+		t.Errorf("Viewer differs from the viewer's answer (%v):\n%s\n%s", err, share, viewer)
+	}
 	for role, body := range map[string]string{"editor": editor, "viewer": viewer} {
 		if !strings.Contains(body, `"name":"belirsiz"`) || !strings.Contains(body, `"tablesUnclear":true`) || strings.Contains(body, `"table":"BIR"`) {
 			t.Errorf("%s: an unclear job is not marked as such: %s", role, body)

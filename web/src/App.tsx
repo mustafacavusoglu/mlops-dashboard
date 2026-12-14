@@ -27,6 +27,7 @@ import { Batch } from './pages/Batch'
 import { Models } from './pages/Models'
 import { Overview } from './pages/Overview'
 import { Projects } from './pages/Projects'
+import { Shares } from './pages/Shares'
 import { isLitellmPage, LITELLM_TEXT, LitellmApp } from './litellm/LitellmApp'
 import { useLitellm } from './litellm/useLitellm'
 
@@ -40,6 +41,7 @@ const PAGE_TEXT: Partial<Record<Page, { title: string; subtitle: string }>> = {
   custom: { title: 'Custom Serve', subtitle: 'vLLM veya Triton dışında bir runtime kullanan InferenceService’ler ve pod’ları' },
   projects: { title: 'Projeler', subtitle: 'Proje JSON’undaki projeler ve cluster’da bulunan kaynakları' },
   batch: { title: 'Batch modelleri', subtitle: 'Argo CronWorkflow’lar, son çalışmalar ve Nexus image kontrolü' },
+  shares: { title: 'Paylaşım bağlantıları', subtitle: 'Giriş yapmadan açılan bağlantıların listesi ve iptali' },
   ...LITELLM_TEXT,
 }
 /** One empty list, so the menu is not rebuilt on every render before /api/pages answers. */
@@ -178,8 +180,10 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
       { group: gw, page: 'litellm-teams', label: 'Takımlar', icon: 'team', count: lists?.teams.length },
       { group: gw, page: 'litellm-users', label: 'Kullanıcılar', icon: 'users', count: lists?.users.length },
       ...own('Ekranlar'),
+      // editor-only; the server makes share links only with SHARE_LINKS=on
+      ...(pages.settings?.shareLinks ? [{ group: 'Ekranlar', page: 'shares', label: 'Paylaşım bağlantıları', icon: 'external' } satisfies NavItem] : []),
     ]
-  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, publishedScreens, personalScreens, editor, visible, data])
+  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, publishedScreens, personalScreens, editor, visible, data, pages.settings?.shareLinks])
 
   const goTo = (item: NavItem) => {
     navigate({ page: item.page, screen: item.screen ?? '' })
@@ -191,7 +195,7 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
   return <ConsoleContext.Provider value={data?.console ?? { url: '', refs: {} }}><div className="layout">
     <Sidebar items={navItems} page={page} screen={screen} sources={data?.sources} insight={usesInsight ? insight.data?.health : undefined} open={menuOpen} onNavigate={goTo} onClose={() => setMenuOpen(false)} />
     <div className="main">
-      <Topbar {...text} alert={execMode && data && managerProblemsOn(data) ? <ProblemsAlert models={data.models} cronWorkflows={data.cronWorkflows} navigate={navigate} /> : undefined} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
+      <Topbar {...text} alert={execMode && data && managerProblemsOn(data) ? <ProblemsAlert models={data.models} cronWorkflows={data.cronWorkflows} navigate={navigate} /> : undefined} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || page === 'shares' || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
         generatedAt={litellmPage ? lite.data?.generatedAt : data?.generatedAt} refreshing={litellmPage ? lite.loading : refreshing}
         onRefresh={() => void (litellmPage ? lite.refresh() : refresh())}
         theme={theme} onTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')} onMenu={() => setMenuOpen(true)} />
@@ -219,6 +223,7 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
           : newScreen ? <NewScreen audience={execMode ? 'manager' : 'mlops'} screens={screens} navigate={navigate} />
           : page === 'screen' && !screensLoaded ? <div className="loading">Ekran yükleniyor…</div>
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>
+          : page === 'shares' ? <Shares published={publishedScreens} navigate={navigate} />
           : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} filter={filter} report={report} />
           : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} insight={insight.data} item={item} />
           : page === 'projects' ? <Projects projects={projects} models={models} cronWorkflows={cronWorkflows} namespace={namespace} filter={filter} navigate={navigate} item={item} />
