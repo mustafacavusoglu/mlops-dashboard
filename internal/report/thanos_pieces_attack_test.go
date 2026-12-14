@@ -82,9 +82,10 @@ func TestThanosPiecesCoverEveryDayOnceAcrossDST(t *testing.T) {
 				t.Errorf("%s: a day outside the window: %s", tc.zone, key)
 			}
 		}
-		// the load: 5 figures × 4 pieces + 5 instant queries on every refresh
-		if rangeQueries.Load() != 20 || instantQueries.Load() != 5 || total != 25 {
-			t.Errorf("%s: %d range + %d instant queries (total %d), want 20 + 5", tc.zone, rangeQueries.Load(), instantQueries.Load(), total)
+		// the load: 5 figures × 4 pieces + 5 instant queries on every refresh, and
+		// since 0.0.50 one more instant query: the rows' level before the first day
+		if rangeQueries.Load() != 20 || instantQueries.Load() != 6 || total != 26 {
+			t.Errorf("%s: %d range + %d instant queries (total %d), want 20 + 6", tc.zone, rangeQueries.Load(), instantQueries.Load(), total)
 		}
 	}
 }
@@ -107,8 +108,8 @@ func TestASlowThanosIsCutByTheContext(t *testing.T) {
 	cancel()
 	select {
 	case failed := <-done:
-		if failed != 25 {
-			t.Errorf("failed = %d, want every one of 25", failed)
+		if failed != 26 { // 25 before 0.0.50, which added the rows' seed query
+			t.Errorf("failed = %d, want every one of 26", failed)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("a cancelled refresh kept waiting on Thanos")

@@ -79,7 +79,8 @@ func TestPeriodsCompareOnlyWithFullData(t *testing.T) {
 
 // Days are Istanbul calendar days: the range query's points fall on Istanbul
 // midnights (21:00 UTC) and each stands for the day before it; today is the
-// increase since Istanbul midnight.
+// increase since Istanbul midnight. Rows are levels (0.0.50): a day's rows are
+// its level less the one before, the first day's against the 31-day seed.
 func TestThanosDaysAlignToTheLocalCalendar(t *testing.T) {
 	location := istanbul(t)
 	now := time.Date(2026, 12, 11, 10, 30, 0, 0, location)
@@ -116,8 +117,16 @@ func TestThanosDaysAlignToTheLocalCalendar(t *testing.T) {
 					points = append(points, fmt.Sprintf(`[%d,"%s"]`, at, p[1]))
 				}
 			}
-			fmt.Fprintf(w, `{"data":{"result":[{"metric":{%s},"values":[%s]},{"metric":{"model_name":"Bad Name"},"values":[[%d,"9"]]}]}}`,
+			fmt.Fprintf(w, `{"data":{"result":[{"metric":{%s},"values":[%s]},{"metric":{"model_name":"Bad\nName"},"values":[[%d,"9"]]}]}}`,
 				labels, strings.Join(points, ","), end)
+			return
+		}
+		if strings.Contains(query, "[31d]") {
+			// the rows' level before the first day: 0.0.50 adds this query
+			if q.Get("time") != strconv.FormatInt(time.Date(2026, 10, 11, 0, 0, 0, 0, location).Unix(), 10) || !strings.Contains(query, "max_over_time(mlops_batch") {
+				t.Errorf("seed query %v", q)
+			}
+			fmt.Fprintf(w, `{"data":{"result":[{"metric":{%s},"value":[%d,"1"]}]}}`, labels, now.Unix())
 			return
 		}
 		if !strings.Contains(query, "[37800s]") && !(gpu && strings.Contains(query, "[37800s:5m]")) {
@@ -128,7 +137,7 @@ func TestThanosDaysAlignToTheLocalCalendar(t *testing.T) {
 	defer server.Close()
 
 	days, failed, total := readThanos(context.Background(), thanos.New(server.URL, time.Second), config.ServingRules{GPUResourceName: "nvidia.com/gpu"}, now)
-	if failed != 0 || total != 25 {
+	if failed != 0 || total != 26 {
 		t.Fatalf("failed %d of %d", failed, total)
 	}
 	// every metric's pieces cover the 61 closed days, back to back, without overlap;
@@ -143,10 +152,13 @@ func TestThanosDaysAlignToTheLocalCalendar(t *testing.T) {
 			}
 		}
 	}
-	for day, want := range map[string]float64{"2026-12-09": 3, "2026-12-10": 5, "2026-12-11": 2} {
+	// levels 1 (seed), 3, 5, then 2 today: a reset, so today's rows are 2
+	for day, want := range map[string]float64{"2026-12-09": 2, "2026-12-10": 2, "2026-12-11": 2} {
 		if got := days[day][Rows]["ornek-skor"]; got != want {
 			t.Errorf("%s rows = %v, want %v", day, got, want)
 		}
+	}
+	for day, want := range map[string]float64{"2026-12-09": 3, "2026-12-10": 5, "2026-12-11": 2} {
 		if got := days[day][Requests]["metin-analiz/sohbet/model-a"]; got != want {
 			t.Errorf("%s requests = %v, want %v", day, got, want)
 		}

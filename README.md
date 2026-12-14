@@ -187,18 +187,25 @@ Yönetici görünümü ve MLOps özeti son 7, 14 ve 30 günün (bugün dahil, ş
 
 | Rakam | Kaynak | Model adı |
 |---|---|---|
-| Tahmin edilen satır (`rows`) | Thanos: `increase(mlops_batch_cumulative_predicted_rows_total[1d])`, `model_name` başına (`BATCH_METRICS_NAMESPACE` verilirse yalnızca oradaki seriler) | Batch işinin namespace’i |
+| Tahmin edilen satır (`rows`) | Thanos: `mlops_batch_cumulative_predicted_rows_total` sayacının gün sonundaki düzeyi ile bir önceki düzeyin farkı, `model_name` başına (`BATCH_METRICS_NAMESPACE` verilirse yalnızca oradaki seriler; aşağıya bakın) | Batch işinin `model_name` etiketi (çoğunlukla namespace’i; namespace adı olmayan, ör. büyük harfli ya da alt çizgili ad da sayılır ve düz metin gösterilir) |
 | LLM isteği (`requests`) | Thanos: `increase(vllm:request_success_total[1d])` | `namespace/workload/model`, Kullanım sayfasındaki satır adıyla aynı |
 | LLM token (`tokens`) | Thanos: `vllm:prompt_tokens_total` + `vllm:generation_tokens_total` artışı | Aynı |
 | LiteLLM harcaması (`spend`, USD), ağ geçidi isteği ve token’ı (`gatewayRequests`, `gatewayTokens`) | LiteLLM: `GET /user/daily/activity` | LiteLLM model grubu |
 | GPU kullanımı (`gpuUtilization`, 0-100) | Thanos: `avg(DCGM_FI_DEV_GPU_UTIL)`’in gün içindeki ortalaması (5 dakikalık örneklerle) | Yok, cluster geneli |
 | GPU tahsisi (`gpuAllocation`, 0-100) | Thanos: çalışan pod’ların istediği tam GPU’ların (`GPU_RESOURCE_NAME`) node’lardaki ayrılabilir GPU’lara oranının gün içindeki ortalaması; Kapasite sayfasıyla aynı ifadeler, MIG dilimleri dahil değildir | Yok, cluster geneli |
 
-**Nasıl okunur.** Sunucu 15 dakikada bir son 62 günü okur ve sayfaları bellekten yanıtlar. Gün, `REPORT_TIMEZONE` saat dilimindeki takvim günüdür: Thanos’a her metrik için bir aralık sorgusu (adım 24 saat, noktalar yerel gece yarılarında; D+1 gece yarısındaki nokta D gününün artışıdır) ve bugün için gece yarısından beri geçen süreyi kapsayan bir anlık sorgu gönderilir. LiteLLM’in günleri UTC günüdür ve olduğu gibi kullanılır: harcama günü, Türkiye saatiyle 03:00’te başlar.
+**Nasıl okunur.** Sunucu 15 dakikada bir son 62 günü okur ve sayfaları bellekten yanıtlar. Gün, `REPORT_TIMEZONE` saat dilimindeki takvim günüdür: Thanos’a her metrik için bir aralık sorgusu (adım 24 saat, noktalar yerel gece yarılarında; D+1 gece yarısındaki nokta D gününün artışıdır, satırlarda D gününün düzeyidir) ve bugün için gece yarısından beri geçen süreyi kapsayan bir anlık sorgu gönderilir. LiteLLM’in günleri UTC günüdür ve olduğu gibi kullanılır: harcama günü, Türkiye saatiyle 03:00’te başlar.
 
 **GPU rakamları ortalamadır.** `gpuUtilization` ve `gpuAllocation` toplanmaz: günün değeri o günün ortalamasıdır, bir dönemin ya da ayın değeri verisi olan günlerin ortalamasıdır. Ay kaydı ortalamayla birlikte kaç günün ortalaması olduğunu da tutar (yanıtta `averageDays`); yıl, ayların gün sayısıyla ağırlıklı ortalamasıdır. Kapanmış bir günün GPU ortalaması bir kez yazıldıktan sonra değişmez, yalnızca bugünün değeri her okumada yenilenir: yeniden okunan bir günün kaç örneğe dayandığı bilinemez. Uygulama bir günün sonunda kapalıysa o günün değeri son okunan kısmi ortalamada kalır.
 
-**Varsayımlar.** Satır sayısı, batch işinin `mlops_batch_cumulative_predicted_rows_total` sayacının artışıdır; sayaç sıfırlanırsa `increase()` bunu düzeltir. vLLM sayaçları için de aynısı geçerlidir. Bir metrik Thanos’ta hiç yoksa o rakam yanıtta yer almaz ve arayüz onu göstermez. Önceki dönemle karşılaştırma, yalnızca o metriğin verisi önceki dönemin ilk gününe kadar uzanıyorsa yapılır (yarım dönem tam dönemle karşılaştırılmaz).
+**Satırlar düzey farkıyla hesaplanır.** Batch işleri metriği yalnızca çalışırken yayımlar ve her çalışma yeni bir seridir (pod, instance). `increase(...[1d])` yalnızca günün içindeki örnekler arasındaki artışı görür: önceki çalışmanın son değerinden bu çalışmanın ilk değerine olan sıçrama kaybolur, tek örnekli gün sıfır okunur; günlük artışların toplamı `increase(...[7d])`’nin çok altında kalıyordu. Bu yüzden her iş için günlük düzey okunur: aralık sorgusu `max by (model_name) (max_over_time(mlops_batch_cumulative_predicted_rows_total[1d]))` (bugün için son ızgara noktasından beri), ilk günden önceki düzey için bir kez `[31d]` ile aynı ifade. Uygulama günleri sırayla dolaşıp her işin son düzeyini taşır: günün satırı = günün düzeyi − önceki düzey; düzey düşmüşse sayaç sıfırlanmıştır ve günün düzeyinin tamamı o günündür; daha önce hiç görülmemiş iş yenidir, düzeyinin tamamı sayılır (31 günden uzun susan bir iş döndüğünde yeni sayılır). Kapanmış bir günün rakamı okumadan okumaya değişmez. Bir günü Observe’da denetlemek için o günün sonunda (`time` = ertesi gece yarısı) şunu çalıştırın (`BATCH_METRICS_NAMESPACE` verilmişse metriğe `{namespace="..."}` seçicisini ekleyin); sıfırlama yoksa uygulamanın toplamına eşittir:
+
+```promql
+sum(max by (model_name) (max_over_time(mlops_batch_cumulative_predicted_rows_total[31d])))
+  - sum(max by (model_name) (max_over_time(mlops_batch_cumulative_predicted_rows_total[31d] offset 1d)))
+```
+
+**Varsayımlar.** vLLM istek ve token rakamları sayaç artışıdır; sayaç sıfırlanırsa `increase()` bunu düzeltir. Bir metrik Thanos’ta hiç yoksa o rakam yanıtta yer almaz ve arayüz onu göstermez. Önceki dönemle karşılaştırma, yalnızca o metriğin verisi önceki dönemin ilk gününe kadar uzanıyorsa yapılır (yarım dönem tam dönemle karşılaştırılmaz).
 
 **Aylar nasıl tutulur.** `REPORT_DATA_DIR` verilmişse uygulama kendi diskine (`<APP_NAME>-report` PVC) tek bir dosya yazar: `report.json`. Dosyada bu ay ile önceki iki ayın günlük rakamları ve daha eski ayların toplamları (en çok 36 ay) durur. Bir ay bu üç aylık pencereden çıkınca günleri toplanıp o ayın kaydına dönüşür. Kaynakların hâlâ tuttuğu bir gün her okumada yeniden yazılır; artık tutmadığı gün dosyadaki hâliyle kalır. Thanos rakamları (satır, istek, token) kapanmış bir günde yalnızca büyüyebilir: Thanos’un saklama süresinin sonuna gelen bir gün, örneklerinin bir kısmı silindiği için küçük okunur ve dosyadaki tam rakamın yerine geçmemelidir. LiteLLM rakamları her okumada olduğu gibi yazılır. Böylece Thanos yalnızca birkaç hafta saklasa da aylık ve yıllık rakamlar birikir. Yıl, aylarının toplamıdır (toplamayı arayüz yapar).
 
@@ -397,13 +404,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.49 docker://registry.example.com/mlops/monitor:0.0.49
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.49
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.50 docker://registry.example.com/mlops/monitor:0.0.50
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.50
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.49 registry.example.com/mlops/monitor:0.0.49 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.50 registry.example.com/mlops/monitor:0.0.50 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.49 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.50 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -576,7 +583,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.49` | Bu Template. Paylaşım bağlantısı birden çok sayfa gösterebilir ve `<APP_NAME>-share` Secret’ı (bir kez elle oluşturulur) varsa sonradan yeniden gösterilebilir; `EMBED_ALLOWED_ORIGINS` alt alan adı için `*.` kabul eder. **Geri dönüş:** 0.0.49 `pages.json`’a yeni alanlar yazar; 0.0.48 bunları tanımaz, dosyayı geçersiz sayıp `pages.json.bad-<unix zamanı>` adıyla kenara alır ve bütün sayfalar, yayınlar ve bağlantılar boş başlar. Dosya silinmez: geri dönüşten sonra rapor diskindeki `pages.json.bad-<unix zamanı>` yeniden `pages.json` yapılarak geri yüklenir; 0.0.48 yeni alanları yine reddedeceği için bu, 0.0.49’a yeniden geçince yapılır. Bunu istemeyen 0.0.49’da kalır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:0618bb5661bcae6bff2fe1964bf39d3d0283b8c8cb4ac5372d2c1f7ec0e3a7c6` |
+| `0.0.50` | Bu Template. Dönem raporunda “Tahmin edilen satır” artık birikmiş sayacın günlük seviye farkından hesaplanır (seyrek çalışan batch işlerinde günlük `increase()` eksik sayıyordu); namespace biçiminde olmayan `model_name` değerleri de sayılır. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0050` |
+| `0.0.49` | Bu Template ile çalışır (batch satırlarını eksik sayar). Paylaşım bağlantısı birden çok sayfa gösterebilir ve `<APP_NAME>-share` Secret’ı (bir kez elle oluşturulur) varsa sonradan yeniden gösterilebilir; `EMBED_ALLOWED_ORIGINS` alt alan adı için `*.` kabul eder. **Geri dönüş:** 0.0.49 `pages.json`’a yeni alanlar yazar; 0.0.48 bunları tanımaz, dosyayı geçersiz sayıp `pages.json.bad-<unix zamanı>` adıyla kenara alır ve bütün sayfalar, yayınlar ve bağlantılar boş başlar. Dosya silinmez: geri dönüşten sonra rapor diskindeki `pages.json.bad-<unix zamanı>` yeniden `pages.json` yapılarak geri yüklenir; 0.0.48 yeni alanları yine reddedeceği için bu, 0.0.49’a yeniden geçince yapılır. Bunu istemeyen 0.0.49’da kalır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:0618bb5661bcae6bff2fe1964bf39d3d0283b8c8cb4ac5372d2c1f7ec0e3a7c6` |
 | `0.0.48` | Bu Template ile çalışır (çok sayfalı bağlantı ve bağlantıyı yeniden gösterme yoktur). Editör, bir yönetici sayfası ya da yayındaki yönetici ekranı için girişsiz açılan, süreli ya da süresiz paylaşım bağlantısı oluşturur ve Power BI panosuna web içeriği kutucuğu olarak koyabilir (`SHARE_LINKS`, `EMBED_ALLOWED_ORIGINS`, varsayılan açık ama bağlantı oluşturulana kadar girişsiz açılan bir şey yok; bağlantı `/share#<anahtar>`, anahtar hiçbir istek yolunda yer almaz; oauth-proxy’ye üç `--skip-auth-regex` satırı ve `--request-logging=false`). Tüm bağlantılar MLOps görünümündeki **Paylaşım bağlantıları** sayfasında listelenir ve iptal edilir. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:67394b85d606ce0875712b3947cd4ae41180cb0efa70f75ae676c61056a072cb` |
 | `0.0.47` | Bu Template ile çalışır (paylaşım bağlantısı yoktur; `SHARE_LINKS`’i okumaz). Editör kişisel ekranını doğrudan yayınlar (rollere ya da OpenShift gruplarına; `pages.json`); yeni sürümü açılamayıp eski sürümü hizmet veren modeller “Eski sürüm çalışıyor” olarak gösterilir; `values.yaml`’da açık dağıtımı olmayan projeler hata yerine “Dağıtım kapalı” görünür; telefonda üst bar düzeltildi. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:3eeaecea7fc0563a26e2bb1cee41ed188ba58bfda6334cb14d7e41dea362b80b` |
 | `0.0.46` | Bu Template ile çalışır. İndirme düzeltmesi: dosya blob adresiyle iner (büyük PDF’ler de), hazır olunca pencere açık kalır ve dosya bağlantısı gösterilir; tarayıcı otomatik indirmeyi bekletirse bağlantıya tıklamak yeter. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:71974a88d90dae9d134a03a8d2547b712875316fd55ae8d4369ba8e4823d200f` |
@@ -696,7 +704,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.49` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.50` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |
