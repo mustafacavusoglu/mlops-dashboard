@@ -19,7 +19,7 @@ import { useInsight } from './exec/useInsight'
 import { useReport } from './exec/useReport'
 import { useScreens } from './exec/useScreens'
 import { usePages } from './exec/usePages'
-import { visiblePages } from './exec/pageSettings'
+import { visiblePages, type PublishedScreen } from './exec/pageSettings'
 import type { IconName } from './components/Icon'
 import type { ManagerPage } from './exec/validate'
 import { findWidget } from './exec/widgets'
@@ -42,6 +42,8 @@ const PAGE_TEXT: Partial<Record<Page, { title: string; subtitle: string }>> = {
   batch: { title: 'Batch modelleri', subtitle: 'Argo CronWorkflow’lar, son çalışmalar ve Nexus image kontrolü' },
   ...LITELLM_TEXT,
 }
+/** One empty list, so the menu is not rebuilt on every render before /api/pages answers. */
+const NO_SCREENS: PublishedScreen[] = []
 const NEW_SCREEN = { title: 'Yeni ekran', subtitle: 'Kendi ekranınızı kurun ya da hazır bir ekranı içe aktarın' }
 const MISSING_SCREEN = { title: 'Ekran bulunamadı', subtitle: '' }
 /** The manager pages in the menu. */
@@ -96,14 +98,17 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
   const pages = usePages()
   // a manager or viewer is listed the pages /api/pages sent them; page visibility is no data boundary
   const visible = useMemo(() => visiblePages(role, pages.settings), [role, pages.settings])
-  const current = resolveScreen(page, screen, sharedScreens, personalScreens, pages.settings?.pages)
+  // screens editors published from the app; the server sends a manager or viewer only those meant for them
+  const publishedScreens = pages.settings?.screens ?? NO_SCREENS
+  const current = resolveScreen(page, screen, sharedScreens, personalScreens, pages.settings?.pages, publishedScreens)
+  const screensLoaded = !!screens.shared.loaded && pages.loaded
   const screenPage = page === 'screen' || !!current
   const newScreen = editor && page === 'screen' && !screen
   const mode = !editor ? 'exec' : current ? (current.screen.audience === 'manager' ? 'exec' : 'mlops') : page === 'screen' ? lastMode() : pageMode(page)
   const execMode = mode === 'exec'
-  const editing = filter === EDIT && (current?.kind === 'personal' || (editor && isManagerScreen(page)))
+  const editing = filter === EDIT && (current?.kind === 'personal' || (editor && (current?.kind === 'published' || isManagerScreen(page))))
   // a page the role may not open (typed or followed as a link) leads to the first page listed for it
-  const allowed = pageAllowed(editor, page, screen, !!current, !!screens.shared.loaded, visible)
+  const allowed = pageAllowed(editor, page, screen, !!current, screensLoaded, visible)
   const home = visible[0]
   useEffect(() => { if (!allowed && home) navigate({ page: home }) }, [allowed, home, navigate])
   // shared screens that still replace a page dropped in 0.0.45 are ignored; the editors are told
@@ -143,9 +148,9 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
     const gw = 'LiteLLM'
     const lists = lite.data
     const view = 'Yönetici görünümü'
-    // after the built-in pages of a mode: the shared and personal screens made for it, then "new screen"
+    // after the built-in pages of a mode: the shared, published and personal screens made for it, then "new screen"
     const own = (group: string): NavItem[] => [
-      ...([['shared', sharedScreens], ['personal', personalScreens]] as const).flatMap(([kind, list]) =>
+      ...([['shared', sharedScreens], ['published', publishedScreens], ['personal', personalScreens]] as const).flatMap(([kind, list]) =>
         // a shared screen that replaces a manager page is that page: it is not listed a second time
         list.filter((item) => (item.audience === 'manager') === execMode && !(kind === 'shared' && item.replaces))
           .map((item): NavItem => ({ group, page: 'screen', screen: screenRef(item, kind), label: item.title, icon: 'layout', badge: KIND_LABEL[kind] }))),
@@ -174,7 +179,7 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
       { group: gw, page: 'litellm-users', label: 'Kullanıcılar', icon: 'users', count: lists?.users.length },
       ...own('Ekranlar'),
     ]
-  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, personalScreens, editor, visible, data])
+  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, publishedScreens, personalScreens, editor, visible, data])
 
   const goTo = (item: NavItem) => {
     navigate({ page: item.page, screen: item.screen ?? '' })
@@ -212,7 +217,7 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
           : current ? <ScreenPage key={`${current.kind}/${current.screen.id}`} screen={current.screen} kind={current.kind} filter={filter} screens={screens} pages={pages} navigate={navigate} canEdit={editor}
               data={{ dashboard: data, namespace, insight: insight.data, insightOff: !!insight.off, lite, liteOff: !editor || /ayarlı değil/.test(lite.error), liteDenied: !editor, report: report.data, reportOff: !!report.off }} />
           : newScreen ? <NewScreen audience={execMode ? 'manager' : 'mlops'} screens={screens} navigate={navigate} />
-          : page === 'screen' && !screens.shared.loaded ? <div className="loading">Ekran yükleniyor…</div>
+          : page === 'screen' && !screensLoaded ? <div className="loading">Ekran yükleniyor…</div>
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>
           : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} filter={filter} report={report} />
           : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} insight={insight.data} item={item} />

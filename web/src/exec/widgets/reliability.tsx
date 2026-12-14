@@ -3,6 +3,7 @@ import { Panel } from '../../components/Panel'
 import { ScalingFleet } from '../../components/Scaling'
 import { StatusBadge } from '../../components/StatusBadge'
 import { formatNumber } from '../../lib/format'
+import { modelStatus } from '../../lib/status'
 import { capacityHours, ON_PLAN, percent } from '../../lib/scaling'
 import type { Model } from '../../types'
 import { availability, planCompliance, serving, type AvailabilityRow } from '../figures'
@@ -19,7 +20,7 @@ const availabilityColumns: Column<AvailabilityRow>[] = [
     render: (r) => <><span className="ratio-bar"><i className={r.ratio >= TARGET ? 'good' : 'warn'} style={{ width: `${r.ratio * 100}%` }} /></span>{uptime(r.ratio)}</>,
   },
   { key: 'down', header: 'Kesinti', render: (r) => (r.downMinutes ? minutes(r.downMinutes) : 'yok'), sortValue: (r) => r.downMinutes },
-  { key: 'state', header: 'Şu an', render: (r) => <StatusBadge value={r.model.state} />, sortValue: (r) => r.model.state },
+  { key: 'state', header: 'Şu an', render: (r) => <StatusBadge value={modelStatus(r.model)} />, sortValue: (r) => r.model.state },
 ]
 
 export const RELIABILITY: Widget[] = [

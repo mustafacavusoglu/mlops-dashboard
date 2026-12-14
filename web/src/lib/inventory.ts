@@ -20,6 +20,8 @@ export type InventoryItem = {
   team?: string
   /** good, critical, info (running), neutral (unknown) */
   tone: Tone
+  /** A status text other than the tone's own (a model whose old revision serves). */
+  label?: string
   /** Environments whose values.yaml has the project; undefined when not read. */
   environments?: string[]
   gpu: number
@@ -43,7 +45,7 @@ export function inventoryItems(models: Model[], cronWorkflows: CronWorkflow[], p
   return [
     ...models.map((m): InventoryItem => {
       const project = projectOf(projects, m.namespace)
-      return { key: `${m.kind}/${m.namespace}/${m.name}`, kind: m.type, resourceKind: m.kind, name: m.name, namespace: m.namespace, team: m.team ?? project?.team, tone: modelTone(m), environments: present(project), gpu: allocatedGpu(m) }
+      return { key: `${m.kind}/${m.namespace}/${m.name}`, kind: m.type, resourceKind: m.kind, name: m.name, namespace: m.namespace, team: m.team ?? project?.team, tone: modelTone(m), label: m.rollout && 'Eski sürüm çalışıyor', environments: present(project), gpu: allocatedGpu(m) }
     }),
     ...cronWorkflows.map((w): InventoryItem => {
       const project = projectOf(projects, w.namespace)

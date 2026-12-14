@@ -39,7 +39,7 @@ function Inventory({ ctx, options }: { ctx: WidgetContext; options: WidgetOption
     { key: 'name', header: 'Ad', sortValue: (item) => item.name, render: (item) => <DetailButton page={detailPage(item.kind)} namespace={item.namespace} name={item.name} kind={item.kind === 'batch' ? undefined : item.resourceKind} navigate={ctx.navigate} /> },
     { key: 'kind', header: 'Tür', sortValue: (item) => item.kind, render: (item) => <span className={`type-tag type-${item.kind}`}>{TYPE_LABELS[item.kind]}</span> },
     ...(teams.length ? [{ key: 'team', header: 'Takım', sortValue: (item: InventoryItem) => item.team ?? '~', render: (item: InventoryItem) => item.team ? <span className="cell-truncate" title={item.team}>{item.team}</span> : <span className="muted">—</span> }] : []),
-    { key: 'tone', header: 'Durum', sortValue: (item) => TONES.indexOf(item.tone), render: (item) => <ToneBadge tone={item.tone} /> },
+    { key: 'tone', header: 'Durum', sortValue: (item) => TONES.indexOf(item.tone), render: (item) => <ToneBadge tone={item.tone} label={item.label} /> },
     ...(environments.length ? [{ key: 'env', header: 'Ortam', secondary: true, render: (item: InventoryItem) => <EnvironmentBadges names={item.environments} /> }] : []),
   ]
   const counts = countByKind(shown)

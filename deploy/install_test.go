@@ -214,9 +214,10 @@ func TestInstallExampleMatchesTheTemplate(t *testing.T) {
 // The app only reads: it changes nothing in the cluster or in any system it
 // talks to (Azure Repos, Nexus, Thanos, LiteLLM). Its writes are two files on
 // its own volume: the period report (report.json) and the manager pages
-// editors changed (pages.json). The only requests it accepts other than GET
-// are PUT and DELETE on /api/pages/<id>, from editors, which change
-// pages.json and nothing else. Four things make that so, and this test holds
+// editors changed and the screens they published (pages.json). The only
+// requests it accepts other than GET are PUT and DELETE on /api/pages/<id>
+// and /api/pages/screens/<id>, from editors, which change pages.json and
+// nothing else. Four things make that so, and this test holds
 // them in place:
 //
 //   - the ClusterRole grants nothing but list and watch;

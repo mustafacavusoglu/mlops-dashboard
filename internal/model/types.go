@@ -57,6 +57,9 @@ type Pod struct {
 	// "transformer", "explainer", or an LLMInferenceService's "workload-worker",
 	// "workload-prefill", "router-scheduler". Replicas leave it empty.
 	Component string `json:"component,omitempty"`
+	// Revision is the pod's ReplicaSet (its pod-template-hash label), set on
+	// model pods only.
+	Revision string `json:"revision,omitempty"`
 }
 
 type RunSummary struct {
@@ -159,6 +162,24 @@ type Model struct {
 	HistoryEmpty bool `json:"historyEmpty,omitempty"`
 	// Team is project.team of the namespace's values.yaml (own environment).
 	Team string `json:"team,omitempty"`
+	// Rollout is set when the newest revision of the model fails to come up
+	// while an older one still serves.
+	Rollout *Rollout `json:"rollout,omitempty"`
+}
+
+// RolloutOldServing: the newest revision fails, an older one serves.
+const RolloutOldServing = "old-revision-serving"
+
+// Rollout says a model's newest revision fails while an older one serves.
+type Rollout struct {
+	State string `json:"state"`
+	// ServingRevision is the older revision that serves, FailingRevision the
+	// newest one: ReplicaSet hashes (RawDeployment) or Knative revisions.
+	ServingRevision string     `json:"servingRevision,omitempty"`
+	FailingRevision string     `json:"failingRevision,omitempty"`
+	Since           *time.Time `json:"since,omitempty"`
+	// Reason is why the newest revision's pods do not start (e.g. ImagePullBackOff).
+	Reason string `json:"reason,omitempty"`
 }
 
 // Scaling is a KEDA ScaledObject with its cron (time-based) triggers.

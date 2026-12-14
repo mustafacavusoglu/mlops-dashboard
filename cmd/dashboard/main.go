@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -137,8 +138,17 @@ func main() {
 	api.Handle("/api/dashboard", dashboard.NewHandler(sources, cfg))
 	// keys, teams and users of the gateway are for editors only
 	api.Handle("/api/litellm", roles.RequireEditor(litellm.NewHandler(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout)))
+	// The manager pages as editors changed them and the screens they published,
+	// kept in pages.json next to report.json. PUT and DELETE on /api/pages/<id>
+	// and /api/pages/screens/<id> are the only routes that accept anything but
+	// GET: editors only, same-origin only (see internal/pages).
+	pageStore := pages.Open(cfg.ReportDataDir)
+	api.Handle("/api/pages", pageStore.Handler(roles.Role, roles.Groups, screenSource.Snapshot))
+	api.Handle("/api/pages/", pageStore.Handler(roles.Role, roles.Groups, screenSource.Snapshot))
+	// the custom metrics of the published screens a manager or viewer sees
+	publishedMetrics := func(r *http.Request) map[string]bool { return pageStore.Metrics(roles.Role(r), roles.Groups(r)) }
 	// a screen limited to some groups is sent to their members (and editors) only
-	api.Handle("/api/screens", screenSource.Handler(roles.Editor, roles.Groups))
+	api.Handle("/api/screens", screenSource.Handler(roles.Editor, roles.Groups, publishedMetrics))
 	// Manager-view and custom-metric figures from Thanos, read on a fixed cadence
 	// and served from memory. Without THANOS_URL the route is absent (404), which
 	// the UI reads as "Thanos off".
@@ -167,7 +177,9 @@ func main() {
 			})
 		go insightSource.Run(ctx)
 		api.Handle("/api/insight", insightSource.Handler(roles.Editor, func(r *http.Request) map[string]bool {
-			return screenSource.ManagerMetrics(roles.Groups(r))
+			shown := screenSource.ManagerMetrics(roles.Groups(r))
+			maps.Copy(shown, publishedMetrics(r))
+			return shown
 		}))
 	}
 	// The period report (sums per day and month, viewers too), read every 15
@@ -186,12 +198,6 @@ func main() {
 		go reportSource.Run(ctx)
 		api.Handle("/api/report", reportSource)
 	}
-	// The manager pages as editors changed them, kept in pages.json next to
-	// report.json. PUT and DELETE on /api/pages/<id> are the only routes that
-	// accept anything but GET: editors only, same-origin only (see internal/pages).
-	pageStore := pages.Open(cfg.ReportDataDir)
-	api.Handle("/api/pages", pageStore.Handler(roles.Role))
-	api.Handle("/api/pages/", pageStore.Handler(roles.Role))
 	if historySource != nil {
 		// minute-by-minute replica history is part of the MLOps view
 		api.Handle("/api/history", roles.RequireEditor(historySource))

@@ -2,7 +2,7 @@ import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
 import { StatusBadge } from '../../components/StatusBadge'
 import { formatNumber } from '../../lib/format'
-import { TYPE_LABELS, gpuUse, currentReplicas, healthyReplicas, modelIssues } from '../../lib/status'
+import { TYPE_LABELS, gpuUse, currentReplicas, healthyReplicas, modelIssues, modelStatus } from '../../lib/status'
 import type { Model } from '../../types'
 import { overall, problems, ratioTrend, runningSummary, serving } from '../figures'
 import type { Navigate } from '../../lib/useRoute'
@@ -18,7 +18,7 @@ const modelColumns = (navigate: Navigate, teams: boolean, gpuName?: string): Col
   { key: 'name', header: 'Model', render: (m) => <DetailButton page="exec-model" namespace={m.namespace} name={m.name} kind={m.kind} navigate={navigate} />, sortValue: (m) => m.name },
   ...(teams ? [{ key: 'team', header: 'Takım', render: (m: Model) => (m.team ? <span className="cell-truncate" title={m.team}>{m.team}</span> : DASH), sortValue: (m: Model) => m.team ?? '~', secondary: true }] : []),
   { key: 'type', header: 'Tür', render: (m) => <span className={`type-tag type-${m.type}`}>{TYPE_LABELS[m.type]}</span>, sortValue: (m) => m.type, secondary: true },
-  { key: 'state', header: 'Durum', render: (m) => <StatusBadge value={m.state} title={m.message} />, sortValue: (m) => m.state },
+  { key: 'state', header: 'Durum', render: (m) => <StatusBadge value={modelStatus(m)} title={m.message} />, sortValue: (m) => m.state },
   { key: 'replicas', header: 'Kopya (hazır / toplam)', render: (m) => (healthyReplicas(m) === undefined ? DASH : `${healthyReplicas(m)} / ${currentReplicas(m)}`), sortValue: (m) => currentReplicas(m) },
   { key: 'gpu', header: 'GPU (kopya başına)', render: (m) => gpuUse(m, gpuName)?.perReplica ?? DASH, sortValue: (m) => m.gpu, secondary: true },
   { key: 'issues', header: 'Sorun', render: (m) => <span className="issue">{modelIssues(m).join(' · ')}</span>, sortValue: (m) => modelIssues(m).length },

@@ -140,6 +140,10 @@ func forViewer(full model.DashboardResponse) model.DashboardResponse {
 		m.Failure, m.Message = "", ""
 		m.Images, m.ImagesFromPods, m.StorageURI = nil, false, ""
 		m.Pods = pods(m.Pods)
+		if m.Rollout != nil {
+			// that an old revision serves and since when; not which revisions or why
+			m.Rollout = &model.Rollout{State: m.Rollout.State, Since: m.Rollout.Since}
+		}
 		if m.Scaling != nil {
 			scaling := *m.Scaling
 			scaling.Error, scaling.Message = "", ""

@@ -37,7 +37,7 @@ const TEAMS: Record<string, string> = {
   'rag-platform': 'Platform', 'ml-sandbox': 'Platform', 'ocr-servis': 'Platform',
   'fraud-detection': 'Risk', 'kredi-skor': 'Risk', 'dolandiricilik-kural': 'Risk',
   'churn-tahmin': 'Müşteri', 'musteri-segment': 'Müşteri', 'kampanya-oneri': 'Müşteri',
-  'fiyat-optimizasyon': 'Analitik', 'adres-eslestirme': 'Analitik', 'yeni-skor-model': 'Analitik',
+  'fiyat-optimizasyon': 'Analitik', 'adres-eslestirme': 'Analitik', 'yeni-skor-model': 'Analitik', 'eski-rapor': 'Analitik',
 }
 
 const LLM_IMAGE = 'quay.io/modh/vllm:rhoai-2.19-cuda'
@@ -223,6 +223,8 @@ const EMPTY_PROJECTS: Project[] = [
   { key: 'ESKI_KAMPANYA', namespace: 'eski-kampanya', namespaceExists: false, cronWorkflows: 0, inferenceServices: 0, pods: 0 },
   { key: 'YENI_SKOR_MODEL', namespace: 'yeni-skor-model', namespaceExists: true, cronWorkflows: 0, inferenceServices: 0, pods: 0 },
   { key: 'BELGE_SINIFLANDIRMA', namespace: 'belge-siniflandirma', namespaceExists: true, cronWorkflows: 0, inferenceServices: 0, pods: 0 },
+  // values.yaml switches its only job off: nothing is expected to run
+  { key: 'ESKI_RAPOR', namespace: 'eski-rapor', namespaceExists: true, cronWorkflows: 0, inferenceServices: 0, pods: 0 },
 ]
 
 /** One pod per minimum replica (none for a model scaled to zero); a NotReady model's first pod crashes. */
@@ -254,9 +256,24 @@ function withQuirks(model: Model, index: number, now: number): Model {
         failure: 'RuntimeNotRecognized: Waiting for runtime to become available' }
     case 'whisper-large-v3': return { ...model, pods, runtimeAuto: true, imagesFromPods: true }
     case 'kredi-skor-lgbm': return { ...model, pods: [...pods, extra('transformer-7c9d4', 'transformer')], imagesFromPods: true }
+    // a new revision that does not come up while the old one keeps serving
+    case 'fraud-graph-gnn': return stuckRollout(model, pods, now, '7f4c9b2d1', '5d8e6a3f0', 'ImagePullBackOff', 3 * HOUR)
+    case 'kampanya-skor-api': return stuckRollout(model, pods, now, '6c2b8f7e4', '9a1d5c3b6', 'CrashLoopBackOff', 50 * MINUTE)
+    case 'phi-3-mini-dev': // Serverless: Knative keeps the last ready revision
+      return { ...model, pods, imagesFromPods: true, state: 'NotReady', reason: 'RevisionFailed', message: 'Revision "phi-3-mini-dev-predictor-00003" failed with message: ImagePullBackOff', stateSince: iso(now - 26 * HOUR),
+        rollout: { state: 'old-revision-serving', servingRevision: 'phi-3-mini-dev-predictor-00002', failingRevision: 'phi-3-mini-dev-predictor-00003', since: iso(now - 26 * HOUR), reason: 'RevisionFailed' } }
     case 'granite-rag-llmd': return { ...model, pods: [...pods, extra('kserve-router-scheduler-5b6f8', 'router-scheduler')], imagesFromPods: true }
     default: return { ...model, pods, imagesFromPods: pods.length > 0 }
   }
+}
+
+/** The old ReplicaSet's pods serve; the newest one's pod waits for `reason` since `ago`. */
+function stuckRollout(model: Model, pods: Pod[], now: number, serving: string, failing: string, reason: string, ago: number): Model {
+  const old = pods.map((pod) => ({ ...pod, revision: serving }))
+  const fresh: Pod = { name: `${model.name}-predictor-${failing.slice(0, 5)}-q7x2m`, phase: 'Pending', ready: 0, containers: 2, restarts: reason === 'CrashLoopBackOff' ? 9 : 0, node: 'worker-3',
+    startedAt: iso(now - ago), revision: failing, containerStates: [`kserve-container: Waiting (${reason})`, 'queue-proxy: Running'] }
+  return { ...model, pods: [...old, fresh], imagesFromPods: true,
+    rollout: { state: 'old-revision-serving', servingRevision: serving, failingRevision: failing, since: iso(now - ago), reason } }
 }
 
 /** KEDA cron scaling: [min, max, healthy now] and what differs from a healthy Deployment target with Thanos history. */
@@ -317,6 +334,7 @@ function environments(project: Project, index: number, jobs: CronWorkflow[]): Pr
   const branch = (name: string): ProjectEnvironment => {
     const absent = (state: ProjectEnvironment['state']): ProjectEnvironment => ({ name, own: name === 'PROD', state, deployCount: 0 })
     if (project.key === 'ESKI_KAMPANYA') return absent('absent')
+    if (project.key === 'ESKI_RAPOR') return { name, own: name === 'PROD', state: 'present', deployCount: 1, deploys: [{ imageId: '3e9a7c15', experimentId: 'exp-eski-rapor', cron: '0 3 1 * *', enabled: false }] }
     if (project.key === 'YENI_SKOR_MODEL') return name === 'UAT' ? { name, own: false, state: 'present', deployCount: 1, deploys: [{ imageId: 'b7e2a91c', experimentId: 'exp-yeni', cron: '0 5 * * *', enabled: true, input: { database: 'ORNEK_GIRDI', schema: 'dbo', table: 'YENI_SKOR_GIRDI' }, output: { database: 'ORNEK_SKOR', schema: 'MLOPS', table: 'YENI_SKOR_SKOR' } }] } : absent('absent')
     if (name === 'PROD') return { name, own: true, state: 'present', deployCount: own.length, deploys: own, ...(index === 6 ? { stale: true } : {}) }
     if (name === 'PROD2' && index % 4 === 1) return absent('absent')
@@ -463,7 +481,7 @@ export function forViewer(full: DashboardResponse): DashboardResponse {
     console: { url: '', refs: {} },
     sources: Object.fromEntries(Object.entries(full.sources).map(([key, h]) => [key, quiet(h)])) as DashboardResponse['sources'],
     models: full.models.map(({ failure: _f, message: _m, images: _i, imagesFromPods: _p, storageUri: _s, ...m }) => ({
-      ...m, pods: pods(m.pods), scaling: m.scaling && { ...m.scaling, error: undefined, message: undefined },
+      ...m, pods: pods(m.pods), rollout: m.rollout && { state: m.rollout.state, since: m.rollout.since }, scaling: m.scaling && { ...m.scaling, error: undefined, message: undefined },
     })),
     cronWorkflows: full.cronWorkflows.map(({ experimentId: _e, limit: _l, ...w }) => ({
       ...w, input: table(w.input), output: table(w.output),

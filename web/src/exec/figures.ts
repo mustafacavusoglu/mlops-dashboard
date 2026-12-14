@@ -37,7 +37,8 @@ export function problems(models: Model[], cronWorkflows: CronWorkflow[]): Proble
   for (const m of models) {
     const short = unhealthyPods(m)
     const base = { key: `${m.kind}/${m.namespace}/${m.name}`, page: m.type, kind: m.kind, team: m.team, namespace: m.namespace, name: m.name, what: WHAT[m.type] }
-    if (m.state === 'NotReady') out.push({ ...base, text: 'Hizmet vermiyor', tone: 'critical', since: m.stateSince })
+    if (m.rollout) out.push({ ...base, text: 'Yeni sürüm açılamadı, eski sürüm hizmet veriyor', tone: 'critical', since: m.rollout.since })
+    else if (m.state === 'NotReady') out.push({ ...base, text: 'Hizmet vermiyor', tone: 'critical', since: m.stateSince })
     else if (short) out.push({ ...base, text: `Eksik kapasiteyle çalışıyor (${short} kopya hazır değil)`, tone: 'warning', since: m.history?.ongoing?.at })
     else if (m.history?.ongoing) out.push({ ...base, text: 'Planlanan kapasitenin altında çalışıyor', tone: 'warning', since: m.history.ongoing.at })
     else if (modelIssues(m).length) out.push({ ...base, text: 'Yapılandırması düzeltilmeli', tone: 'warning', since: m.stateSince })

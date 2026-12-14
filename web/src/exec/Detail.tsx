@@ -16,7 +16,7 @@ import { scheduleText, formatDateTime, formatDuration, formatNumber, formatRelat
 import { batchCells, batchMetricsOf, findDetail, projectOf, TABLES_UNCLEAR } from '../lib/inventory'
 import type { DetailPage } from '../lib/pages'
 import { percent } from '../lib/scaling'
-import { gpuUse, batchPhase, batchTone, currentReplicas, healthyReplicas, modelTone, serverText, statusInfo, TYPE_LABELS } from '../lib/status'
+import { gpuUse, batchPhase, batchTone, currentReplicas, healthyReplicas, modelStatus, modelTone, serverText, statusInfo, TYPE_LABELS } from '../lib/status'
 import type { Navigate } from '../lib/useRoute'
 import type { CronWorkflow, DashboardResponse, Model, Project } from '../types'
 import { availability, batchStats, problems, usageOf } from './figures'
@@ -143,10 +143,10 @@ function ModelDetail({ m, props }: { m: Model; props: DetailProps }) {
   return <div className="page detail-page">
     <Back navigate={navigate} />
     <Header kind={m.type} namespace={m.namespace} team={m.team} project={project}
-      state={<ToneBadge tone={modelTone(m)} label={m.state === 'Ready' ? (modelTone(m) === 'critical' && showProblems ? 'Hizmet veriyor, sorunlu' : 'Hizmet veriyor') : m.state === 'NotReady' ? 'Hizmet vermiyor' : 'Durumu bilinmiyor'} />}
+      state={<ToneBadge tone={modelTone(m)} label={m.rollout ? statusInfo(m.rollout.state).label : m.state === 'Ready' ? (modelTone(m) === 'critical' && showProblems ? 'Hizmet veriyor, sorunlu' : 'Hizmet veriyor') : m.state === 'NotReady' ? 'Hizmet vermiyor' : 'Durumu bilinmiyor'} />}
       actions={editor ? <button type="button" className="button" onClick={() => navigate({ page: m.type, namespace: m.namespace })}>MLOps görünümünde aç</button> : null} />
     <div className="kpi-row">
-      <KpiTile label="Durum" value={statusInfo(m.state).label} sub={m.stateSince ? `son değişim ${formatRelative(m.stateSince)}` : undefined} tone={m.state === 'Ready' ? 'good' : m.state === 'NotReady' ? 'critical' : undefined} />
+      <KpiTile label="Durum" value={statusInfo(modelStatus(m)).label} sub={m.rollout ? `yeni sürüm açılamadı${m.rollout.since ? ` · ${formatRelative(m.rollout.since)}` : ''}` : m.stateSince ? `son değişim ${formatRelative(m.stateSince)}` : undefined} tone={m.rollout || m.state === 'NotReady' ? 'critical' : m.state === 'Ready' ? 'good' : undefined} />
       <KpiTile label="Kopya" value={healthy === undefined ? DASH : `${formatNumber(healthy)} / ${formatNumber(currentReplicas(m))}`} sub={`hazır / çalışan${range ? ` · ${range} arası ölçeklenir` : ''}`} />
       <KpiTile label="GPU" value={gpuUse(m, wholeName)?.perReplica ?? 'Kullanmıyor'} sub={gpuUse(m, wholeName) ? `kopya başına · toplam ${gpuUse(m, wholeName)!.total}` : 'yalnız işlemci'} />
       <KpiTile label="Erişilebilirlik · 7 gün" value={up ? uptime(up.ratio) : DASH} sub={up ? (up.downMinutes ? `${minutes(up.downMinutes)} kesinti` : 'kesinti yok') : insightOff ? 'Thanos bağlı değil' : insight ? 'ölçüm yok' : 'yükleniyor…'} />

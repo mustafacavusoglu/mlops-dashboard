@@ -21,6 +21,8 @@ export type Pod = {
   unschedulable?: string
   /** Set on a pod that is not a replica of the model: "transformer", "explainer", "workload-worker", "router-scheduler"… */
   component?: string
+  /** The pod's ReplicaSet (pod-template-hash); editors only. */
+  revision?: string
 }
 
 export type RunSummary = {
@@ -66,6 +68,15 @@ export type TableRef = { server?: string; database?: string; schema?: string; ta
 
 export type ModelType = 'llm' | 'ml' | 'custom'
 
+export type Rollout = {
+  state: 'old-revision-serving'
+  servingRevision?: string
+  failingRevision?: string
+  since?: string
+  /** Why the new revision's pods do not start, e.g. ImagePullBackOff. */
+  reason?: string
+}
+
 export type Model = {
   namespace: string
   name: string
@@ -107,6 +118,8 @@ export type Model = {
   scaling?: Scaling
   /** Plan vs actual replicas of the scaled workload over the last week (Thanos). */
   history?: ScalingHistory
+  /** The newest revision fails while an older one serves. Revisions and reason: editors only. */
+  rollout?: Rollout
   /** Thanos was asked and has no series for the Deployment. */
   historyEmpty?: boolean
 }

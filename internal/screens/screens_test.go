@@ -98,7 +98,7 @@ func TestSourceServesScreensWithoutQueries(t *testing.T) {
 	source.refresh(context.Background())
 
 	rec := httptest.NewRecorder()
-	source.Handler(nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	source.Handler(nil, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `"enabled":true`) || !strings.Contains(body, `"id":"kredi"`) || !strings.Contains(body, `"view":"table"`) {
 		t.Fatalf("status %d: %s", rec.Code, body)
@@ -107,7 +107,7 @@ func TestSourceServesScreensWithoutQueries(t *testing.T) {
 		t.Fatalf("the PromQL query reached the browser: %s", body)
 	}
 	post := httptest.NewRecorder()
-	source.Handler(nil, nil).ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/api/screens", strings.NewReader(validFile)))
+	source.Handler(nil, nil, nil).ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/api/screens", strings.NewReader(validFile)))
 	if post.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status %d", post.Code)
 	}
@@ -167,7 +167,7 @@ func TestViewerGetsManagerScreensOnly(t *testing.T) {
 	source.refresh(context.Background())
 	for editor, want := range map[bool][2]bool{true: {true, true}, false: {false, false}} { // {the mlops screen, the skip reasons}
 		rec := httptest.NewRecorder()
-		source.Handler(func(*http.Request) bool { return editor }, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+		source.Handler(func(*http.Request) bool { return editor }, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 		body := rec.Body.String()
 		if !strings.Contains(body, `"id":"yonetim"`) || strings.Contains(body, `"id":"ops"`) != want[0] || strings.Contains(body, "skipped") != want[1] {
 			t.Errorf("editor %v: %s", editor, body)
@@ -202,7 +202,7 @@ func TestScreenMayReplaceAManagerPage(t *testing.T) {
 	source := NewSource(func(context.Context, string) ([]byte, error) { return file(edited), nil }, "screens.json", time.Minute, false)
 	source.refresh(context.Background())
 	rec := httptest.NewRecorder()
-	source.Handler(func(*http.Request) bool { return false }, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	source.Handler(func(*http.Request) bool { return false }, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 	if body := rec.Body.String(); !strings.Contains(body, `"replaces":"exec-capacity"`) {
 		t.Errorf("viewer: %s", body)
 	}
@@ -235,7 +235,7 @@ func TestScreensWithGroupsGoOnlyToMembersAndEditors(t *testing.T) {
 	source := groupSource(t)
 	get := func(editor bool, groups ...string) string {
 		rec := httptest.NewRecorder()
-		source.Handler(func(*http.Request) bool { return editor }, func(*http.Request) []string { return groups }).
+		source.Handler(func(*http.Request) bool { return editor }, func(*http.Request) []string { return groups }, nil).
 			ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 		return rec.Body.String()
 	}
@@ -261,9 +261,20 @@ func TestScreensWithGroupsGoOnlyToMembersAndEditors(t *testing.T) {
 	}
 	// a handler without a groups function sends a viewer only what is for everyone
 	rec := httptest.NewRecorder()
-	source.Handler(func(*http.Request) bool { return false }, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	source.Handler(func(*http.Request) bool { return false }, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 	if body := rec.Body.String(); strings.Contains(body, `"id":"risk"`) || !strings.Contains(body, `"id":"herkes"`) {
 		t.Errorf("no groups function: %s", body)
+	}
+}
+
+// A metric of a published screen the viewer sees (extra) is defined for them too.
+func TestExtraMetricsAreSentToTheViewer(t *testing.T) {
+	source := groupSource(t)
+	rec := httptest.NewRecorder()
+	source.Handler(func(*http.Request) bool { return false }, nil, func(*http.Request) map[string]bool { return map[string]bool{"gizli": true} }).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+	if body := rec.Body.String(); !strings.Contains(body, `"id":"gizli"`) || !strings.Contains(body, `"id":"genel"`) || strings.Contains(body, `"id":"risk"`) {
+		t.Errorf("viewer with a published metric: %s", body)
 	}
 }
 
@@ -330,7 +341,7 @@ func TestViewerGetsOnlyTheMetricDefinitionsOfItsScreens(t *testing.T) {
 	source := groupSource(t)
 	get := func(editor bool, groups []string) string {
 		rec := httptest.NewRecorder()
-		source.Handler(func(*http.Request) bool { return editor }, func(*http.Request) []string { return groups }).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
+		source.Handler(func(*http.Request) bool { return editor }, func(*http.Request) []string { return groups }, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/screens", nil))
 		return rec.Body.String()
 	}
 	if body := get(false, []string{"yonetim"}); !strings.Contains(body, `"id":"genel"`) || strings.Contains(body, `"id":"gizli"`) {

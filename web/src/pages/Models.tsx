@@ -17,7 +17,7 @@ import { EngineStats, engineWarnings } from '../exec/Engine'
 import { usageOf } from '../exec/figures'
 import type { ModelUsage } from '../exec/types'
 import { formatDateTime, formatNumber, formatRelative, httpHref, matchesQuery } from '../lib/format'
-import { allocatedGpu, gpuUse, gpuWord, allocatedMig, currentReplicas, healthyReplicas, modelTone, replicaPods, runtimeMissingText, scalingShortfall, statusInfo, unhealthyPods, usesAccelerator } from '../lib/status'
+import { allocatedGpu, gpuUse, gpuWord, allocatedMig, currentReplicas, healthyReplicas, modelTone, replicaPods, modelStatus, rolloutText, runtimeMissingText, scalingShortfall, statusInfo, unhealthyPods, usesAccelerator } from '../lib/status'
 import { ON_PLAN } from '../lib/scaling'
 import { applyFilters, decodeSelection, encodeSelection, filterViews, knownOnly, sameSelection, single, type FilterDef, type Selection } from '../lib/filters'
 import { MultiFilter } from '../components/MultiFilter'
@@ -84,7 +84,7 @@ const columns: Column<Model>[] = [
   { key: 'name', header: 'Model', render: (m) => <NameCell name={m.name} namespace={m.namespace} kind={m.kind} />, sortValue: (m) => m.name },
   {
     key: 'state', header: 'Durum', sortValue: (m) => m.state,
-    render: (m) => <div className="stack"><StatusBadge value={m.state} title={m.message} />{m.state !== 'Ready' && m.reason ? <small className="muted">{m.reason}</small> : null}</div>,
+    render: (m) => <div className="stack"><StatusBadge value={modelStatus(m)} title={m.message} />{m.rollout ? <small className="muted">{rolloutText(m)}</small> : m.state !== 'Ready' && m.reason ? <small className="muted">{m.reason}</small> : null}</div>,
   },
   {
     key: 'runtime', header: 'Runtime', sortValue: (m) => m.runtime || m.kind,
@@ -150,8 +150,15 @@ function ModelDetail({ model, usage, gpuName }: { model: Model; usage?: ModelUsa
     </section></ErrorBoundary> : null}
     {model.scaling && <ErrorBoundary label="Ölçekleme bölümü"><ScalingSection model={model} scaling={model.scaling} /></ErrorBoundary>}
   </>
-  if (!model.pods) return <>{scaling}{details}</>
+  // which revision serves and which one fails to come up
+  const rollout = model.rollout && <section className="scaling-section"><h3>Sürüm</h3><DetailList items={[
+    ['Hizmet veren (eski)', model.rollout.servingRevision && <code>{model.rollout.servingRevision}</code>],
+    ['Açılamayan (yeni)', model.rollout.failingRevision && <><code>{model.rollout.failingRevision}</code>{model.rollout.reason ? <span className="issue"> · {model.rollout.reason}</span> : null}</>],
+    ['Ne zamandan beri', model.rollout.since && `${formatDateTime(model.rollout.since)} · ${formatRelative(model.rollout.since)}`],
+  ]} /></section>
+  if (!model.pods) return <>{rollout}{scaling}{details}</>
   return <>
+    {rollout}
     {scaling}
     <div className="detail-grid detail-grid-2">
       <section><h3>Model</h3>{details}</section>
@@ -236,7 +243,7 @@ export function Models({ type, models, namespace, filter, navigate, usage, gpuNa
         <MultiFilter views={views} selection={sel} onChange={(next) => pick(next)} shown={rows.length} total={models.length} noun="model" />
         <FilterBar namespace={namespace} filter="all" shown={rows.length} total={models.length} navigate={navigate} />
         <DataTable rows={rows} columns={tableColumns} rowKey={(m) => `${m.kind}/${m.namespace}/${m.name}`} open={item} onOpen={(key) => navigate({ item: key })}
-          detailTitle={(m) => <span className="dialog-title-line">{m.name} <small className="muted">{m.namespace}</small> <StatusBadge value={m.state} /><ConsoleLink kind={m.kind} namespace={m.namespace} name={m.name} /></span>}
+          detailTitle={(m) => <span className="dialog-title-line">{m.name} <small className="muted">{m.namespace}</small> <StatusBadge value={modelStatus(m)} /><ConsoleLink kind={m.kind} namespace={m.namespace} name={m.name} /></span>}
           detail={(m) => <ModelDetail model={m} usage={usageOf(m, usage)} gpuName={gpuName} />}
           empty="Bu filtrelerle eşleşen model yok." initialSort={{ key: 'state', direction: 1 }} />
       </Panel>)(visible)}

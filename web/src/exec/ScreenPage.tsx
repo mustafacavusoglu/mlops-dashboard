@@ -5,10 +5,10 @@ import type { Insight } from './types'
 import { periodView, readChoice, type ReportResponse } from './report'
 import { PeriodBlock, periodLabel } from './period'
 import { Download, NO_EXPORT } from './Download'
-import { ALL_NAMESPACES, NO_FILTER, type Navigate } from '../lib/useRoute'
+import { ALL_NAMESPACES, NO_FILTER, type Navigate, type Route } from '../lib/useRoute'
 import { Catalog } from './Catalog'
 import { BUILTIN_SCREENS, KIND_LABEL, PERSONAL_PREFIX, type ScreenKind } from './screens'
-import { PAGE_ROLE_LABEL, PAGE_ROLES, pagePayload, rolesOf, type PageRole } from './pageSettings'
+import { PAGE_ROLE_LABEL, PAGE_ROLES, pagePayload, publishPayload, rolesOf, type PageRole, type PublishedScreen } from './pageSettings'
 import type { Pages } from './usePages'
 import { ScreenView } from './ScreenView'
 import type { Screens } from './useScreens'
@@ -26,6 +26,59 @@ export const EDIT = 'edit'
 /** Whether any screen of any kind already uses the id. */
 export const idTaken = (screens: Screens) => (id: string) =>
   [...BUILTIN_SCREENS, ...screens.shared.screens, ...screens.personal].some((screen) => screen.id === id)
+
+/** Who sees a published screen: the roles and the OpenShift groups typed comma separated. */
+type Who = { roles: PageRole[]; groups: string }
+const whoOf = (screen: PublishedScreen): Who => ({ roles: screen.roles ?? [], groups: screen.groups?.join(', ') ?? '' })
+
+/** "Kim görebilir" of a published screen: Yönetici, İzleyici and OpenShift groups. MLOps screens are for editors only. */
+function WhoCanSee({ who, audience, onChange }: { who: Who; audience: Audience; onChange: (who: Who) => void }) {
+  const off = audience !== 'manager'
+  // the groups are checked as the server checks them, while typing
+  const problem = who.groups.trim() ? publishPayload({ id: 'kontrol', title: 'kontrol', audience: 'manager', widgets: [{ widget: 'kontrol' }] }, [], who.groups).errors[0] : undefined
+  return <fieldset className="panel page-roles" disabled={off}>
+    <legend>Kim görebilir</legend>
+    {PAGE_ROLES.map((role) => <label key={role}>
+      <input type="checkbox" checked={who.roles.includes(role)} onChange={(event) => onChange({ ...who, roles: PAGE_ROLES.filter((item) => (item === role ? event.target.checked : who.roles.includes(item))) })} />
+      {PAGE_ROLE_LABEL[role]}
+    </label>)}
+    <label className="wide-label">OpenShift grupları
+      <input className="select" value={who.groups} placeholder="ör. mlops, risk-yoneticileri" aria-invalid={!!problem || undefined}
+        onChange={(event) => onChange({ ...who, groups: event.target.value })} />
+    </label>
+    {problem ? <small className="issue" role="alert">{problem}</small> : null}
+    <small className="muted">{off ? 'MLOps görünümündeki bir ekranı yalnızca editörler görür.' : 'Virgülle ayırın. Boş bırakılırsa yalnızca editörler görür.'}</small>
+  </fieldset>
+}
+
+/** "Yayınla": a personal screen goes to the server, for the roles and groups chosen here. */
+function PublishDialog({ screen, onPublish, onClose }: { screen: Screen; onPublish: (who: Who) => Promise<string[]>; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [who, setWho] = useState<Who>({ roles: [], groups: screen.groups?.join(', ') ?? '' })
+  const [errors, setErrors] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  const publish = async () => {
+    setBusy(true)
+    const failed = await onPublish(who)
+    setBusy(false)
+    setErrors(failed)
+  }
+  return <dialog ref={dialog} className="dialog dialog-narrow" aria-labelledby="publish-title" onClose={onClose}>
+    <header className="dialog-header">
+      <div><h2 id="publish-title">Yayınla</h2>
+        <p className="muted">“{screen.title}” sunucuya kaydedilir ve seçtiğiniz kişilerin menüsünde “Yayında” olarak görünür. Bu tarayıcıdaki kişisel kopya kaldırılır.</p>
+      </div>
+      <button type="button" className="text-button" onClick={onClose}>Kapat</button>
+    </header>
+    <WhoCanSee who={who} audience={screen.audience} onChange={setWho} />
+    {errors.length ? <div className="notice" role="alert">Yayınlanamadı: <ul>{errors.map((error) => <li key={error}>{error}</li>)}</ul></div> : null}
+    <div className="dialog-actions">
+      <button type="button" className="button primary" onClick={() => void publish()} disabled={busy}>Yayınla</button>
+      <button type="button" className="text-button" onClick={onClose}>Vazgeç</button>
+    </div>
+  </dialog>
+}
 
 /** The screen's JSON, to copy into the central file or another browser. */
 function ExportDialog({ screen, sharedOn, onClose }: { screen: Screen; /** The server reads a central screen file. */ sharedOn: boolean; onClose: () => void }) {
@@ -82,7 +135,7 @@ function ListField({ id, label, hint, values, choices = [], max, placeholder, va
 }
 
 /** Title, description, audience, fixed namespaces and (manager screens) groups of the screen being edited. */
-function ScreenForm({ draft, namespaces, onChange }: { draft: Screen; namespaces: string[]; onChange: (draft: Screen) => void }) {
+function ScreenForm({ draft, namespaces, groups = true, onChange }: { draft: Screen; namespaces: string[]; /** A published screen sets its groups under "Kim görebilir". */ groups?: boolean; onChange: (draft: Screen) => void }) {
   // a single name is checked by the same validator the whole screen passes
   const check = (patch: Partial<Screen>, field: string) => {
     const errors = validateScreen({ ...draft, title: draft.title || 'x', ...patch }).errors.filter((error) => error.startsWith(field))
@@ -100,7 +153,7 @@ function ScreenForm({ draft, namespaces, onChange }: { draft: Screen; namespaces
     <ListField id="screen-ns" label="Sabit namespace’ler" hint="boşsa ekran üstteki namespace seçimini izler" values={draft.namespaces ?? []} choices={namespaces}
       max={LIMITS.namespaces} placeholder="namespace ekle" valid={(name) => check({ namespaces: [name] }, 'namespaces')}
       onChange={(list) => onChange({ ...draft, namespaces: list })} />
-    {draft.audience === 'manager' ? <ListField id="screen-groups" label="Görebilecek gruplar"
+    {groups && draft.audience === 'manager' ? <ListField id="screen-groups" label="Görebilecek gruplar"
       hint="OpenShift grup adları. Yalnız ortak dosyada geçerlidir: sunucu ekranı bu grupların üyelerine ve editörlere gönderir; boşsa herkese. Kişisel ekran zaten yalnız bu tarayıcıda görünür"
       values={draft.groups ?? []} max={LIMITS.groups} placeholder="grup adı ekle" valid={(name) => check({ groups: [name] }, 'groups')}
       onChange={(list) => onChange({ ...draft, groups: list })} /> : null}
@@ -131,10 +184,12 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
 }) {
   // the manager page this screen is, or stands in for
   const managerPage = kind === 'builtin' ? screen.id as ManagerPage : kind === 'shared' ? screen.replaces as ManagerPage | undefined : undefined
-  const editing = canEdit && filter === EDIT && (kind === 'personal' || !!managerPage)
+  const published = kind === 'published' ? screen as PublishedScreen : undefined
+  const editing = canEdit && filter === EDIT && (kind === 'personal' || !!published || !!managerPage)
   const [draft, setDraft] = useState(screen)
   const setting = managerPage ? pages.settings?.pages[managerPage] : undefined
   const [roles, setRoles] = useState<PageRole[]>(rolesOf(setting))
+  const [who, setWho] = useState<Who>(whoOf(published ?? screen))
   const fixed = (editing ? draft : screen).namespaces
   const audience = (editing ? draft : screen).audience
   const shownWidgets = (editing ? draft : screen).widgets
@@ -156,11 +211,11 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
     }
     return { ctx, bar: { views: page.views, sel: page.sel } }
   }, [data, fixed, screens.shared.metrics, navigate, audience, filter, filterKeys])
-  const [dialog, setDialog] = useState<'catalog' | 'export' | null>(null)
+  const [dialog, setDialog] = useState<'catalog' | 'export' | 'publish' | null>(null)
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   // entering edit mode (or opening another screen) starts from what is saved
-  useEffect(() => { setDraft(screen); setRoles(rolesOf(setting)); setErrors([]) }, [screen.id, editing]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setDraft(screen); setRoles(rolesOf(setting)); setWho(whoOf(published ?? screen)); setErrors([]) }, [screen.id, editing]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = (target: Screen, edit: boolean) => navigate({ page: 'screen', screen: PERSONAL_PREFIX + target.id, filter: edit ? EDIT : NO_FILTER })
   const copy = () => {
@@ -168,15 +223,35 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
     const mine: Screen = { ...screen, id: freeScreenId(title, idTaken(screens)), title, replaces: undefined } // a copy is a screen of its own
     if (screens.save(mine)) open(mine, true)
   }
-  /** Runs a page write; leaves edit mode when it worked. */
-  const write = async (run: () => Promise<string | undefined>) => {
+  /** Runs a page write; leaves edit mode (or goes to `next`) when it worked. */
+  const write = async (run: () => Promise<string | undefined>, next: Partial<Route> = { filter: NO_FILTER }) => {
     setBusy(true)
     const error = await run()
     setBusy(false)
     if (error) setErrors([error])
-    else navigate({ filter: NO_FILTER })
+    else navigate(next)
+  }
+  const home = { page: screen.audience === 'manager' ? 'exec' : 'overview', namespace: ALL_NAMESPACES } as const
+  /** Publishes this personal screen; on success the server's copy replaces it. Returns why it failed. */
+  const publish = async (chosen: Who) => {
+    // an id a shared or published screen has gets a free one: publishing never overwrites another screen
+    const clash = (id: string) => [...BUILTIN_SCREENS, ...screens.shared.screens, ...(pages.settings?.screens ?? [])].some((item) => item.id === id)
+    const { body, errors } = publishPayload({ ...screen, id: clash(screen.id) ? freeScreenId(screen.title, clash) : screen.id }, chosen.roles, chosen.groups)
+    if (!body) return errors
+    const error = await pages.publish(body)
+    if (error) return [error]
+    screens.remove(screen.id)
+    navigate({ page: 'screen', screen: body.id, filter: NO_FILTER })
+    return []
+  }
+  const unpublish = () => {
+    if (window.confirm(`“${screen.title}” yayından kaldırılsın mı? Ekran herkesin menüsünden kalkar ve sunucudan silinir.`)) void write(() => pages.unpublish(screen.id), home)
   }
   const save = () => {
+    if (published) {
+      const { body, errors } = publishPayload(draft, who.roles, who.groups)
+      return body ? void write(() => pages.publish(body)) : setErrors(errors)
+    }
     if (managerPage) {
       // cards left as they were are not sent: the page keeps following its built-in (or shared) cards
       const same = !setting?.widgets && JSON.stringify(draft.widgets) === JSON.stringify(screen.widgets)
@@ -193,7 +268,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
   const remove = () => {
     if (!window.confirm(`“${screen.title}” ekranı silinsin mi? Bu işlem geri alınamaz.`)) return
     screens.remove(screen.id)
-    navigate({ page: screen.audience === 'manager' ? 'exec' : 'overview', namespace: ALL_NAMESPACES })
+    navigate(home)
   }
   const shown = editing ? draft : screen
   const pageRef = useRef<HTMLDivElement>(null)
@@ -203,6 +278,8 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
   // why a page cannot be edited here; empty when it can
   const editOff = !pages.settings ? 'sunucu sayfa ayarlarını vermedi' : !pages.settings.editable ? 'rapor diski yok (REPORT_DATA_DIR tanımlı değil)' : ''
   const seenBy = rolesOf(setting).map((role) => PAGE_ROLE_LABEL[role])
+  // who sees a published screen, for the editor
+  const publishedTo = published ? [...(published.roles ?? []).map((role) => PAGE_ROLE_LABEL[role]), ...(published.groups ?? []).map((group) => `${group} grubu`)] : []
 
   return <div className="page" ref={pageRef}>
     <div className={`screen-bar ${NO_EXPORT}`}>
@@ -215,10 +292,12 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
       </span> : <>
         <span className={`badge tone-${kind === 'personal' ? 'info' : 'neutral'}`}>{KIND_LABEL[kind]}</span>
         <span className="muted screen-note">
-          {kind === 'shared' ? 'MLOps ekibinin herkesle paylaştığı ekran' : 'Yalnız bu tarayıcıda saklanır'}
+          {kind === 'shared' ? 'MLOps ekibinin herkesle paylaştığı ekran'
+            : published ? (canEdit ? `Uygulamada yayında · Görenler: ${publishedTo.length ? publishedTo.join(', ') : 'yalnız editörler'}` : 'MLOps ekibinin yayınladığı ekran')
+            : 'Yalnız bu tarayıcıda saklanır'}
           {shown.namespaces?.length ? ` · sabit namespace: ${shown.namespaces.join(', ')}` : ''}
           {/* only the shared file's copy is limited, by the server; a personal screen never leaves this browser */}
-          {canEdit && shown.groups?.length ? (kind === 'personal'
+          {canEdit && !published && shown.groups?.length ? (kind === 'personal'
             ? ` · gruplar: ${shown.groups.join(', ')} (ortak dosyaya eklenince sunucu ekranı yalnız bu grupların üyelerine ve editörlere gönderir; şimdilik yalnız bu tarayıcıda görünür)`
             : ` · sunucu bu ekranı yalnız şu grupların üyelerine ve editörlere gönderir: ${shown.groups.join(', ')}`) : ''}
         </span>
@@ -227,18 +306,24 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
         {editing ? <>
           <button type="button" className="button" onClick={() => setDialog('catalog')} disabled={draft.widgets.length >= LIMITS.widgets}>+ Kart ekle</button>
           <button type="button" className="button primary" onClick={save} disabled={busy}>Kaydet</button>
-          <button type="button" className="text-button" onClick={() => (managerPage ? navigate({ filter: NO_FILTER }) : open(screen, false))}>Vazgeç</button>
+          <button type="button" className="text-button" onClick={() => (managerPage || published ? navigate({ filter: NO_FILTER }) : open(screen, false))}>Vazgeç</button>
           {managerPage && (setting?.widgets || rolesOf(setting).length !== PAGE_ROLES.length)
             ? <button type="button" className="text-button danger" onClick={reset} disabled={busy}>Varsayılana dön</button> : null}
         </> : !canEdit ? null : managerPage ? <>
           {editOff ? <span className="muted screen-note">Düzenleme kapalı: {editOff}</span> : null}
           <button type="button" className="button" onClick={() => navigate({ filter: EDIT })} disabled={!!editOff} title={editOff ? `Düzenleme kapalı: ${editOff}` : undefined}>Bu sayfayı düzenle</button>
+        </> : published ? <>
+          <button type="button" className="button" onClick={() => navigate({ filter: EDIT })}>Düzenle</button>
+          <button type="button" className="text-button danger" onClick={unpublish} disabled={busy}>Yayından kaldır</button>
         </> : <>
           {kind === 'personal'
             ? <button type="button" className="button" onClick={() => open(screen, true)}>Düzenle</button>
             : <button type="button" className="button" onClick={copy}>Kopyala ve düzenle</button>}
           <button type="button" className="text-button" onClick={() => setDialog('export')}>Dışa aktar</button>
-          {kind === 'personal' ? <button type="button" className="text-button danger" onClick={remove}>Sil</button> : null}
+          {kind === 'personal' ? <>
+            <button type="button" className="button" onClick={() => setDialog('publish')} disabled={!!editOff} title={editOff ? `Yayınlama kapalı: ${editOff}` : 'Ekranı sunucuya kaydedip başkalarına açın'}>Yayınla</button>
+            <button type="button" className="text-button danger" onClick={remove}>Sil</button>
+          </> : null}
         </>}
         {!editing && audience === 'manager' ? <Download target={pageRef} info={{ title: screen.title, period, page: screen.id }} /> : null}
       </span>
@@ -251,7 +336,10 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
         {PAGE_ROLE_LABEL[role]}
       </label>)}
       <small className="muted">MLOps editörleri her sayfayı görür. Bu ayar menüyü düzenler; verilere erişimi değiştirmez.</small>
-    </fieldset> : editing ? <ScreenForm draft={draft} namespaces={data.dashboard.namespaces} onChange={setDraft} /> : null}
+    </fieldset> : editing ? <>
+      <ScreenForm draft={draft} namespaces={data.dashboard.namespaces} groups={!published} onChange={setDraft} />
+      {published ? <WhoCanSee who={who} audience={draft.audience} onChange={setWho} /> : null}
+    </> : null}
     {/* a screen with its own period section shows the picker there */}
     {!editing && hasReport && !shownWidgets.some((item) => item.widget === 'section-period')
       // the dates stay in an export, the buttons do not
@@ -261,6 +349,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
     <ScreenView widgets={shown.widgets} ctx={ctx} onChange={editing ? (widgets) => setDraft({ ...draft, widgets }) : undefined} />
     {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
       onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}
+    {dialog === 'publish' ? <PublishDialog screen={screen} onPublish={publish} onClose={() => setDialog(null)} /> : null}
     {dialog === 'export' ? <ExportDialog screen={screen} sharedOn={screens.shared.enabled} onClose={() => setDialog(null)} /> : null}
   </div>
 }

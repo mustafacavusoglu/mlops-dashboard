@@ -71,10 +71,11 @@ func TestViewerGetsTheManagerShareOnly(t *testing.T) {
 		"runtime": "vllm-yok", "storageUri": "s3://gizli-kova/llama", "resources": map[string]any{"limits": map[string]any{"nvidia.com/gpu": "2"}}}}})
 	isvc.Object["status"] = map[string]any{
 		"url":        "https://llama-chat.apps.ic.example",
-		"conditions": []any{map[string]any{"type": "Ready", "status": "False", "reason": "RevisionFailed", "message": "CUDA out of memory on node gpu-node-7"}},
+		"conditions": []any{map[string]any{"type": "Ready", "status": "False", "reason": "RevisionFailed", "message": "CUDA out of memory on node gpu-node-7", "lastTransitionTime": "2026-12-01T10:00:00Z"}},
+		"components": map[string]any{"predictor": map[string]any{"latestCreatedRevision": "llama-predictor-00002", "latestReadyRevision": "llama-predictor-00001"}},
 	}
 	pod := &unstructured.Unstructured{Object: map[string]any{
-		"metadata": map[string]any{"name": "llama-predictor-abc", "namespace": "chat", "labels": map[string]any{"serving.kserve.io/inferenceservice": "llama"}},
+		"metadata": map[string]any{"name": "llama-predictor-abc", "namespace": "chat", "labels": map[string]any{"serving.kserve.io/inferenceservice": "llama", "pod-template-hash": "7d9f8b6c5"}},
 		"spec":     map[string]any{"nodeName": "gpu-node-7", "containers": []any{map[string]any{"name": "kserve-container", "image": "ic-registry.example/vllm:1"}}},
 		"status": map[string]any{"phase": "Running", "containerStatuses": []any{
 			map[string]any{"name": "kserve-container", "ready": false, "restartCount": int64(3), "state": map[string]any{"waiting": map[string]any{"reason": "CrashLoopBackOff"}}}}},
@@ -120,6 +121,8 @@ func TestViewerGetsTheManagerShareOnly(t *testing.T) {
 		"sqlprod01.ic.example", "sqldw02.ic.example", `"experimentId"`, "deney-7x9", `"limit"`, "987654",
 		// a project's description and its batchDeploys entries, with what the registry says of them
 		"Gizli proje aciklamasi", `"deploys"`, "bildirilen-imaj-v9", "DEPLOY_TABLOSU", "DEPLOY_SUNUCUSU",
+		// which revisions a rollout is between, and the pods' ReplicaSets
+		"llama-predictor-00001", "llama-predictor-00002", `"revision":"7d9f8b6c5"`,
 	}
 	editor, viewer := get("editor"), get("viewer")
 	for role, body := range map[string]string{"editor": editor, "viewer": viewer} {
@@ -149,6 +152,8 @@ func TestViewerGetsTheManagerShareOnly(t *testing.T) {
 		`"url":"https://llama-chat.apps.ic.example"`, `"team":"Analitik"`, `"input":{"database":"OrnekAnaliz","table":"MUSTERI_TABLOSU"}`,
 		// a project's name and where it is deployed, counted
 		`"key":"CHAT"`, `"name":"Sohbet Asistani"`, `"managerProblems":true`,
+		// that an old revision serves, and since when
+		`"rollout":{"state":"old-revision-serving","since":"2026-12-01T10:00:00Z"}`,
 		`"environments":[{"name":"UAT","own":true,"state":"present","deployCount":1},{"name":"PROD","own":false,"state":"present","stale":true,"deployCount":2}]`,
 	} {
 		if !strings.Contains(viewer, text) {

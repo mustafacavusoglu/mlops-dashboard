@@ -356,6 +356,8 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
 }
 @media (max-width: 520px) {
   .updated { display: none; }
+  /* the namespace picker takes its own line under the buttons on a phone */
+  .topbar-actions .ns-select { flex: 1 1 100%; order: 5; }
   .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .donut { grid-template-columns: 1fr; justify-items: center; }
   .donut-legend { width: 100%; }
@@ -495,6 +497,10 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
 .page-roles legend { float: left; margin-right: 6px; padding: 0; font-weight: 600; font-size: 13px; }
 .page-roles label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .page-roles small { flex-basis: 100%; }
+.page-roles .wide-label { flex-basis: 100%; flex-direction: column; align-items: stretch; gap: 4px; }
+.page-roles .wide-label .select { max-width: none; width: 100%; }
+.dialog-narrow { width: min(520px, calc(100vw - 32px)); }
+.dialog-actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
 .edit-card { display: flex; flex-direction: column; min-width: 0; border: 1px dashed var(--accent); border-radius: var(--radius); background: var(--accent-soft); }
 .edit-card > :last-child { flex: 1; border-top-left-radius: 0; border-top-right-radius: 0; }
 .edit-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 8px 10px; }

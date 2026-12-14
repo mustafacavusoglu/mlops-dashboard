@@ -3,6 +3,7 @@ package pages
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"monitor/internal/screens"
 )
 
 // roleOf takes the role from a test header, as access.Checker.Role would from groups.
@@ -26,9 +29,25 @@ func write(method, id, role, body string) *http.Request {
 	return r
 }
 
+// groupsOf takes the OpenShift groups from a test header, comma separated.
+func groupsOf(r *http.Request) []string {
+	if g := r.Header.Get("Test-Groups"); g != "" {
+		return strings.Split(g, ",")
+	}
+	return nil
+}
+
+// shared is what the shared screens file holds in these tests.
+func shared() screens.Snapshot {
+	return screens.Snapshot{
+		Screens: []screens.Screen{{ID: "rag-ekibi", Title: "RAG", Audience: "manager", Widgets: []screens.Widget{{Widget: "a"}}}},
+		Metrics: []screens.Metric{{ID: "gpu-by-team", Title: "GPU", View: "bar", Query: "sum(x)"}, {ID: "gizli-metrik", Title: "Gizli", View: "kpi", Query: "sum(y)"}},
+	}
+}
+
 func serve(s *Store, r *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	s.Handler(roleOf).ServeHTTP(rec, r)
+	s.Handler(roleOf, groupsOf, shared).ServeHTTP(rec, r)
 	return rec
 }
 
@@ -262,8 +281,11 @@ func TestAuditLineNamesTheWriteNotTheBody(t *testing.T) {
 	serve(s, write(http.MethodPut, "exec", "editor", `{"widgets":[{"widget":"gizli-kart"}],"roles":["viewer"]}`))
 	serve(s, write(http.MethodDelete, "exec", "editor", ""))
 	serve(s, write(http.MethodDelete, "exec", "viewer", "")) // refused: no audit line
+	serve(s, write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "manager", `"viewer"`, `"gizli-grup"`, "gpu-by-team")))
+	serve(s, write(http.MethodDelete, "screens/ekran", "editor", ""))
 	got := buf.String()
-	if strings.Count(got, "audit:") != 2 || !strings.Contains(got, `user "ayse" saved page exec (1 widgets`) ||
+	if strings.Count(got, "audit:") != 4 || !strings.Contains(got, `user "ayse" published screen ekran (2 widgets, roles ["viewer"], 1 groups)`) ||
+		!strings.Contains(got, `user "ayse" unpublished screen ekran`) || strings.Contains(got, "gizli-grup") || !strings.Contains(got, `user "ayse" saved page exec (1 widgets`) ||
 		!strings.Contains(got, `user "ayse" reset page exec`) || strings.Contains(got, "gizli-kart") {
 		t.Fatalf("log = %s", got)
 	}
@@ -284,5 +306,189 @@ func TestConcurrentWritesAreNotLost(t *testing.T) {
 	}
 	if _, pages := get(t, Open(dir), "manager"); len(pages) != 0 {
 		t.Fatalf("a write was lost: manager still sees %v", pages)
+	}
+}
+
+// screen is a published screen's PUT body.
+func screen(id, audience, roles, groups, metric string) string {
+	return `{"id":"` + id + `","title":"Ekran ` + id + `","audience":"` + audience + `","roles":[` + roles + `],"groups":[` + groups + `],` +
+		`"widgets":[{"widget":"inventory"},{"widget":"metric","options":{"metric":"` + metric + `"}}]}`
+}
+
+// seen lists the published screens GET /api/pages sends a user, and whether any carries roles or groups.
+func seen(t *testing.T, s *Store, role, groups string) (ids []string, leaked bool) {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/api/pages", nil)
+	r.Header.Set("Test-Role", role)
+	r.Header.Set("Test-Groups", groups)
+	rec := serve(s, r)
+	var out struct {
+		Screens []map[string]any `json:"screens"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Screens == nil {
+		t.Fatalf("GET = %d %s", rec.Code, rec.Body)
+	}
+	for _, sc := range out.Screens {
+		ids = append(ids, sc["id"].(string))
+		_, hasRoles := sc["roles"]
+		_, hasGroups := sc["groups"]
+		leaked = leaked || hasRoles || hasGroups
+	}
+	return ids, leaked
+}
+
+func TestPublishedScreensVisibility(t *testing.T) {
+	dir := t.TempDir()
+	s := Open(dir)
+	for id, body := range map[string]string{
+		"herkes":     screen("herkes", "manager", `"manager","viewer"`, ``, "gpu-by-team"),
+		"yonetici":   screen("yonetici", "manager", `"manager"`, ``, "gpu-by-team"),
+		"mlops-grup": screen("mlops-grup", "manager", ``, `"mlops"`, "gizli-metrik"),
+		"editor":     screen("editor", "manager", ``, ``, "gizli-metrik"),
+		"teknik":     screen("teknik", "mlops", ``, ``, "gizli-metrik"),
+	} {
+		if rec := serve(s, write(http.MethodPut, "screens/"+id, "editor", body)); rec.Code != http.StatusNoContent {
+			t.Fatalf("PUT %s = %d %s", id, rec.Code, rec.Body)
+		}
+	}
+	s = Open(dir) // read back from the file
+	for _, tc := range []struct {
+		role, groups string
+		want         string
+	}{
+		{"editor", "", "editor herkes mlops-grup teknik yonetici"},
+		{"manager", "", "herkes yonetici"},
+		{"viewer", "", "herkes"},
+		{"viewer", "mlops", "herkes mlops-grup"},
+		{"viewer", "baska,mlops", "herkes mlops-grup"},
+		{"manager", "mlops", "herkes mlops-grup yonetici"},
+		{"", "mlops", "mlops-grup"}, // the Guard keeps a user with no role out before this
+	} {
+		ids, leaked := seen(t, s, tc.role, tc.groups)
+		if strings.Join(ids, " ") != tc.want || leaked != (tc.role == "editor") {
+			t.Errorf("%s %q sees %v (roles/groups sent: %v), want %s", tc.role, tc.groups, ids, leaked, tc.want)
+		}
+	}
+	// a metric's results follow the same rule: gizli-metrik only with the group
+	if m := s.Metrics("viewer", nil); !m["gpu-by-team"] || m["gizli-metrik"] {
+		t.Errorf("viewer metrics = %v", m)
+	}
+	if m := s.Metrics("viewer", []string{"mlops"}); !m["gizli-metrik"] {
+		t.Errorf("viewer in mlops metrics = %v", m)
+	}
+	if m := s.Metrics("manager", []string{"baska"}); m["gizli-metrik"] {
+		t.Errorf("manager metrics = %v", m)
+	}
+	// unpublish
+	if rec := serve(s, write(http.MethodDelete, "screens/herkes", "editor", "")); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE = %d", rec.Code)
+	}
+	if rec := serve(s, write(http.MethodDelete, "screens/herkes", "editor", "")); rec.Code != http.StatusNotFound {
+		t.Fatalf("DELETE again = %d", rec.Code)
+	}
+	if ids, _ := seen(t, Open(dir), "viewer", ""); len(ids) != 0 {
+		t.Fatalf("after DELETE viewer sees %v", ids)
+	}
+}
+
+func TestPublishIsGuarded(t *testing.T) {
+	s := Open(t.TempDir())
+	ok := screen("ekran", "manager", `"viewer"`, `"mlops"`, "gpu-by-team")
+	for name, tc := range map[string]struct {
+		r    *http.Request
+		want int
+	}{
+		"viewer":           {write(http.MethodPut, "screens/ekran", "viewer", ok), http.StatusForbidden},
+		"manager":          {write(http.MethodPut, "screens/ekran", "manager", ok), http.StatusForbidden},
+		"manager delete":   {write(http.MethodDelete, "screens/ekran", "manager", ""), http.StatusForbidden},
+		"id not the url":   {write(http.MethodPut, "screens/baska", "editor", ok), http.StatusBadRequest},
+		"page id":          {write(http.MethodPut, "screens/exec", "editor", screen("exec", "manager", ``, ``, "gpu-by-team")), http.StatusBadRequest},
+		"route name":       {write(http.MethodPut, "screens/overview", "editor", screen("overview", "manager", ``, ``, "gpu-by-team")), http.StatusBadRequest},
+		"shared id":        {write(http.MethodPut, "screens/rag-ekibi", "editor", screen("rag-ekibi", "manager", ``, ``, "gpu-by-team")), http.StatusBadRequest},
+		"unknown metric":   {write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "manager", ``, ``, "yok")), http.StatusBadRequest},
+		"mlops with roles": {write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "mlops", `"viewer"`, ``, "gpu-by-team")), http.StatusBadRequest},
+		"mlops with group": {write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "mlops", ``, `"mlops"`, "gpu-by-team")), http.StatusBadRequest},
+		"editor role":      {write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "manager", `"editor"`, ``, "gpu-by-team")), http.StatusBadRequest},
+		"star group":       {write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "manager", ``, `"*"`, "gpu-by-team")), http.StatusBadRequest},
+		"bad id":           {write(http.MethodPut, "screens/Ekran", "editor", strings.ReplaceAll(ok, `"ekran"`, `"Ekran"`)), http.StatusBadRequest},
+		"replaces":         {write(http.MethodPut, "screens/ekran", "editor", strings.Replace(ok, `"audience"`, `"replaces":"exec","audience"`, 1)), http.StatusBadRequest},
+		"query":            {write(http.MethodPut, "screens/ekran", "editor", strings.Replace(ok, `"audience"`, `"query":"up","audience"`, 1)), http.StatusBadRequest},
+		"nested":           {write(http.MethodPut, "screens/ekran/x", "editor", ok), http.StatusBadRequest},
+		"no csrf": {func() *http.Request {
+			r := write(http.MethodPut, "screens/ekran", "editor", ok)
+			r.Header.Del(csrfHeader)
+			return r
+		}(), http.StatusForbidden},
+		"cross-site": {func() *http.Request {
+			r := write(http.MethodPut, "screens/ekran", "editor", ok)
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+			return r
+		}(), http.StatusForbidden},
+		"text body": {func() *http.Request {
+			r := write(http.MethodPut, "screens/ekran", "editor", ok)
+			r.Header.Set("Content-Type", "text/plain")
+			return r
+		}(), http.StatusUnsupportedMediaType},
+		"too large":      {write(http.MethodPut, "screens/ekran", "editor", strings.Replace(ok, `"title"`, `"description":"`+strings.Repeat("x", maxBody)+`","title"`, 1)), http.StatusRequestEntityTooLarge},
+		"delete unknown": {write(http.MethodDelete, "screens/yok", "editor", ""), http.StatusNotFound},
+	} {
+		if rec := serve(s, tc.r); rec.Code != tc.want {
+			t.Errorf("%s: %d, want %d (%s)", name, rec.Code, tc.want, rec.Body)
+		}
+	}
+	if ids, _ := seen(t, s, "editor", ""); len(ids) != 0 {
+		t.Fatalf("a refused write was kept: %v", ids)
+	}
+	// at most maxPublished; replacing one that exists still works at the limit
+	for i := range maxPublished {
+		id := fmt.Sprintf("ekran-%d", i)
+		if rec := serve(s, write(http.MethodPut, "screens/"+id, "editor", screen(id, "manager", ``, ``, "gpu-by-team"))); rec.Code != http.StatusNoContent {
+			t.Fatalf("PUT %s = %d %s", id, rec.Code, rec.Body)
+		}
+	}
+	if rec := serve(s, write(http.MethodPut, "screens/fazla", "editor", screen("fazla", "manager", ``, ``, "gpu-by-team"))); rec.Code != http.StatusConflict {
+		t.Fatalf("PUT over the limit = %d", rec.Code)
+	}
+	if rec := serve(s, write(http.MethodPut, "screens/ekran-0", "editor", screen("ekran-0", "manager", `"viewer"`, ``, "gpu-by-team"))); rec.Code != http.StatusNoContent {
+		t.Fatalf("PUT an existing one at the limit = %d", rec.Code)
+	}
+}
+
+func TestBadPublishedScreensInTheFile(t *testing.T) {
+	widgets := `"widgets":[{"widget":"a"}]`
+	for name, content := range map[string]string{
+		"key is not the id": `{"version":1,"pages":{},"screens":{"a":{"id":"b","title":"x","audience":"manager",` + widgets + `}}}`,
+		"page id":           `{"version":1,"pages":{},"screens":{"exec":{"id":"exec","title":"x","audience":"manager",` + widgets + `}}}`,
+		"mlops with roles":  `{"version":1,"pages":{},"screens":{"a":{"id":"a","title":"x","audience":"mlops","roles":["viewer"],` + widgets + `}}}`,
+		"unknown field":     `{"version":1,"pages":{},"screens":{"a":{"id":"a","title":"x","audience":"manager","query":"up",` + widgets + `}}}`,
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, fileName)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if ids, _ := seen(t, Open(dir), "editor", ""); len(ids) != 0 {
+			t.Errorf("%s: %v", name, ids)
+		}
+		if bad, _ := filepath.Glob(path + ".bad-*"); len(bad) != 1 {
+			t.Errorf("%s: not set aside", name)
+		}
+	}
+	// a 0.0.45 file (no screens) still reads
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, fileName), []byte(`{"version":1,"pages":{"exec":{"roles":["viewer"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, pages := get(t, Open(dir), "viewer"); len(pages) != len(ids) {
+		t.Fatalf("old file: %v", pages)
+	}
+}
+
+// OpenShift's virtual groups name every signed-in user: a published screen may not use them.
+func TestPublishedScreenRefusesSystemGroups(t *testing.T) {
+	p := Published{Screen: screens.Screen{ID: "ornek-ekran", Title: "Örnek", Audience: "manager", Groups: []string{"system:authenticated"},
+		Widgets: []screens.Widget{{Widget: "highlights"}}}}
+	if err := checkPublished(p); err == nil || !strings.Contains(err.Error(), "system:") {
+		t.Fatalf("err = %v", err)
 	}
 }

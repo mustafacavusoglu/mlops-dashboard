@@ -21,6 +21,7 @@ const STATUS: Record<string, StatusInfo> = {
   suspended: { label: 'Askıda', tone: 'neutral' },
   none: { label: 'Çalışma yok', tone: 'neutral' },
   unknown: { label: 'Bilinmiyor', tone: 'neutral' },
+  'old-revision-serving': { label: 'Eski sürüm çalışıyor', tone: 'critical' },
   // LiteLLM keys and teams
   active: { label: 'Aktif', tone: 'good' },
   blocked: { label: 'Engelli', tone: 'critical' },
@@ -107,10 +108,18 @@ export function scalingProblems(model: Model): string[] {
   return problems
 }
 
+/** The model's state for a status badge: a stuck rollout before the Ready condition. */
+export const modelStatus = (model: Model) => model.rollout?.state ?? model.state
+
+/** "Yeni sürüm açılamadı: ImagePullBackOff · eski sürüm hizmet veriyor" while the newest revision fails. */
+export const rolloutText = (model: Model) =>
+  model.rollout && `Yeni sürüm açılamadı${model.rollout.reason ? `: ${model.rollout.reason}` : ''} · eski sürüm hizmet veriyor`
+
 export function modelIssues(model: Model): string[] {
   const issues: string[] = []
   if (model.runtimeMissing) issues.push(runtimeMissingText(model))
-  if (model.state === 'NotReady') issues.push([model.reason, model.message].filter(Boolean).join(': ') || 'Hazır değil')
+  if (model.rollout) issues.push(rolloutText(model)!)
+  else if (model.state === 'NotReady') issues.push([model.reason, model.message].filter(Boolean).join(': ') || 'Hazır değil')
   const pods = unhealthyPods(model)
   if (pods) issues.push(`${pods} pod hazır değil`)
   issues.push(...scalingProblems(model))
@@ -119,10 +128,22 @@ export function modelIssues(model: Model): string[] {
   return issues
 }
 
+/**
+ * Whether the project's own values.yaml says nothing is to run: it was read and
+ * has no enabled batchDeploys entry (an entry without `enabled` counts as on).
+ * Then having no CronWorkflow or InferenceService is expected, not a gap.
+ */
+export function nothingDeployed(project: Project): boolean {
+  const own = project.environments?.find((e) => e.own)
+  if (own?.state !== 'present') return false
+  if (own.deploys) return !own.deploys.some((d) => d.enabled !== false)
+  return own.deployCount === 0
+}
+
 /** What a monitored project is missing in the cluster, if anything. */
 export function projectGap(project: Project): string | undefined {
   if (!project.namespaceExists) return 'Namespace yok'
-  if (!project.cronWorkflows && !project.inferenceServices) return 'CronWorkflow / InferenceService yok'
+  if (!project.cronWorkflows && !project.inferenceServices && !nothingDeployed(project)) return 'CronWorkflow / InferenceService yok'
   return undefined
 }
 

@@ -13,6 +13,7 @@ export function PodList({ pods, namespace }: { pods: Pod[]; namespace: string })
         {pod.containers ? `${pod.ready}/${pod.containers} hazır · ${pod.restarts} restart` : null}
         {pod.startedAt ? ` · ${formatRelative(pod.startedAt)} başladı` : null}
         {pod.node ? ` · ${pod.node}` : null}
+        {pod.revision ? ` · sürüm ${pod.revision}` : null}
       </small>
       {pod.containerStates?.length ? <small className="muted">{pod.containerStates.join(' · ')}</small> : null}
       {pod.unschedulable ? <small className="issue">{pod.unschedulable}</small> : null}

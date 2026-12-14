@@ -274,6 +274,37 @@ Testler: `TestWritesAreGuarded` (yönetici ve viewer `403`, başlıksız ve yanl
 | P8 | Bilgi | JSON gövdesinde aynı anahtar iki kez geçerse sonuncusu alınır. | Kabul edildi | Doğrulama sonuçta kalan değere yapılır; atlatma yolu yoktur. | — |
 | P9 | Bilgi | Editör grubundan çıkarılan biri, grup önbelleği yüzünden en çok 60 saniye daha yazabilir. | Kabul edildi | Önceden de okuma için geçerli olan önbellek süresidir; kısaltılırsa her istek OpenShift’e daha sık sorulur. | — |
 
+## 0.0.47 Turu
+
+Bu sürümde editör, tarayıcısında kurduğu kişisel ekranı Azure Repos’a PR açmadan uygulamadan yayınlar. Yayındaki ekranlar 0.0.45’in sayfa ayarlarıyla aynı dosyada (`pages.json`, isteğe bağlı yeni `screens` alanı; sürüm 1 kalır, eski dosyalar aynen okunur) ve aynı korumaların arkasında tutulur.
+
+### Yeni Yazma Yolu
+
+| Konu | Nasıl |
+|---|---|
+| Ne kabul edilir | `PUT /api/pages/screens/<id>` (gövde: ortak ekran dosyasındaki ekran biçimi + `roles`) ve `DELETE /api/pages/screens/<id>`, ikisi de `204`; olmayan ekranı silmek `404`. Kod `internal/pages/pages.go` içindedir; `TestTheAppOnlyReads` değişmeden geçer. |
+| Kim, CSRF, gövde | Sayfa yazmasıyla aynı yoldan geçer: yalnızca editör (`403`), `X-MLOps-Monitor: 1`, `Sec-Fetch-Site`/`Origin` kontrolü, `application/json` (`415`), 64 KiB (`413`), katı çözümleme, tek yazma kilidi, dosya 256 KiB. |
+| Doğrulama | Ortak dosyanın kuralları (`screens.CheckScreen`, kod paylaşılır): kimlik deseni, başlık, açıklama, `audience`, namespace’ler, kartlar, `groups` (`"*"` yok). Ek olarak: gövdedeki `id` adresle aynı; kimlik bir uygulama sayfası (`exec…`, `overview`, `screen` vb.) ya da ortak dosyadaki bir ekran olamaz; `replaces` kabul edilmez; `roles` yalnızca `manager`/`viewer`; `audience` `manager` değilse `roles` ve `groups` boş olmalı; en çok 50 ekran (`409`). |
+| Sorgu yok | Yayındaki ekran PromQL taşıyamaz: `query` gibi bilinmeyen alanlar reddedilir, metrik kartı yalnızca ortak dosyada tanımlı bir metrik kimliğini gösterebilir (yoksa `400`). Sorgular yine yalnızca ortak dosyadan gelir. |
+| Denetim | `pages: audit: user "<X-Forwarded-User>" published screen <id> (<n> widgets, roles [...], <n> groups)` ya da `unpublished screen <id>`. Gövde ve grup adları log’a yazılmaz. |
+
+### Görünürlük Kuralı
+
+Editör her yayındaki ekranı görür. Yönetici ya da viewer bir ekranı yalnızca `audience` `manager` ise **ve** rolü `roles` içindeyse **ya da** OpenShift gruplarından biri `groups` içindeyse görür; ikisi de boşsa ekran yalnızca editörlerindir. `GET /api/pages` ekranları kullanıcıya göre süzer ve editör olmayana `roles`/`groups` alanlarını göndermez.
+
+Ortak dosyadaki ekranlarda olduğu gibi menü bir veri sınırı değildir, tek istisna özel metriklerdir: bir metriğin sonucu (`/api/insight`) ve tanımı (`/api/screens`) editör olmayana yalnızca görebildiği bir ortak ya da yayındaki ekran o metriği gösteriyorsa gönderilir (`ManagerMetrics` ∪ `pages.Store.Metrics`, aynı kural).
+
+Testler: `TestPublishedScreensVisibility` (rol ve grupla görünürlük, `audience` kuralı, editör olmayana rol/grup gitmemesi, metrik görünürlüğü, kaldırma), `TestPublishIsGuarded` (yönetici ve viewer `403`, CSRF, `Content-Type`, 64 KiB, adresle uyuşmayan kimlik, sayfa ve ortak dosya kimliği çakışması, bilinmeyen metrik, `mlops` ekranında rol/grup, `"*"`, `replaces`, `query` alanı, 50 sınırı), `TestBadPublishedScreensInTheFile`, `TestAuditLineNamesTheWriteNotTheBody`, `TestExtraMetricsAreSentToTheViewer`.
+
+### Denetim Bulguları (0.0.47)
+
+| No | Önem | Bulgu | Durum | Neden / Düzeltme | Test |
+|---|---|---|---|---|---|
+| Y1 | Düşük | Aynı kimlikle yeniden `PUT` var olan yayındaki ekranın üzerine yazar. | Kabul edildi | Yalnızca editörler yazar ve “Kaydet” bunu bilerek kullanır; arayüz yeni yayında çakışan kimliğe boş bir kimlik verir. Her yazma denetim satırı bırakır. | — |
+| Y2 | Bilgi | Ortak dosyaya sonradan yayındaki bir ekranla aynı kimlikte ekran eklenirse adres ortak dosyadakini açar. | Kabul edildi | Yayın sırasında çakışma reddedilir; sonradan oluşan çakışmada ortak dosya önceliklidir, yayındaki ekran editör menüsünde kalır. | web `pages.test.ts` |
+| Y3 | Düşük | Bir editör, ortak dosyada yalnızca bir grubun ekranındaki bir özel metriği yayındaki bir ekrana koyarak başka rol ya da gruplara açabilir (tanım ve sonuç; PromQL asla). | Kabul edildi | Yayınlama editörlere açıktır ve editörler güvenilen kişilerdir; README “Ekran Yayınlama”da yazılıdır. İstenirse yayındaki ekranlarda yalnızca grupsuz ortak ekranlardaki metrikler kabul edilebilir. | — |
+| Y4 | Bilgi | `system:authenticated` gibi OpenShift sanal grupları oturum açan herkesi kapsar. | Düzeltildi | Yayındaki ekranlarda `system:` ile başlayan grup adları reddedilir; herkese açmak için roller kullanılır. | `TestPublishedScreenRefusesSystemGroups` |
+
 ## Bilerek Kabul Edilenler
 
 Bunlar bulgu olarak raporlandı ve değiştirilmedi. Kurumun güvenlik ekibi farklı karar verirse her biri için yapılacak iş belirtilmiştir.

@@ -1,6 +1,6 @@
 // Run: npm test. Manager page settings: who sees which page, what a page shows, what the editor sends.
 import assert from 'node:assert/strict'
-import { pagePayload, readPageSettings, visiblePages } from '../src/exec/pageSettings.ts'
+import { pagePayload, parseGroups, publishedVisible, publishPayload, readPageSettings, visiblePages, type PublishedScreen } from '../src/exec/pageSettings.ts'
 import { BUILTIN_SCREENS, resolveScreen } from '../src/exec/screens.ts'
 import { MANAGER_PAGES, validateScreen } from '../src/exec/validate.ts'
 import { pageAllowed } from '../src/lib/roles.ts'
@@ -28,7 +28,7 @@ assert.equal(resolveScreen('exec-reliability', '', [oldShared], []), undefined, 
   assert.ok(pageAllowed(false, 'exec-model', '', false, true, forViewer), 'detail pages stay open')
   assert.ok(pageAllowed(true, 'exec-usage', '', false, true, []), 'an editor opens every page')
   assert.deepEqual(readPageSettings({ editable: true, pages: { exec: { roles: ['viewer', 'admin', 'viewer'] } } }).pages.exec, { roles: ['viewer'] })
-  assert.deepEqual(readPageSettings({ pages: { exec: { widgets: [{ widget: '<b>' }] } } }), { editable: false, pages: { exec: {} } }, 'a bad widget list is ignored')
+  assert.deepEqual(readPageSettings({ pages: { exec: { widgets: [{ widget: '<b>' }] } } }), { editable: false, pages: { exec: {} }, screens: [] }, 'a bad widget list is ignored')
 }
 
 // merge order: saved page > shared screen that replaces it > built-in
@@ -60,3 +60,46 @@ assert.equal(resolveScreen('exec-reliability', '', [oldShared], []), undefined, 
 }
 
 console.log('pages.test: ok')
+
+// published screens: who sees one, as the server decides it
+{
+  const base = { title: 'Ekran', audience: 'manager' as const, widgets: [{ widget: 'inventory' }] }
+  const forManagers: PublishedScreen = { ...base, id: 'yonetim', roles: ['manager'] }
+  const forGroup: PublishedScreen = { ...base, id: 'grup', groups: ['mlops'] }
+  const nobody: PublishedScreen = { ...base, id: 'editor' }
+  const mlops: PublishedScreen = { ...base, id: 'teknik', audience: 'mlops', roles: ['viewer'] }
+  const seen = (role: string, groups: string[] = []) => [forManagers, forGroup, nobody, mlops].filter((screen) => publishedVisible(screen, role, groups)).map((screen) => screen.id)
+  assert.deepEqual(seen('editor'), ['yonetim', 'grup', 'editor', 'teknik'], 'editors see every published screen')
+  assert.deepEqual(seen('manager'), ['yonetim'])
+  assert.deepEqual(seen('viewer'), [], 'no role and no group named: not for this viewer')
+  assert.deepEqual(seen('viewer', ['mlops']), ['grup'], 'a group member sees the group screen')
+  assert.deepEqual(seen('manager', ['diger', 'mlops']), ['yonetim', 'grup'])
+  assert.deepEqual(seen('viewer', ['MLOPS']), [], 'group names match exactly')
+
+  // GET /api/pages: published screens pass the validator; a screen that replaces a page is dropped
+  const settings = readPageSettings({ editable: true, pages: {}, screens: [
+    { ...forGroup, roles: ['viewer', 'root'] }, { ...base, id: 'sayfa-yerine', replaces: 'exec' }, { ...base, id: 'Kotu' }, 'x',
+  ] })
+  assert.deepEqual(settings.screens, [{ ...forGroup, roles: ['viewer'] }])
+  assert.deepEqual(resolveScreen('screen', 'grup', [], [], {}, settings.screens)?.kind, 'published')
+  const sharedTwin = validateScreen({ ...base, id: 'grup', title: 'Ortak' }).screen!
+  assert.equal(resolveScreen('screen', 'grup', [sharedTwin], [], {}, settings.screens)?.kind, 'shared', 'the shared file wins an id clash')
+  assert.equal(resolveScreen('screen', '~grup', [], [], {}, settings.screens), undefined, 'a personal ref never finds a published screen')
+}
+
+// the publish payload: the screen, the roles in order, the groups typed comma separated
+{
+  const personal = validateScreen({ id: 'gpu-ozeti', title: 'GPU özeti', audience: 'manager', groups: ['eski'], replaces: 'exec', widgets: [{ widget: 'gpu-profiles' }] }).screen!
+  assert.deepEqual(publishPayload(personal, ['viewer', 'manager', 'root'], ' mlops, risk-yoneticileri ,,mlops'), {
+    body: { id: 'gpu-ozeti', title: 'GPU özeti', audience: 'manager', groups: ['mlops', 'risk-yoneticileri'], widgets: [{ widget: 'gpu-profiles' }], roles: ['manager', 'viewer'] }, errors: [],
+  }, 'replaces is dropped, the typed groups replace the draft ones')
+  assert.deepEqual(publishPayload(personal, [], '').body, { id: 'gpu-ozeti', title: 'GPU özeti', audience: 'manager', widgets: [{ widget: 'gpu-profiles' }], roles: [] }, 'nothing chosen: editors only')
+  assert.deepEqual(parseGroups('a, b ,,a'), ['a', 'b'])
+  const mlops = { ...personal, audience: 'mlops' as const, groups: undefined, replaces: undefined }
+  assert.equal(publishPayload(mlops, ['viewer'], '').body, undefined, 'an MLOps screen is not opened to roles')
+  assert.equal(publishPayload(mlops, [], 'mlops').body, undefined, 'nor to groups')
+  assert.ok(publishPayload(mlops, [], '').body, 'an MLOps screen for editors only is fine')
+  assert.ok(publishPayload(personal, [], 'kotu\u0007ad').errors[0].startsWith('OpenShift grupları'), 'a control character in a group is refused')
+  assert.ok(publishPayload(personal, [], Array.from({ length: 21 }, (_, i) => `g${i}`).join(',')).errors[0].startsWith('OpenShift grupları'), 'at most 20 groups')
+  assert.deepEqual(publishPayload({ ...personal, widgets: [] }, [], '').errors, ['Ekranda en az bir kart olmalı.'])
+}

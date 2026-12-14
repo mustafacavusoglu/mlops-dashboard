@@ -60,8 +60,10 @@ function EnvBadge({ env }: { env: ProjectEnvironment }) {
 const columns: Column<Project>[] = [
   { key: 'key', header: 'Proje', render: (p) => <NameCell name={p.key} namespace={p.namespace} kind={p.namespaceExists ? 'Project' : undefined} />, sortValue: (p) => p.key },
   {
-    key: 'gap', header: 'Durum', sortValue: (p) => (projectGap(p) ? 0 : 1),
+    key: 'gap', header: 'Durum', sortValue: (p) => (projectGap(p) ? 0 : !p.cronWorkflows && !p.inferenceServices ? 1 : 2),
     render: (p) => projectGap(p) ? <span className="badge tone-critical"><span aria-hidden="true">✕</span>{projectGap(p)}</span>
+      // values.yaml turns nothing on: no resource is the expected state, not an error
+      : !p.cronWorkflows && !p.inferenceServices ? <span className="badge tone-neutral" title="values.yaml’da açık bir batchDeploys kaydı yok">Dağıtım kapalı</span>
       : <span className="badge tone-good"><span aria-hidden="true">✓</span>Kaynaklar bulundu</span>,
   },
   {

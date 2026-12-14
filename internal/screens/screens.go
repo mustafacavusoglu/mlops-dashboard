@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -143,7 +144,7 @@ func Parse(data []byte) (screens []Screen, metrics []Metric, skipped []string, e
 		var s Screen
 		err := Strict(raw, &s)
 		if err == nil {
-			err = checkScreen(s)
+			err = CheckScreen(s)
 		}
 		if err == nil && seen["s/"+s.ID] {
 			err = fmt.Errorf("id %q is used twice", s.ID)
@@ -193,7 +194,8 @@ func checkMetric(m Metric) error {
 	return nil
 }
 
-func checkScreen(s Screen) error {
+// CheckScreen checks one screen as the file holds it (published screens too, internal/pages).
+func CheckScreen(s Screen) error {
 	switch {
 	case !idPattern.MatchString(s.ID):
 		return fmt.Errorf("id must match %s", idPattern)
@@ -395,8 +397,10 @@ func (s *Source) ManagerMetrics(groups []string) map[string]bool {
 // true, or is nil) gets all screens with their groups. A viewer gets the
 // manager screens that are for everyone or for a group they are in, without
 // the groups field: a viewer never learns the group list. A viewer is sent the
-// definitions (id, title, unit, view) of only the metrics those screens show.
-func (s *Source) Handler(editor func(*http.Request) bool, groups func(*http.Request) []string) http.Handler {
+// definitions (id, title, unit, view) of only the metrics those screens show,
+// and of those that extra names (the metrics of the screens editors published
+// that the viewer sees, internal/pages; nil for none).
+func (s *Source) Handler(editor func(*http.Request) bool, groups func(*http.Request) []string, extra func(*http.Request) map[string]bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !webui.GetOnly(w, r) {
 			return
@@ -418,6 +422,9 @@ func (s *Source) Handler(editor func(*http.Request) bool, groups func(*http.Requ
 			}
 			// of the metric definitions only those a screen sent here shows
 			shown := s.ManagerMetrics(mine)
+			if extra != nil {
+				maps.Copy(shown, extra(r))
+			}
 			metrics := snapshot.Metrics
 			snapshot.Metrics = make([]Metric, 0, len(shown))
 			for _, m := range metrics {

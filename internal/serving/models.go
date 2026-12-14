@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"monitor/internal/cluster"
 	"monitor/internal/config"
@@ -100,6 +101,7 @@ func podViews(pods []*unstructured.Unstructured) []model.Pod {
 	for _, pod := range pods {
 		view := cluster.PodView(pod)
 		view.Component = podComponent(pod.GetLabels())
+		view.Revision = podRevision(pod.GetLabels())
 		views = append(views, view)
 	}
 	sort.Slice(views, func(i, j int) bool { return views[i].Name < views[j].Name })
@@ -185,6 +187,9 @@ func inferenceServiceModel(isvc *unstructured.Unstructured, runtimes map[string]
 		m.RuntimeMissing, m.RuntimesAvailable = true, runtimeNames
 	}
 	m.Failure = modelFailure(isvc.Object)
+	if m.Rollout = serverlessRollout(isvc, m); m.Rollout == nil {
+		m.Rollout = rawRollout(pods, time.Now())
+	}
 	m.ModelFormat, _, _ = unstructured.NestedString(isvc.Object, "spec", "predictor", "model", "modelFormat", "name")
 	m.ModelFormat = shownOrEmpty(m.ModelFormat, maxModelFormat)
 	storageURI, _, _ := unstructured.NestedString(isvc.Object, "spec", "predictor", "model", "storageUri")
@@ -220,6 +225,7 @@ func modelFailure(object map[string]any) string {
 func llmInferenceServiceModel(llmisvc *unstructured.Unstructured, pods []*unstructured.Unstructured, rules config.ServingRules) model.Model {
 	m := baseModel(llmisvc, model.TypeLLM)
 	m.Pods = podViews(pods)
+	m.Rollout = rawRollout(pods, time.Now())
 	pod := servingPod(pods)
 	if m.Images = podImages(pod); len(m.Images) > 0 {
 		m.ImagesFromPods = true

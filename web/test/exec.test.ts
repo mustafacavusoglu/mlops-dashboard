@@ -1,5 +1,7 @@
 // Run: npm test  (node strips the types; no test framework needed)
 import assert from 'node:assert/strict'
+import { projectGap } from '../src/lib/status.ts'
+import type { Project } from '../src/types.ts'
 import { availability, batchStats, gpuByNamespace, migRows, overall, planCompliance, problems, ratioTrend, serving, usage, WEEK_MINUTES } from '../src/exec/figures.ts'
 import { createDemoDashboard } from '../src/mock/demo.ts'
 import { createDemoInsight } from '../src/mock/exec.ts'
@@ -434,3 +436,38 @@ console.log('exec.test: filters ok')
   assert.equal(recentRuns(many)[0].name, 'r0', 'the newest are kept')
 }
 console.log('exec.test: release gate ok')
+
+// a project whose own values.yaml turns nothing on has no gap; one that turns something on does
+{
+  const base = { key: 'ornek', namespace: 'ornek-skor', namespaceExists: true, cronWorkflows: 0, inferenceServices: 0 } as unknown as Project
+  const env = (deploys: { enabled?: boolean }[]) => ({ name: 'main', own: true, state: 'present' as const, deployCount: deploys.length, deploys })
+  assert.equal(projectGap({ ...base, environments: [env([])] }), undefined)
+  assert.equal(projectGap({ ...base, environments: [env([{ enabled: false }])] }), undefined)
+  assert.equal(projectGap({ ...base, environments: [env([{ enabled: true }])] }), 'CronWorkflow / InferenceService yok')
+  assert.equal(projectGap({ ...base, environments: [env([{}])] }), 'CronWorkflow / InferenceService yok', 'no enabled key counts as on')
+  assert.equal(projectGap(base), 'CronWorkflow / InferenceService yok', 'values not read: still a gap')
+  assert.equal(projectGap({ ...base, environments: [{ name: 'main', own: true, state: 'present', deployCount: 0 }] }), undefined, 'viewer shape without deploys')
+  console.log('exec.test: projects with nothing deployed ok')
+}
+
+// a model whose newest revision fails while the old one serves: a critical problem of its own, in the viewer's shape too
+{
+  const { modelStatus, rolloutText, modelTone } = await import('../src/lib/status.ts')
+  const { forViewer } = await import('../src/mock/demo.ts')
+  const full = createDemoDashboard(new Date('2026-12-14T09:00:00Z'))
+  const stuck = full.models.filter((m) => m.rollout)
+  assert.ok(stuck.length >= 3, 'the demo has stuck rollouts')
+  for (const m of [...stuck, ...forViewer(full).models.filter((m) => m.rollout)]) {
+    assert.equal(modelStatus(m), 'old-revision-serving')
+    assert.equal(modelTone(m), 'critical')
+    const p = problems([m], []).at(0)
+    assert.equal(p?.text, 'Yeni sürüm açılamadı, eski sürüm hizmet veriyor')
+    assert.equal(p?.tone, 'critical')
+  }
+  const gnn = stuck.find((m) => m.name === 'fraud-graph-gnn')!
+  assert.equal(rolloutText(gnn), 'Yeni sürüm açılamadı: ImagePullBackOff · eski sürüm hizmet veriyor')
+  const viewer = forViewer(full).models.find((m) => m.name === 'fraud-graph-gnn')!
+  assert.deepEqual(Object.keys(viewer.rollout!).sort(), ['since', 'state'], 'a viewer gets no revisions or reason')
+  assert.ok(viewer.pods!.every((p) => !p.revision))
+  console.log('exec.test: old revision serving ok')
+}

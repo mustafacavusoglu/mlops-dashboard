@@ -7,11 +7,12 @@ import { validateScreen, type ManagerPage, type Screen } from './validate.ts'
 
 /**
  * Hazır: built in. Ortak: from the central file, read-only. Kişisel: made in this browser.
+ * Yayında: published by an editor from the app (/api/pages/screens).
  * A manager page shows, in this order: the widgets an editor saved for it (/api/pages),
  * else a shared screen that replaces it (Screen.replaces), else its built-in screen.
  */
-export type ScreenKind = 'builtin' | 'shared' | 'personal'
-export const KIND_LABEL: Record<ScreenKind, string> = { builtin: 'Hazır', shared: 'Ortak', personal: 'Kişisel' }
+export type ScreenKind = 'builtin' | 'shared' | 'published' | 'personal'
+export const KIND_LABEL: Record<ScreenKind, string> = { builtin: 'Hazır', shared: 'Ortak', published: 'Yayında', personal: 'Kişisel' }
 
 /** The manager pages, one question each. Their ids are their page names in the route. */
 export const BUILTIN_SCREENS: Screen[] = [
@@ -79,9 +80,9 @@ export function storePersonal(screens: Screen[]): boolean {
 /**
  * The screen a route shows. A manager page: the built-in screen with the widgets
  * an editor saved for it, else the shared screen that replaces it, else the
- * built-in screen. The `screen` page shows a shared one ("id") or a personal one ("~id").
+ * built-in screen. The `screen` page shows a shared or published one ("id") or a personal one ("~id").
  */
-export function resolveScreen(page: string, ref: string, shared: Screen[], personal: Screen[], saved?: PageSettings['pages']): { screen: Screen; kind: ScreenKind } | undefined {
+export function resolveScreen(page: string, ref: string, shared: Screen[], personal: Screen[], saved?: PageSettings['pages'], published: Screen[] = []): { screen: Screen; kind: ScreenKind } | undefined {
   const find = (list: Screen[], id: string, kind: ScreenKind) => { const screen = list.find((item) => item.id === id); return screen && { screen, kind } }
   if (page !== 'screen') {
     const builtin = find(BUILTIN_SCREENS, page, 'builtin')
@@ -90,7 +91,7 @@ export function resolveScreen(page: string, ref: string, shared: Screen[], perso
     const replacement = builtin && shared.find((item) => item.replaces === page)
     return replacement ? { screen: replacement, kind: 'shared' } : builtin
   }
-  return ref.startsWith(PERSONAL_PREFIX) ? find(personal, ref.slice(PERSONAL_PREFIX.length), 'personal') : find(shared, ref, 'shared')
+  return ref.startsWith(PERSONAL_PREFIX) ? find(personal, ref.slice(PERSONAL_PREFIX.length), 'personal') : find(shared, ref, 'shared') ?? find(published, ref, 'published')
 }
 
 /** In the route a personal screen is "~id", so it can never be mistaken for a shared one with the same id. */
