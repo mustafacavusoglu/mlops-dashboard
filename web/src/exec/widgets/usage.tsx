@@ -2,7 +2,7 @@ import { KindTag } from '../KindTag'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
 import { StackedBars } from '../../components/charts/StackedBars'
-import { MoreLine } from '../../components/BigDialog'
+import { MoreInDialog } from '../../components/BigDialog'
 import { itemRef } from '../../lib/pages'
 import { formatNumber } from '../../lib/format'
 import { HIGH_ERROR_RATE, SLOW_QUEUE_S } from '../Engine'
@@ -83,7 +83,14 @@ export const USAGE: Widget[] = [
             <StackedBars rows={requests} noun="istek" format={compact} empty="" series={[{ key: 'v', label: 'İstek', color: 'var(--series-llm)' }]} /></> : null}
           {tokens.length ? <><h3 className="chart-heading">Token · model başına</h3>
             <StackedBars rows={tokens} noun="token" format={compact} empty="" series={[{ key: 'v', label: 'Token', color: 'var(--series-ml)' }]} /></> : null}
-          <MoreLine hidden={u.rows.length > limit ? u.rows.length - limit + 1 : 0} what="model (Diğer)" onOpen={() => ctx.navigate({ page: 'exec-usage' })} />
+          <MoreInDialog hidden={u.rows.length > limit ? u.rows.length - limit + 1 : 0} what="model (Diğer)" title={`Dil modeli kullanımı · son 24 saat · ${formatNumber(u.rows.length)} model`}>
+            {() => <>
+              <h3 className="chart-heading">İstek · model başına</h3>
+              <StackedBars rows={topRows(u.rows, (r) => r.requests24h, Infinity)} noun="istek" format={compact} empty="İstek yok." series={[{ key: 'v', label: 'İstek', color: 'var(--series-llm)' }]} />
+              <h3 className="chart-heading">Token · model başına</h3>
+              <StackedBars rows={topRows(u.rows, (r) => r.tokens24h, Infinity)} noun="token" format={compact} empty="Token yok." series={[{ key: 'v', label: 'Token', color: 'var(--series-ml)' }]} />
+            </>}
+          </MoreInDialog>
         </>}
       </Panel>
     },

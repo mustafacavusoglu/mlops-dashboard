@@ -7,6 +7,10 @@
 #   3. Uygulayın (cluster-admin ile):   oc apply -f deploy/install.prod.yaml
 #   4. Doğrulayın:   oc rollout status deployment/mlops-dashboard -n mlops-apps
 #                    oc get route mlops-dashboard -n mlops-apps -o jsonpath='{.spec.host}{"\n"}'
+#   5. Paylaşım bağlantılarının anahtarı (isteğe bağlı, yalnız ilk kurulumda bir kez; bu dosyada yoktur,
+#      yeniden uygulamak onu değiştirmez; yoksa bağlantı yalnız oluşturulurken bir kez gösterilir):
+#        oc create secret generic mlops-dashboard-share -n mlops-apps --from-literal=key="$(openssl rand -base64 32)"
+#        oc rollout restart deployment/mlops-dashboard -n mlops-apps
 #
 # Yetkiyi sonradan değiştirmek için "mlops-dashboard-access" ConfigMap'indeki listeleri düzenleyip
 # aynı komutu yeniden çalıştırın; pod yeniden başlamadan bir iki dakikada geçerli olur.
@@ -226,7 +230,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dashboard
-          image: mustafa12/monitor:0.0.48 # <-- DEĞİŞTİR
+          image: mustafa12/monitor:0.0.49 # <-- DEĞİŞTİR
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
@@ -245,6 +249,15 @@ spec:
                 secretKeyRef:
                   name: mlops-dashboard-secrets
                   key: LITELLM_MASTER_KEY
+                  optional: true
+            # optional: without it a share link is shown once (as before 0.0.49).
+            # The Secret is made by hand, once (README); whoever can read it and
+            # pages.json on the report volume can open every link.
+            - name: SHARE_LINK_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mlops-dashboard-share
+                  key: key
                   optional: true
           volumeMounts:
             - name: access

@@ -14,6 +14,13 @@ import (
 // readDays is how many days the sources are asked for on every refresh, today included.
 const readDays = 62
 
+// rangeDays is how many daily points one range query asks for.
+const rangeDays = 16
+
+// QueryTimeout bounds one Thanos query of the report: a range of increase()
+// over days of every series takes longer than the manager view's instant queries.
+const QueryTimeout = 2 * time.Minute
+
 // thanosQuery is one daily figure: its PromQL for a window ("1d", "3600s")
 // and how a series is named.
 type thanosQuery struct {
@@ -68,6 +75,7 @@ func cluster(labels map[string]string) (string, bool) { return meanKey, len(labe
 func readThanos(ctx context.Context, client *thanos.Client, rules config.ServingRules, now time.Time) (days map[string]Values, failed, total int) {
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	start := midnight.AddDate(0, 0, -(readDays - 2))
+	end := midnight.Add(time.Hour)
 	sinceMidnight := int(now.Sub(midnight).Seconds())
 	days = map[string]Values{}
 	put := func(q thanosQuery, day string, series []thanos.Series) {
@@ -89,12 +97,25 @@ func readThanos(ctx context.Context, client *thanos.Client, rules config.Serving
 		}
 	}
 	for _, q := range thanosQueries(rules) {
-		total++
-		series, err := client.QueryRange(ctx, q.expr("1d"), start, midnight, 24*time.Hour)
-		if err != nil {
-			failed++
+		// in pieces of rangeDays points: a 62-day increase over every batch series in one
+		// query can outlast the time limit, and one slow piece then loses only its days.
+		// The pieces follow the fixed 24 h step grid, not local midnights, so after a
+		// summer-time change no grid point falls between two pieces; the last piece
+		// ends an hour after midnight, where the grid point of yesterday lands after
+		// clocks went forward. dayOf maps each point to its day.
+		for from := start; !from.After(end); {
+			to := from.Add(time.Duration(rangeDays-1) * 24 * time.Hour)
+			if to.After(end) {
+				to = end
+			}
+			total++
+			series, err := client.QueryRange(ctx, q.expr("1d"), from, to, 24*time.Hour)
+			if err != nil {
+				failed++
+			}
+			put(q, "", series)
+			from = to.Add(24 * time.Hour)
 		}
-		put(q, "", series)
 		// a window under a minute has too few samples for increase()
 		if sinceMidnight >= 60 {
 			total++

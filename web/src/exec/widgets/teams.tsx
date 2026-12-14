@@ -5,7 +5,7 @@ import { TYPE_SERIES } from '../../lib/chart'
 import { formatNumber } from '../../lib/format'
 import { distinct, filterTeams, INVENTORY_KINDS, inventoryItems, parseTypeSelection, teamRows, teamsKnown, typeSelectionFilter, type TeamRow, type TypeSelection } from '../../lib/inventory'
 import { TYPE_LABELS } from '../../lib/status'
-import { MoreLine } from '../../components/BigDialog'
+import { MoreInDialog } from '../../components/BigDialog'
 import { KpiTile } from '../parts'
 import { optLimit, type Widget, type WidgetContext } from '../widget'
 
@@ -76,7 +76,10 @@ export const TEAMS: Widget[] = [
           {full ? <TypeChips ctx={ctx} shown={rows.length} total={all.length} /> : null}
           <StackedBars series={TYPE_SERIES} noun="model ya da iş" empty="Model ya da iş yok."
             rows={rows.slice(0, limit).map((r) => ({ key: r.key, label: r.team, values: { llm: r.llm, ml: r.ml, custom: r.custom, batch: r.batch } }))} />
-          <MoreLine hidden={rows.length - Math.min(rows.length, limit)} what="takım" onOpen={() => ctx.navigate({ page: 'exec-teams' })} />
+          <MoreInDialog hidden={rows.length - Math.min(rows.length, limit)} what="takım" title={`Takımlara göre modeller · ${formatNumber(rows.length)} takım`}>
+            {() => <StackedBars series={TYPE_SERIES} noun="model ya da iş" empty="Model ya da iş yok."
+              rows={rows.map((r) => ({ key: r.key, label: r.team, values: { llm: r.llm, ml: r.ml, custom: r.custom, batch: r.batch } }))} />}
+          </MoreInDialog>
         </> : <p className="chart-empty">{UNKNOWN}</p>}
       </Panel>
     },

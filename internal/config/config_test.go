@@ -283,3 +283,22 @@ func TestShareKeysAreOptionalAndStrict(t *testing.T) {
 		}
 	}
 }
+
+// SHARE_LINK_KEY (0.0.49) is optional; when set it is at least 32 characters,
+// and an error about it never holds the value.
+func TestShareLinkKeyIsOptionalAndLongEnough(t *testing.T) {
+	setEnv(t, map[string]string{"SHARE_LINK_KEY": ""})
+	if cfg, err := Load(); err != nil || cfg.ShareLinkKey != "" {
+		t.Fatalf("without the key: %q %v", cfg.ShareLinkKey, err)
+	}
+	key := strings.Repeat("k", 43)
+	setEnv(t, map[string]string{"SHARE_LINK_KEY": " " + key + "\n"})
+	if cfg, err := Load(); err != nil || cfg.ShareLinkKey != key {
+		t.Fatalf("with a key: %v", err)
+	}
+	short := "kisa-anahtar-degeri-31-karakter"
+	setEnv(t, map[string]string{"SHARE_LINK_KEY": short})
+	if _, err := Load(); err == nil || strings.Contains(err.Error(), short) {
+		t.Fatalf("a short key: %v", err)
+	}
+}

@@ -14,6 +14,7 @@
 package pages
 
 import (
+	"crypto/cipher"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,6 +183,13 @@ func decode(data []byte) (file, error) {
 		if !shareKey.MatchString(key) {
 			return f, errors.New("a share link is not kept under a SHA-256 in hex")
 		}
+		if sh.Legacy != nil && sh.Targets == nil { // a 0.0.48 link: one target
+			sh.Targets, sh.Legacy = []Target{*sh.Legacy}, nil
+		}
+		if sh.Layout == "" { // 0.0.48 links have none
+			sh.Layout = layouts[0]
+		}
+		f.Shares[key] = sh
 		if err := checkShare(sh); err != nil {
 			return f, fmt.Errorf("share %s: %w", key[:shareIDLength], err)
 		}
@@ -205,6 +213,8 @@ type Store struct {
 	// ShareLinks turns share links on (SHARE_LINKS); set it before serving.
 	// Off, every share route answers 404 and /api/pages does not offer them.
 	ShareLinks bool
+	// aead seals new links' tokens so editors can show them again (UseShareKey); nil: off.
+	aead cipher.AEAD
 
 	mu   sync.Mutex   // one write at a time, held across the file write
 	read sync.RWMutex // guards data only, so readers never wait for a disk write
@@ -295,6 +305,7 @@ func (s *Store) answer(role string, groups []string) map[string]any {
 	answer := map[string]any{"editable": s.editable, "pages": out, "screens": s.visible(role, groups)}
 	if s.ShareLinks && role == access.RoleEditor {
 		answer["shareLinks"] = true // editors make the links
+		answer["shareShowable"] = s.aead != nil
 	}
 	return answer
 }
@@ -529,8 +540,16 @@ func (s *Store) writeScreen(w http.ResponseWriter, r *http.Request, id string, d
 			return errNotFound
 		case screen == nil:
 			delete(f.Screens, id)
-			// its links go with it: a screen published again under the id is another screen
-			maps.DeleteFunc(f.Shares, func(_ string, sh Share) bool { return sh.Target == Target{Kind: "screen", ID: id} })
+			// it leaves its links (a screen published again under the id is
+			// another screen); a link left with no page goes too
+			gone := Target{Kind: "screen", ID: id}
+			for key, sh := range f.Shares {
+				if slices.Contains(sh.Targets, gone) {
+					sh.Targets = slices.DeleteFunc(slices.Clone(sh.Targets), func(t Target) bool { return t == gone })
+					f.Shares[key] = sh
+				}
+			}
+			maps.DeleteFunc(f.Shares, func(_ string, sh Share) bool { return len(sh.Targets) == 0 })
 		case !exists && len(f.Screens) >= maxPublished:
 			return errTooMany
 		default:
@@ -549,24 +568,32 @@ func (s *Store) writeScreen(w http.ResponseWriter, r *http.Request, id string, d
 	}
 }
 
-// newShare is the body of POST /api/pages/shares.
+// newShare is the body of POST /api/pages/shares: targets, or the one
+// target of a 0.0.48 client.
 type newShare struct {
-	Target    Target     `json:"target"`
+	Targets   []Target   `json:"targets"`
+	Target    *Target    `json:"target"`
+	Layout    string     `json:"layout"`
 	Label     string     `json:"label"`
 	ExpiresAt *time.Time `json:"expiresAt"`
 }
 
 // shares answers the editors' routes of share links: GET /api/pages/shares
-// (the list), POST /api/pages/shares (a new link, its token in the answer and
-// nowhere else) and DELETE /api/pages/shares/<id> (revoke). Writes have the
-// guards of every other write; every route is 404 when links are off.
+// (the list), POST /api/pages/shares (a new link, its token in the answer),
+// GET /api/pages/shares/<id>/link (a sealed link shown again, reveal) and
+// DELETE /api/pages/shares/<id> (revoke). Writes have the guards of every
+// other write; every route is 404 when links are off.
 func (s *Store) shares(w http.ResponseWriter, r *http.Request, role func(*http.Request) string, id string) {
 	if !s.ShareLinks {
 		http.NotFound(w, r)
 		return
 	}
+	id, reveal := strings.CutSuffix(id, "/link")
 	allowed := []string{http.MethodGet, http.MethodPost}
-	if id != "" {
+	switch {
+	case reveal:
+		allowed = []string{http.MethodGet}
+	case id != "":
 		allowed = []string{http.MethodDelete}
 	}
 	if !slices.Contains(allowed, r.Method) {
@@ -578,21 +605,27 @@ func (s *Store) shares(w http.ResponseWriter, r *http.Request, role func(*http.R
 		fail(w, http.StatusForbidden, "Paylaşım bağlantılarını yalnızca editörler yönetebilir.")
 		return
 	}
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet && !reveal {
 		webui.WriteJSON(w, r, s.listShares(time.Now()))
 		return
 	}
+	// the reveal is a GET but answers a secret: it takes the writes' guards
 	if !sameOrigin(r) {
 		fail(w, http.StatusForbidden, "İstek uygulamanın kendi sayfasından gelmedi.")
-		return
-	}
-	if !s.editable {
-		fail(w, http.StatusConflict, "Düzenleme kapalı: rapor diski (REPORT_DATA_DIR) yok ya da okunamadı.")
 		return
 	}
 	user := access.User(r)
 	if !screens.Text(user, 0, maxUser) {
 		user = "" // it is kept in the file, whose check would refuse it
+	}
+	if reveal {
+		// nothing is stored, so the audit line names whoever asked, quoted (control characters escaped)
+		s.reveal(w, access.User(r), id)
+		return
+	}
+	if !s.editable {
+		fail(w, http.StatusConflict, "Düzenleme kapalı: rapor diski (REPORT_DATA_DIR) yok ya da okunamadı.")
+		return
 	}
 	if r.Method == http.MethodDelete {
 		if !shareID.MatchString(id) {
@@ -611,7 +644,7 @@ func (s *Store) shares(w http.ResponseWriter, r *http.Request, role func(*http.R
 			return errNoShare
 		})
 		if saved(w, "share "+id, err) {
-			log.Printf("pages: audit: user %q revoked share link %s (%s %s)", user, id, gone.Target.Kind, gone.Target.ID)
+			log.Printf("pages: audit: user %q revoked share link %s (%s)", user, id, describe(gone.Targets))
 		}
 		return
 	}
@@ -622,8 +655,20 @@ func (s *Store) shares(w http.ResponseWriter, r *http.Request, role func(*http.R
 	var body newShare
 	now := time.Now().UTC().Truncate(time.Second)
 	err := screens.Strict(data, &body)
+	if err == nil && body.Target != nil {
+		if body.Targets != nil {
+			err = errors.New("give targets or target, not both")
+		}
+		body.Targets = []Target{*body.Target}
+	}
 	if err == nil {
-		err = checkTarget(body.Target)
+		err = checkTargets(body.Targets)
+	}
+	if body.Layout == "" {
+		body.Layout = layouts[0]
+	}
+	if err == nil && !slices.Contains(layouts, body.Layout) {
+		err = errors.New(`layout must be "tabs" or "stacked"`)
 	}
 	if err == nil && !screens.Text(body.Label, 0, maxLabel) {
 		err = fmt.Errorf("label must be at most %d characters, without control characters", maxLabel)
@@ -639,11 +684,13 @@ func (s *Store) shares(w http.ResponseWriter, r *http.Request, role func(*http.R
 		expires := body.ExpiresAt.UTC()
 		body.ExpiresAt = &expires
 	}
-	sh := Share{Target: body.Target, Label: body.Label, CreatedBy: user, CreatedAt: now, ExpiresAt: body.ExpiresAt}
+	sh := Share{Targets: body.Targets, Layout: body.Layout, Label: body.Label, CreatedBy: user, CreatedAt: now, ExpiresAt: body.ExpiresAt}
 	var token, key string
 	err = s.write(func(f *file) error {
-		if !s.shows(*f, sh.Target) {
-			return errNotFound
+		for _, t := range sh.Targets {
+			if !s.shows(*f, t) {
+				return errNotFound
+			}
 		}
 		// expired links make room; they show nothing any more
 		maps.DeleteFunc(f.Shares, func(_ string, old Share) bool { return old.expired(now) })
@@ -662,7 +709,9 @@ func (s *Store) shares(w http.ResponseWriter, r *http.Request, role func(*http.R
 		for token == "" || taken(key) {
 			token, key = newToken()
 		}
-		f.Shares[key] = sh
+		sealed := sh
+		sealed.Sealed = s.seal(key, token)
+		f.Shares[key] = sealed
 		return nil
 	})
 	if errors.Is(err, errNotFound) {
@@ -678,11 +727,36 @@ func (s *Store) shares(w http.ResponseWriter, r *http.Request, role func(*http.R
 		expiry = sh.ExpiresAt.Format(time.RFC3339)
 	}
 	// the audit line: who, which link, of what, until when; never the token
-	log.Printf("pages: audit: user %q created share link %s (%s %s, expires %s)", user, key[:shareIDLength], sh.Target.Kind, sh.Target.ID, expiry)
+	log.Printf("pages: audit: user %q created share link %s (%s, expires %s)", user, key[:shareIDLength], describe(sh.Targets), expiry)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]string{"id": key[:shareIDLength], "token": token, "url": "/share#" + token})
+}
+
+// reveal answers GET /api/pages/shares/<id>/link: the link again, when its
+// token unseals. Unknown, expired, unsealed or sealed under another key: one 404.
+func (s *Store) reveal(w http.ResponseWriter, user, id string) {
+	token, found := "", false
+	if shareID.MatchString(id) {
+		now := time.Now()
+		for key, sh := range s.snapshot().Shares {
+			if key[:shareIDLength] == id && !sh.expired(now) {
+				token, found = s.unseal(key, sh)
+				break
+			}
+		}
+	}
+	if !found {
+		fail(w, http.StatusNotFound, "Bu bağlantı tekrar gösterilemez.")
+		return
+	}
+	// the audit line: who, which link; never the token
+	log.Printf("pages: audit: user %q showed share link %s again", user, id)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(map[string]string{"url": "/share#" + token})
 }
 
 // shows reports whether target can be shared: a manager page, or a published

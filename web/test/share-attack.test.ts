@@ -6,7 +6,7 @@
 // server text as text.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { iframeSnippet, readShareMeta, readShares, SHARE_URLS, shareHeaders, shareLink, sharePayload, shareToken, TOKEN_PATTERN } from '../src/exec/share.ts'
+import { iframeSnippet, readShareMeta, readSharePage, readShares, SHARE_URLS, shareHeaders, shareLink, sharePayload, shareToken, TOKEN_PATTERN } from '../src/exec/share.ts'
 
 const token = 'aZ0_-'.repeat(8) + 'abc'
 assert.equal(token.length, 43)
@@ -52,10 +52,10 @@ const src = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8
   assert.equal(snippet.replace(link, ''), '<iframe src="" width="100%" height="900" style="border:0"></iframe>')
   assert.ok(!/["<>]/.test(link))
   // the list is read defensively: no row can smuggle a token or HTML into the table as anything but text
-  const list = readShares([{ id: '<b>', target: { kind: 'page', id: 'exec' }, label: '<script>', createdBy: { toString: () => 'x' }, createdAt: 1 }, { id: 'a1b2c3d4e5f6', target: { kind: 'page', id: 'exec' }, token }])
+  const list = readShares([{ id: '<b>', targets: [{ kind: 'page', id: 'exec' }], label: '<script>', createdBy: { toString: () => 'x' }, createdAt: 1 }, { id: 'a1b2c3d4e5f6', targets: [{ kind: 'page', id: 'exec', token }], token }])
   assert.deepEqual(list, [
-    { id: '<b>', target: { kind: 'page', id: 'exec' }, label: '<script>', createdBy: '', createdAt: '', expiresAt: undefined },
-    { id: 'a1b2c3d4e5f6', target: { kind: 'page', id: 'exec' }, label: undefined, createdBy: '', createdAt: '', expiresAt: undefined },
+    { id: '<b>', targets: [{ kind: 'page', id: 'exec' }], layout: 'tabs', label: '<script>', createdBy: '', createdAt: '', expiresAt: undefined },
+    { id: 'a1b2c3d4e5f6', targets: [{ kind: 'page', id: 'exec' }], layout: 'tabs', label: undefined, createdBy: '', createdAt: '', expiresAt: undefined },
   ])
   assert.ok(!JSON.stringify(list).includes(token), 'an unknown field is dropped')
 }
@@ -63,24 +63,24 @@ const src = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8
 // 3. the payload the editor sends: the label is text (the server refuses control characters), the target is passed as is, nothing else is sent
 {
   const now = Date.parse('2026-12-14T10:00:00Z')
-  const body = sharePayload({ kind: 'screen', id: 'ekran' }, ' <b>etiket</b> ', 'never', '', now).body!
-  assert.deepEqual(Object.keys(body).sort(), ['label', 'target'])
+  const body = sharePayload([{ kind: 'screen', id: 'ekran' }], ' <b>etiket</b> ', 'never', '', now).body!
+  assert.deepEqual(Object.keys(body).sort(), ['label', 'layout', 'targets'])
   assert.equal(body.label, '<b>etiket</b>', 'sent as text; React renders it as text')
   assert.deepEqual(readShares([{ ...body, id: 'a1b2c3d4e5f6', createdBy: 'x', createdAt: 'y' }])[0].label, '<b>etiket</b>')
-  assert.equal(sharePayload({ kind: 'page', id: 'exec' }, '', 'date', '2026-12-13', now).error, 'Bitiş tarihi gelecekte olmalı.', 'yesterday is refused; today at 23:59:59 local is left to the server')
-  assert.equal(sharePayload({ kind: 'page', id: 'exec' }, '', 'date', '9999-12-31', now).error, 'Bitiş tarihi en çok iki yıl sonrası olabilir.')
-  assert.equal(sharePayload({ kind: 'page', id: 'exec' }, '', 'date', '2027-02-30', now).error, undefined, 'an impossible day rolls over; the server still gets a real RFC 3339 instant')
+  assert.equal(sharePayload([{ kind: 'page', id: 'exec' }], '', 'date', '2026-12-13', now).error, 'Bitiş tarihi gelecekte olmalı.', 'yesterday is refused; today at 23:59:59 local is left to the server')
+  assert.equal(sharePayload([{ kind: 'page', id: 'exec' }], '', 'date', '9999-12-31', now).error, 'Bitiş tarihi en çok iki yıl sonrası olabilir.')
+  assert.equal(sharePayload([{ kind: 'page', id: 'exec' }], '', 'date', '2027-02-30', now).error, undefined, 'an impossible day rolls over; the server still gets a real RFC 3339 instant')
 }
 
 // 4. meta from the server is text and a validated widget list: a title with HTML stays a string, a widget list with HTML shows no cards, a target of another kind is dropped
 {
-  const meta = readShareMeta({ title: '<img src=x onerror=alert(1)>', description: '</script><script>alert(1)</script>', widgets: [{ widget: 'highlights', options: { metric: '<b>' } }], target: { kind: 'editor', id: 'x' }, token })
+  const meta = readSharePage({ title: '<img src=x onerror=alert(1)>', description: '</script><script>alert(1)</script>', widgets: [{ widget: 'highlights', options: { metric: '<b>' } }], target: { kind: 'editor', id: 'x' }, token })
   assert.equal(typeof meta.title, 'string')
   assert.equal(meta.target, undefined)
   assert.ok(!JSON.stringify(meta).includes(token))
-  assert.deepEqual(readShareMeta({ widgets: 'x' }).widgets, null)
-  assert.deepEqual(readShareMeta(null).widgets, null)
-  assert.deepEqual(readShareMeta([]).title, 'Paylaşılan görünüm')
+  assert.deepEqual(readSharePage({ widgets: 'x' }).widgets, null)
+  assert.deepEqual(readSharePage(null).widgets, null)
+  assert.deepEqual(readSharePage([]).title, 'Paylaşılan görünüm')
 }
 
 // 5. the share view's code: no HTML injection, no reach into the embedding page, no storage, no cookie, no guarded route, no navigation

@@ -1,21 +1,28 @@
 package pages
 
-// Share links (SHARE_LINKS=on): an editor makes a link that shows one manager
-// page or one published manager screen to whoever holds it, without login,
-// e.g. in a Power BI dashboard. The link shows what a viewer sees on that
-// page and nothing more: the viewer answers of /api/dashboard, /api/insight
-// (custom metrics only those the page shows) and /api/report.
+// Share links (SHARE_LINKS=on): an editor makes a link that shows one to ten
+// manager pages or published manager screens to whoever holds it, without
+// login, e.g. in a Power BI dashboard. The link shows what a viewer sees on
+// those pages and nothing more: the viewer answers of /api/dashboard,
+// /api/insight (custom metrics only those the pages show) and /api/report.
 //
-// The token is 32 random bytes, shown once to the editor who made it. Only its
-// SHA-256 is kept (pages.json, shares); it is never written or logged. The link
+// The token is 32 random bytes. A link is found by the SHA-256 of its token
+// (pages.json, shares); the token is never written in clear or logged. With
+// SHARE_LINK_KEY set (UseShareKey), each new link also keeps its token sealed
+// with AES-256-GCM under that key, its hash bound in as additional data, so an
+// editor can show the link again (GET /api/pages/shares/<id>/link). Without
+// the key, or for a link sealed under another key, the token is shown once,
+// when the link is made; the link works by its hash all the same. The link
 // is /share#<token>: browsers never send the fragment, and the share page sends
 // the token in the X-Share-Token header, so it is in no path or query any
 // access log (router, login proxy, app) can record. A missing, malformed,
-// unknown, expired or revoked token, or one whose page is gone, gets the same
+// unknown, expired or revoked token, or one whose pages are all gone, gets the same
 // 404, so an answer tells nothing about which links exist.
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -34,8 +41,10 @@ import (
 
 const (
 	maxShares = 100
-	maxLabel  = 60
-	maxUser   = 120
+	// maxTargets is as many pages as one link shows.
+	maxTargets = 10
+	maxLabel   = 60
+	maxUser    = 120
 	// shareIDLength is how many hex digits of the hash name a link to editors
 	// (list, revoke, audit log): enough to tell 100 links apart, useless to find the token.
 	shareIDLength = 12
@@ -49,6 +58,8 @@ func maxLife(now time.Time) time.Time { return now.AddDate(2, 0, 0) }
 var (
 	shareKey = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	shareID  = regexp.MustCompile(`^[0-9a-f]{12}$`)
+	// layouts are how a link draws its pages; the first is the default.
+	layouts = []string{"tabs", "stacked"}
 	// screenID is the id rule of a published screen (internal/screens).
 	screenID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 	// titles are the built-in manager pages' names (web/src/exec/screens.ts).
@@ -64,11 +75,20 @@ type Target struct {
 
 // Share is one link, kept under the hex SHA-256 of its token.
 type Share struct {
-	Target    Target     `json:"target"`
+	Targets []Target `json:"targets"`
+	// Legacy is the one target of a 0.0.48 link, read from the file only:
+	// decode moves it into Targets, so it is never written or listed.
+	Legacy *Target `json:"target,omitempty"`
+	// Layout is how a link with several pages draws them: "tabs" (a tab
+	// row) or "stacked" (one under the other). 0.0.48 links have none: tabs.
+	Layout    string     `json:"layout"`
 	Label     string     `json:"label,omitempty"`
 	CreatedBy string     `json:"createdBy"`
 	CreatedAt time.Time  `json:"createdAt"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	// Sealed is the token, sealed under SHARE_LINK_KEY (seal), base64; empty
+	// for a link made without the key. It is never listed.
+	Sealed string `json:"sealed,omitempty"`
 }
 
 func (sh Share) expired(now time.Time) bool { return sh.ExpiresAt != nil && !now.Before(*sh.ExpiresAt) }
@@ -83,19 +103,103 @@ func checkTarget(t Target) error {
 	return nil
 }
 
+// checkTargets: 1 to maxTargets valid targets, none twice.
+func checkTargets(targets []Target) error {
+	if len(targets) == 0 || len(targets) > maxTargets {
+		return fmt.Errorf("targets must hold 1 to %d pages", maxTargets)
+	}
+	for i, t := range targets {
+		if err := checkTarget(t); err != nil {
+			return err
+		}
+		if slices.Contains(targets[:i], t) {
+			return fmt.Errorf("target %s %s is given twice", t.Kind, t.ID)
+		}
+	}
+	return nil
+}
+
+// describe names targets for the audit log: "page exec, screen ekran".
+func describe(targets []Target) string {
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = t.Kind + " " + t.ID
+	}
+	return strings.Join(names, ", ")
+}
+
 func checkShare(sh Share) error {
-	if err := checkTarget(sh.Target); err != nil {
+	if sh.Legacy != nil {
+		return errors.New("target and targets are both set")
+	}
+	if err := checkTargets(sh.Targets); err != nil {
 		return err
 	}
 	switch {
+	case !slices.Contains(layouts, sh.Layout):
+		return errors.New(`layout must be "tabs" or "stacked"`)
 	case !screens.Text(sh.Label, 0, maxLabel):
 		return fmt.Errorf("label must be at most %d characters", maxLabel)
 	case !screens.Text(sh.CreatedBy, 0, maxUser):
 		return errors.New("createdBy is not a user name")
 	case sh.CreatedAt.IsZero():
 		return errors.New("createdAt is missing")
+	case sh.Sealed != "" && len(sh.Sealed) != sealedLength:
+		return errors.New("sealed is not a sealed token")
+	}
+	if sh.Sealed != "" {
+		if _, err := base64.StdEncoding.DecodeString(sh.Sealed); err != nil {
+			return errors.New("sealed is not a sealed token")
+		}
 	}
 	return nil
+}
+
+// sealedLength is the base64 length of nonce, 43-character token and tag.
+var sealedLength = base64.StdEncoding.EncodedLen(12 + 43 + 16)
+
+// UseShareKey turns on showing links again: secret is SHARE_LINK_KEY, whose
+// SHA-256 is the AES-256-GCM key. "" leaves it off. Call it before serving.
+func (s *Store) UseShareKey(secret string) {
+	if secret == "" {
+		s.aead = nil
+		return
+	}
+	key := sha256.Sum256([]byte(secret))
+	block, _ := aes.NewCipher(key[:]) // a 32-byte key never fails
+	s.aead, _ = cipher.NewGCM(block)  // nor does the standard nonce size
+}
+
+// seal encrypts token for the link kept under id (its hex SHA-256), with a
+// random 12-byte nonce and id as additional data: the result opens for that
+// entry only. "" without a key.
+func (s *Store) seal(id, token string) string {
+	if s.aead == nil {
+		return ""
+	}
+	nonce := make([]byte, s.aead.NonceSize())
+	_, _ = rand.Read(nonce) // never fails (crypto/rand, Go 1.24+)
+	return base64.StdEncoding.EncodeToString(s.aead.Seal(nonce, nonce, []byte(token), []byte(id)))
+}
+
+// unseal is the token of the link kept under id, or false: no key, nothing
+// sealed, another key (a rotated Secret), another entry's ciphertext, or a
+// token whose hash is not id. The error is never passed on: it would say nothing
+// useful and must never carry key or token.
+func (s *Store) unseal(id string, sh Share) (string, bool) {
+	if s.aead == nil || sh.Sealed == "" {
+		return "", false
+	}
+	raw, err := base64.StdEncoding.DecodeString(sh.Sealed)
+	n := s.aead.NonceSize()
+	if err != nil || len(raw) < n {
+		return "", false
+	}
+	token, err := s.aead.Open(nil, raw[:n], raw[n:], []byte(id))
+	if err != nil || hash(string(token)) != id {
+		return "", false
+	}
+	return string(token), true
 }
 
 // newToken is 32 bytes from crypto/rand, base64url without padding (43
@@ -123,10 +227,10 @@ func metricIDs(widgets []screens.Widget) []string {
 	return out
 }
 
-// view is what a working link shows: the page's title and widgets (nil for a
+// page is one page a working link shows: its title and widgets (nil for a
 // page that shows its built-in ones), and the custom metrics it may read.
 // Target tells the UI which built-in page to draw when Widgets is nil.
-type view struct {
+type page struct {
 	Target      Target           `json:"target"`
 	Title       string           `json:"title"`
 	Description string           `json:"description,omitempty"`
@@ -135,50 +239,69 @@ type view struct {
 	Namespaces []string `json:"namespaces,omitempty"`
 	// Metrics are the definitions (id, title, unit, view) of the custom
 	// metrics the widgets show, from the shared screens file.
-	Metrics     []screens.Metric `json:"metrics"`
-	GeneratedAt time.Time        `json:"generatedAt"`
+	Metrics []screens.Metric `json:"metrics"`
 }
 
-// lookup finds what token shows at now; false for a token that shows nothing:
-// links off, not a token, unknown, expired, or a target that is gone or is no
-// longer a manager screen. A manager page shows what a viewer would see on
-// it: the page as editors saved it, else the shared file's manager screen for
-// everyone that replaces it, else the built-in page.
-func (s *Store) lookup(token string, now time.Time, shared screens.Snapshot) (view, bool) {
+// meta is the answer of GET /api/share/meta.
+type meta struct {
+	Pages       []page    `json:"pages"`
+	Layout      string    `json:"layout"`
+	GeneratedAt time.Time `json:"generatedAt"`
+}
+
+// lookup finds the pages token shows at now; false for a token that shows
+// nothing: links off, not a token, unknown, expired, or every target gone or
+// no longer a manager screen (such a target is skipped).
+func (s *Store) lookup(token string, now time.Time, shared screens.Snapshot) ([]page, string, bool) {
 	if !s.ShareLinks || !webui.ShareToken.MatchString(token) {
-		return view{}, false
+		return nil, "", false
 	}
 	data := s.snapshot()
 	sh, found := data.Shares[hash(token)]
 	if !found || sh.expired(now) {
-		return view{}, false
+		return nil, "", false
 	}
-	v := view{Target: sh.Target, GeneratedAt: now.UTC()}
-	switch sh.Target.Kind {
+	var out []page
+	for _, t := range sh.Targets {
+		if p, ok := resolve(data, t, shared); ok {
+			out = append(out, p)
+		}
+	}
+	return out, sh.Layout, len(out) > 0
+}
+
+// resolve is what a target shows. A manager page shows what a viewer would
+// see on it: the page as editors saved it, else the shared file's manager
+// screen for everyone that replaces it, else the built-in page.
+func resolve(data file, t Target, shared screens.Snapshot) (page, bool) {
+	p := page{Target: t}
+	switch t.Kind {
 	case "page":
-		v.Title, v.Widgets = titles[sh.Target.ID], data.Pages[sh.Target.ID].Widgets
-		if v.Widgets == nil {
+		p.Title, p.Widgets = titles[t.ID], data.Pages[t.ID].Widgets
+		if p.Widgets == nil {
 			for _, screen := range shared.Screens {
-				if screen.Replaces == sh.Target.ID && screen.Audience == "manager" && len(screen.Groups) == 0 {
-					v.Title, v.Description, v.Widgets, v.Namespaces = screen.Title, screen.Description, screen.Widgets, screen.Namespaces
+				if screen.Replaces == t.ID && screen.Audience == "manager" && len(screen.Groups) == 0 {
+					p.Title, p.Description, p.Widgets, p.Namespaces = screen.Title, screen.Description, screen.Widgets, screen.Namespaces
 					break
 				}
 			}
 		}
 	case "screen":
-		screen, found := data.Screens[sh.Target.ID]
+		screen, found := data.Screens[t.ID]
 		if !found || screen.Audience != "manager" {
-			return view{}, false
+			return page{}, false
 		}
-		v.Title, v.Description, v.Widgets, v.Namespaces = screen.Title, screen.Description, screen.Widgets, screen.Namespaces
+		p.Title, p.Description, p.Widgets, p.Namespaces = screen.Title, screen.Description, screen.Widgets, screen.Namespaces
 	}
-	return v, v.Title != ""
+	return p, p.Title != ""
 }
 
 // listed is a link as GET /api/pages/shares shows it to editors.
 type listed struct {
 	ID string `json:"id"`
 	Share
+	// Showable: the link can be shown again (its token unseals under the key).
+	Showable bool `json:"showable"`
 }
 
 // listShares lists the links that still work at now; expired ones are dropped.
@@ -186,7 +309,9 @@ func (s *Store) listShares(now time.Time) []listed {
 	out := []listed{} // [] not null in JSON
 	for key, sh := range s.snapshot().Shares {
 		if !sh.expired(now) {
-			out = append(out, listed{ID: key[:shareIDLength], Share: sh})
+			_, showable := s.unseal(key, sh)
+			sh.Sealed = "" // never listed
+			out = append(out, listed{ID: key[:shareIDLength], Share: sh, Showable: showable})
 		}
 	}
 	slices.SortFunc(out, func(a, b listed) int { return b.CreatedAt.Compare(a.CreatedAt) })
@@ -197,13 +322,13 @@ func (s *Store) listShares(now time.Time) []listed {
 // off (no THANOS_URL, no report): it answers 404 like the app's own route.
 type Views struct {
 	Dashboard func(ctx context.Context) any
-	// Insight gets the custom metrics the shared page shows; it sends no other.
+	// Insight gets the custom metrics the shared pages show; it sends no other.
 	Insight func(metrics map[string]bool) any
 	Report  func() any
 }
 
 // Public answers the links' routes, which the login proxy lets through
-// without login and roles.Guard does not wrap: GET /api/share/meta (the page)
+// without login and roles.Guard does not wrap: GET /api/share/meta (the pages)
 // and /api/share/dashboard, /insight and /report (its data), each with the
 // token in exactly one X-Share-Token header (webui.ShareHeader), never in the
 // path. shared gives the shared screens file, for the metric definitions.
@@ -219,24 +344,28 @@ func (s *Store) Public(shared func() screens.Snapshot, views Views) http.Handler
 			token = values[0] // lookup checks its shape before hashing it
 		}
 		file := shared()
-		v, found := s.lookup(token, time.Now(), file)
+		now := time.Now()
+		pages, layout, found := s.lookup(token, now, file)
 		if !found {
 			fail(w, http.StatusNotFound, invalidLink)
 			return
 		}
-		metrics := map[string]bool{}
-		for _, id := range metricIDs(v.Widgets) {
-			metrics[id] = true
+		metrics := map[string]bool{} // the union over the link's pages
+		for i, p := range pages {
+			ids := metricIDs(p.Widgets)
+			pages[i].Metrics = []screens.Metric{}
+			for _, m := range file.Metrics {
+				if slices.Contains(ids, m.ID) {
+					pages[i].Metrics = append(pages[i].Metrics, m)
+				}
+			}
+			for _, id := range ids {
+				metrics[id] = true
+			}
 		}
 		switch {
 		case part == "meta":
-			v.Metrics = []screens.Metric{}
-			for _, m := range file.Metrics {
-				if metrics[m.ID] {
-					v.Metrics = append(v.Metrics, m)
-				}
-			}
-			webui.WriteJSON(w, r, v)
+			webui.WriteJSON(w, r, meta{Pages: pages, Layout: layout, GeneratedAt: now.UTC()})
 		case part == "dashboard" && views.Dashboard != nil:
 			webui.WriteJSON(w, r, views.Dashboard(r.Context()))
 		case part == "insight" && views.Insight != nil:

@@ -11,7 +11,9 @@
 #
 # The Azure and LiteLLM Secrets are not created here; they are referenced by
 # name and key, so an existing Secret (for example LiteLLM's own master key
-# Secret) can be reused. The only Secret created here is the proxy's cookie secret.
+# Secret) can be reused. The share links' key Secret (SHARE_SECRET_NAME) is not
+# created here either: it is made once by hand, so no re-deploy changes it. The
+# only Secret created here is the proxy's cookie secret.
 apiVersion: template.openshift.io/v1
 kind: Template
 metadata:
@@ -28,7 +30,7 @@ parameters:
     value: mlops-dashboard
   - name: IMAGE
     description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
-    value: mustafa12/monitor:0.0.48
+    value: mustafa12/monitor:0.0.49
   - name: IMAGE_PULL_POLICY
     description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent
@@ -76,6 +78,9 @@ parameters:
     value: mlops-dashboard-secrets
   - name: LITELLM_SECRET_KEY
     value: LITELLM_MASTER_KEY
+  - name: SHARE_SECRET_NAME
+    description: Secret whose "key" seals the token of each new share link (SHARE_LINK_KEY, at least 32 characters) so editors can show a link again; APP_NAME-share (change it with APP_NAME). Made once, never by this Template, so a re-deploy never changes it - oc create secret generic APP_NAME-share --from-literal=key="$(openssl rand -base64 32)". Optional - without it a link is shown only when it is made. Read README, Paylaşım Bağlantısı Ve Power BI.
+    value: mlops-dashboard-share
 
   # App settings (ConfigMap)
   - name: OPENSHIFT_CONSOLE_URL
@@ -147,7 +152,7 @@ parameters:
     description: on or off. On lets editors make share links - an address that shows one manager page, as a viewer sees it, to whoever holds it, WITHOUT login (e.g. in a Power BI dashboard). Off, every share address answers 404. Read README, Paylaşım Bağlantısı Ve Power BI. On by default; no link exists until an editor makes one.
     value: "on"
   - name: EMBED_ALLOWED_ORIGINS
-    description: Comma list of the exact https origins that may show a share page in a frame, e.g. https://app.powerbi.com (lower case, no path, no wildcard, at most 10). Empty - share pages cannot be framed. Every other page of the app can never be framed.
+    description: Comma list of the exact https origins that may show a share page in a frame, e.g. https://app.powerbi.com (lower case, no path, at most 10). A leading "*." takes every subdomain (https://*.powerbi.com); a wildcard over a public suffix (*.co.uk, *.com.tr, *.github.io) is refused. Name only domains the company controls or trusts. Empty - share pages cannot be framed. Every other page of the app can never be framed.
     value: https://app.powerbi.com
   - name: REPORT_TIMEZONE
     description: IANA time zone whose calendar days the period report counts in (weekly, monthly and yearly figures), e.g. Europe/Istanbul. Empty counts UTC days. LiteLLM spend days are always UTC days.
@@ -357,6 +362,15 @@ objects:
                     secretKeyRef:
                       name: ${LITELLM_SECRET_NAME}
                       key: ${LITELLM_SECRET_KEY}
+                      optional: true
+                # optional: without it a share link is shown once (as before 0.0.49).
+                # The Secret is made by hand, once (README); whoever can read it and
+                # pages.json on the report volume can open every link.
+                - name: SHARE_LINK_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: ${SHARE_SECRET_NAME}
+                      key: key
                       optional: true
               volumeMounts:
                 - name: access

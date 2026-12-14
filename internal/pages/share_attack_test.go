@@ -59,7 +59,7 @@ func TestTokenVariantsGetTheSame404AsAnUnknownToken(t *testing.T) {
 	}
 	expiredTok, expiredKey := newToken()
 	past := time.Now().Add(-time.Second)
-	s.snapshot().Shares[expiredKey] = Share{Target: Target{Kind: "page", ID: "exec"}, CreatedBy: "ayse", CreatedAt: past, ExpiresAt: &past}
+	s.snapshot().Shares[expiredKey] = Share{Targets: []Target{{Kind: "page", ID: "exec"}}, CreatedBy: "ayse", CreatedAt: past, ExpiresAt: &past}
 	unknown, _ := newToken()
 
 	variants := map[string]string{
@@ -150,10 +150,10 @@ func TestExpiryBoundaryWithAControlledClock(t *testing.T) {
 		exp.Add(time.Nanosecond):       false,
 		exp.Add(24 * time.Hour):        false,
 	} {
-		if _, found := s.lookup(dated.Token, now, shared()); found != alive {
+		if _, _, found := s.lookup(dated.Token, now, shared()); found != alive {
 			t.Errorf("at %s: alive %v, want %v", now.Format(time.RFC3339Nano), found, alive)
 		}
-		if _, found := s.lookup(forever.Token, now.AddDate(100, 0, 0), shared()); !found {
+		if _, _, found := s.lookup(forever.Token, now.AddDate(100, 0, 0), shared()); !found {
 			t.Errorf("a link without expiry ended at %s", now.AddDate(100, 0, 0))
 		}
 	}
@@ -162,10 +162,10 @@ func TestExpiryBoundaryWithAControlledClock(t *testing.T) {
 	for _, days := range []int{7, 30, 90} {
 		at := now.Add(time.Duration(days) * 24 * time.Hour).Truncate(time.Second)
 		link := create(t, s, `{"target":{"kind":"page","id":"exec"},"expiresAt":"`+at.Format(time.RFC3339)+`"}`)
-		if _, found := s.lookup(link.Token, at.Add(-time.Second), shared()); !found {
+		if _, _, found := s.lookup(link.Token, at.Add(-time.Second), shared()); !found {
 			t.Errorf("%d days: dead a second early", days)
 		}
-		if _, found := s.lookup(link.Token, at, shared()); found {
+		if _, _, found := s.lookup(link.Token, at, shared()); found {
 			t.Errorf("%d days: alive at expiry", days)
 		}
 	}
@@ -297,7 +297,7 @@ func TestRestartKeepsValidLinksAndExpiredOnesStayDead(t *testing.T) {
 	var expired []string
 	for len(f.Shares) < maxShares {
 		tok, key := newToken()
-		f.Shares[key] = Share{Target: Target{Kind: "page", ID: "exec"}, CreatedBy: "ayse", CreatedAt: past, ExpiresAt: &past}
+		f.Shares[key] = Share{Targets: []Target{{Kind: "page", ID: "exec"}}, CreatedBy: "ayse", CreatedAt: past, ExpiresAt: &past}
 		expired = append(expired, tok)
 	}
 	data, _ := json.Marshal(f)

@@ -84,6 +84,7 @@ func TestThanosDaysAlignToTheLocalCalendar(t *testing.T) {
 	location := istanbul(t)
 	now := time.Date(2026, 12, 11, 10, 30, 0, 0, location)
 	midnight := time.Date(2026, 12, 11, 0, 0, 0, 0, location).Unix()
+	pieces := map[string][][2]int64{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		query := q.Get("query")
@@ -99,12 +100,24 @@ func TestThanosDaysAlignToTheLocalCalendar(t *testing.T) {
 			}
 		}
 		if r.URL.Path == "/api/v1/query_range" {
-			if q.Get("end") != strconv.FormatInt(midnight, 10) || q.Get("step") != "86400" ||
-				q.Get("start") != strconv.FormatInt(time.Date(2026, 10, 12, 0, 0, 0, 0, location).Unix(), 10) || !strings.Contains(query, "[1d]") && !(gpu && strings.Contains(query, "[1d:5m]")) {
+			// the 61 closed days come in pieces of at most rangeDays points, back to back
+			start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+			end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+			first := time.Date(2026, 10, 12, 0, 0, 0, 0, location).Unix()
+			if start < first || end > midnight+3600 || end < start || (end-start)/86400 >= rangeDays || q.Get("step") != "86400" ||
+				!strings.Contains(query, "[1d]") && !(gpu && strings.Contains(query, "[1d:5m]")) {
 				t.Errorf("range query %v", q)
 			}
-			fmt.Fprintf(w, `{"data":{"result":[{"metric":{%s},"values":[[%d,"3"],[%d,"5"]]},{"metric":{"model_name":"Bad Name"},"values":[[%d,"9"]]}]}}`,
-				labels, midnight-86400, midnight, midnight)
+			pieces[query] = append(pieces[query], [2]int64{start, end})
+			// a real server answers only the points inside the range
+			points := []string{}
+			for _, p := range [][2]any{{midnight - 86400, "3"}, {midnight, "5"}} {
+				if at := p[0].(int64); at >= start && at <= end {
+					points = append(points, fmt.Sprintf(`[%d,"%s"]`, at, p[1]))
+				}
+			}
+			fmt.Fprintf(w, `{"data":{"result":[{"metric":{%s},"values":[%s]},{"metric":{"model_name":"Bad Name"},"values":[[%d,"9"]]}]}}`,
+				labels, strings.Join(points, ","), end)
 			return
 		}
 		if !strings.Contains(query, "[37800s]") && !(gpu && strings.Contains(query, "[37800s:5m]")) {
@@ -115,8 +128,20 @@ func TestThanosDaysAlignToTheLocalCalendar(t *testing.T) {
 	defer server.Close()
 
 	days, failed, total := readThanos(context.Background(), thanos.New(server.URL, time.Second), config.ServingRules{GPUResourceName: "nvidia.com/gpu"}, now)
-	if failed != 0 || total != 10 {
+	if failed != 0 || total != 25 {
 		t.Fatalf("failed %d of %d", failed, total)
+	}
+	// every metric's pieces cover the 61 closed days, back to back, without overlap;
+	// the last ends an hour after midnight, for a grid point shifted by summer time
+	for query, ranges := range pieces {
+		if ranges[0][0] != time.Date(2026, 10, 12, 0, 0, 0, 0, location).Unix() || ranges[len(ranges)-1][1] != midnight+3600 {
+			t.Errorf("%s covers %v", query, ranges)
+		}
+		for i := 1; i < len(ranges); i++ {
+			if ranges[i][0] != ranges[i-1][1]+86400 {
+				t.Errorf("%s pieces %v and %v are not back to back", query, ranges[i-1], ranges[i])
+			}
+		}
 	}
 	for day, want := range map[string]float64{"2026-12-09": 3, "2026-12-10": 5, "2026-12-11": 2} {
 		if got := days[day][Rows]["ornek-skor"]; got != want {

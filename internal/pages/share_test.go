@@ -88,7 +88,7 @@ func TestTokenIsRandomShownOnceAndOnlyItsHashIsKept(t *testing.T) {
 	// the list shows no token, only the short id
 	rec := serve(s, write(http.MethodGet, "shares", "editor", ""))
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), a.Token) || strings.Contains(rec.Body.String(), hash(a.Token)) ||
-		!strings.Contains(rec.Body.String(), `"id":"`+a.ID+`","target":{"kind":"page","id":"exec"},"label":"Power BI","createdBy":"ayse"`) {
+		!strings.Contains(rec.Body.String(), `"id":"`+a.ID+`","targets":[{"kind":"page","id":"exec"}],"layout":"tabs","label":"Power BI","createdBy":"ayse"`) {
 		t.Fatalf("list = %d %s", rec.Code, rec.Body)
 	}
 	// it still works after a restart, from the file
@@ -133,8 +133,8 @@ func TestALinkThatShowsNothingIsOneAndTheSame404(t *testing.T) {
 	mlopsToken, mlopsKey := newToken()
 	past := time.Now().Add(-time.Minute)
 	f := s.snapshot()
-	f.Shares[expiredKey] = Share{Target: Target{Kind: "page", ID: "exec"}, CreatedBy: "ayse", CreatedAt: past.Add(-time.Hour), ExpiresAt: &past}
-	f.Shares[mlopsKey] = Share{Target: Target{Kind: "screen", ID: "mlops"}, CreatedBy: "ayse", CreatedAt: past}
+	f.Shares[expiredKey] = Share{Targets: []Target{{Kind: "page", ID: "exec"}}, CreatedBy: "ayse", CreatedAt: past.Add(-time.Hour), ExpiresAt: &past}
+	f.Shares[mlopsKey] = Share{Targets: []Target{{Kind: "screen", ID: "mlops"}}, CreatedBy: "ayse", CreatedAt: past}
 	data, _ := json.Marshal(f)
 	if err := os.WriteFile(filepath.Join(dir, fileName), data, 0o600); err != nil {
 		t.Fatal(err)
@@ -481,7 +481,7 @@ func TestExpiredLinksAreDropped(t *testing.T) {
 	_, expiredKey := newToken()
 	past := time.Now().Add(-time.Minute)
 	f := s.snapshot()
-	f.Shares[expiredKey] = Share{Target: Target{Kind: "page", ID: "exec"}, CreatedBy: "ayse", CreatedAt: past.Add(-time.Hour), ExpiresAt: &past}
+	f.Shares[expiredKey] = Share{Targets: []Target{{Kind: "page", ID: "exec"}}, CreatedBy: "ayse", CreatedAt: past.Add(-time.Hour), ExpiresAt: &past}
 	data, _ := json.Marshal(f)
 	if err := os.WriteFile(filepath.Join(dir, fileName), data, 0o600); err != nil {
 		t.Fatal(err)
@@ -506,5 +506,166 @@ func TestExpiredLinksAreDropped(t *testing.T) {
 	file, err := os.ReadFile(filepath.Join(dir, fileName))
 	if err != nil || strings.Contains(string(file), expiredKey) || !strings.Contains(string(file), hash(live.Token)) {
 		t.Fatalf("file after a write (%v): %s", err, file)
+	}
+}
+
+// metaPages reads GET /api/share/meta: the pages' targets and their metric ids.
+func metaPages(t *testing.T, s *Store, token string) (targets []Target, metrics [][]string) {
+	t.Helper()
+	rec := public(s, views, http.MethodGet, "meta", token)
+	var out struct {
+		Pages []struct {
+			Target  Target
+			Metrics []map[string]any
+		}
+		GeneratedAt time.Time
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.GeneratedAt.IsZero() {
+		t.Fatalf("meta = %d %s", rec.Code, rec.Body)
+	}
+	for _, p := range out.Pages {
+		targets = append(targets, p.Target)
+		ids := []string{}
+		for _, m := range p.Metrics {
+			ids = append(ids, m["id"].(string))
+		}
+		metrics = append(metrics, ids)
+	}
+	return targets, metrics
+}
+
+// One link shows several pages, in the order given; its custom metrics are
+// the union of its pages' ones and no other screen's.
+func TestALinkShowsSeveralPages(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	s, _ := openShares(t)
+	serve(s, write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "manager", `"viewer"`, "", "gpu-by-team")))
+	serve(s, write(http.MethodPut, "screens/baska", "editor", screen("baska", "manager", `"viewer"`, "", "gizli-metrik")))
+	link := create(t, s, `{"targets":[{"kind":"page","id":"exec"},{"kind":"screen","id":"ekran"},{"kind":"page","id":"exec-usage"}],"label":"Üç sayfa"}`)
+	targets, metrics := metaPages(t, s, link.Token)
+	want := []Target{{"page", "exec"}, {"screen", "ekran"}, {"page", "exec-usage"}}
+	if !reflect.DeepEqual(targets, want) || !reflect.DeepEqual(metrics, [][]string{{}, {"gpu-by-team"}, {}}) {
+		t.Fatalf("pages %v, metrics %v", targets, metrics)
+	}
+	meta := public(s, views, http.MethodGet, "meta", link.Token).Body.String()
+	if !strings.Contains(meta, `"layout":"tabs","generatedAt"`) {
+		t.Errorf("the default layout is tabs: %s", meta)
+	}
+	stacked := create(t, s, `{"targets":[{"kind":"page","id":"exec"},{"kind":"page","id":"exec-usage"}],"layout":"stacked"}`)
+	if got := public(s, views, http.MethodGet, "meta", stacked.Token).Body.String(); !strings.Contains(got, `"layout":"stacked"`) {
+		t.Errorf("stacked meta: %s", got)
+	}
+	if strings.Contains(meta, "sum(") || strings.Contains(meta, "Üç sayfa") || strings.Contains(meta, "gizli-metrik") {
+		t.Errorf("meta tells too much: %s", meta)
+	}
+	if got := strings.TrimSpace(public(s, views, http.MethodGet, "insight", link.Token).Body.String()); got != `{"metrics":{"gpu-by-team":true},"view":"insight-viewer"}` {
+		t.Errorf("insight = %s", got)
+	}
+	list := serve(s, write(http.MethodGet, "shares", "editor", "")).Body.String()
+	if !strings.Contains(list, `"targets":[{"kind":"page","id":"exec"},{"kind":"screen","id":"ekran"},{"kind":"page","id":"exec-usage"}]`) || strings.Contains(list, `"target":`) {
+		t.Errorf("list = %s", list)
+	}
+	if !strings.Contains(buf.String(), `created share link `+link.ID+` (page exec, screen ekran, page exec-usage, expires never)`) {
+		t.Errorf("log = %s", buf.String())
+	}
+}
+
+func TestLinkTargetLimits(t *testing.T) {
+	s, _ := openShares(t)
+	serve(s, write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "manager", `"viewer"`, "", "gpu-by-team")))
+	serve(s, write(http.MethodPut, "screens/mlops", "editor", screen("mlops", "mlops", "", "", "gpu-by-team")))
+	ten := []string{}
+	for _, id := range ids[:5] {
+		ten = append(ten, `{"kind":"page","id":"`+id+`"}`)
+	}
+	for i := range 5 {
+		id := fmt.Sprintf("e%d", i)
+		serve(s, write(http.MethodPut, "screens/"+id, "editor", screen(id, "manager", `"viewer"`, "", "gpu-by-team")))
+		ten = append(ten, `{"kind":"screen","id":"`+id+`"}`)
+	}
+	list := func(t ...string) string { return `{"targets":[` + strings.Join(t, ",") + `]}` }
+	for body, want := range map[string]int{
+		list(ten...): http.StatusCreated,
+		list(append(ten, `{"kind":"screen","id":"ekran"}`)...): http.StatusBadRequest,
+		list():             http.StatusBadRequest,
+		`{"targets":null}`: http.StatusBadRequest,
+		list(`{"kind":"page","id":"exec"}`, `{"kind":"page","id":"exec"}`):                     http.StatusBadRequest,
+		list(`{"kind":"page","id":"exec"}`, `{"kind":"widget","id":"exec"}`):                   http.StatusBadRequest,
+		list(`{"kind":"page","id":"exec"}`, `{"kind":"screen","id":"yok"}`):                    http.StatusNotFound,
+		list(`{"kind":"page","id":"exec"}`, `{"kind":"screen","id":"mlops"}`):                  http.StatusNotFound,
+		list(`{"kind":"page","id":"exec"}`, `{"kind":"screen","id":"ekran"}`):                  http.StatusCreated,
+		`{"target":{"kind":"page","id":"exec"},"targets":[{"kind":"page","id":"exec-usage"}]}`: http.StatusBadRequest,
+		`{"targets":[{"kind":"page","id":"exec"}],"layout":"stacked"}`:                         http.StatusCreated,
+		`{"targets":[{"kind":"page","id":"exec"}],"layout":"grid"}`:                            http.StatusBadRequest,
+		`{"targets":[{"kind":"page","id":"exec"}],"layout":"Tabs"}`:                            http.StatusBadRequest,
+	} {
+		if rec := serve(s, write(http.MethodPost, "shares", "editor", body)); rec.Code != want {
+			t.Errorf("%.120s = %d %s, want %d", body, rec.Code, rec.Body, want)
+		}
+	}
+}
+
+// A page of a link that is gone is skipped; when none is left, the link gets
+// the same 404 as an unknown token, and unpublishing its last screen drops it.
+func TestALinkSkipsItsDeadPages(t *testing.T) {
+	s, _ := openShares(t)
+	serve(s, write(http.MethodPut, "screens/ekran", "editor", screen("ekran", "manager", `"viewer"`, "", "gpu-by-team")))
+	serve(s, write(http.MethodPut, "screens/ekip", "editor", screen("ekip", "manager", `"viewer"`, "", "gizli-metrik")))
+	link := create(t, s, `{"targets":[{"kind":"screen","id":"ekran"},{"kind":"screen","id":"ekip"}]}`)
+	serve(s, write(http.MethodDelete, "screens/ekran", "editor", ""))
+	if targets, metrics := metaPages(t, s, link.Token); !reflect.DeepEqual(targets, []Target{{"screen", "ekip"}}) || !reflect.DeepEqual(metrics, [][]string{{"gizli-metrik"}}) {
+		t.Fatalf("after one unpublished: %v %v", targets, metrics)
+	}
+	if got := strings.TrimSpace(public(s, views, http.MethodGet, "insight", link.Token).Body.String()); got != `{"metrics":{"gizli-metrik":true},"view":"insight-viewer"}` {
+		t.Errorf("insight = %s", got)
+	}
+	// made an MLOps screen, the last page is gone: the 404 of an unknown token
+	serve(s, write(http.MethodPut, "screens/ekip", "editor", screen("ekip", "mlops", "", "", "gizli-metrik")))
+	unknown, _ := newToken()
+	for _, part := range []string{"meta", "dashboard", "insight", "report"} {
+		want, got := public(s, views, http.MethodGet, part, unknown), public(s, views, http.MethodGet, part, link.Token)
+		if got.Code != http.StatusNotFound || got.Body.String() != want.Body.String() || !reflect.DeepEqual(got.Header(), want.Header()) {
+			t.Errorf("%s: %d %v %s", part, got.Code, got.Header(), got.Body)
+		}
+	}
+	serve(s, write(http.MethodDelete, "screens/ekip", "editor", ""))
+	if n := len(s.snapshot().Shares); n != 0 {
+		t.Errorf("%d links left after their screens went", n)
+	}
+}
+
+// A 0.0.48 file keeps a link's one page as "target": it is read as a
+// one-page link, and written back as "targets".
+func TestA0048LinkStillWorks(t *testing.T) {
+	dir := t.TempDir()
+	token, key := newToken()
+	old := `{"version":1,"pages":{},"shares":{"` + key + `":{"target":{"kind":"page","id":"exec-usage"},"label":"Eski","createdBy":"ayse","createdAt":"2026-12-01T10:00:00Z"}}}`
+	if err := os.WriteFile(filepath.Join(dir, fileName), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := Open(dir)
+	s.ShareLinks = true
+	if targets, _ := metaPages(t, s, token); !reflect.DeepEqual(targets, []Target{{"page", "exec-usage"}}) {
+		t.Fatalf("old link: %v", targets)
+	}
+	list := serve(s, write(http.MethodGet, "shares", "editor", "")).Body.String()
+	if !strings.Contains(list, `"targets":[{"kind":"page","id":"exec-usage"}],"layout":"tabs","label":"Eski"`) || strings.Contains(list, `"target":`) {
+		t.Errorf("list = %s", list)
+	}
+	create(t, s, `{"targets":[{"kind":"page","id":"exec"}]}`)
+	file, _ := os.ReadFile(filepath.Join(dir, fileName))
+	if strings.Contains(string(file), `"target":`) || !strings.Contains(string(file), `"targets":[{"kind":"page","id":"exec-usage"}],"layout":"tabs"`) {
+		t.Errorf("file = %s", file)
+	}
+	// both forms in one entry are refused
+	bad := strings.Replace(old, `"label"`, `"layout":"grid","label"`, 1)
+	if _, err := decode([]byte(bad)); err == nil {
+		t.Error("an unknown layout was accepted")
+	}
+	both := strings.Replace(old, `"label"`, `"targets":[{"kind":"page","id":"exec"}],"label"`, 1)
+	if _, err := decode([]byte(both)); err == nil {
+		t.Error("target and targets together were accepted")
 	}
 }

@@ -17,6 +17,8 @@ export type PageSettings = {
   editable: boolean; pages: Partial<Record<ManagerPage, PageSetting>>; screens: PublishedScreen[]
   /** The server makes share links (SHARE_LINKS=on): the editor gets "Paylaş". Absent: off. */
   shareLinks?: true
+  /** The server keeps links sealed (SHARE_LINK_KEY): an editor can show a link again. */
+  shareShowable?: true
 }
 /** As many published screens as the shared file may hold (the server's limit). */
 export const MAX_PUBLISHED = 50
@@ -50,7 +52,7 @@ export function readPageSettings(body: unknown): PageSettings {
     const roles = isRecord(item) ? cleanRoles(item.roles) : undefined
     return [roles?.length ? { ...screen, roles } : screen]
   })
-  return { editable: raw.editable === true, pages, screens, ...(raw.shareLinks === true ? { shareLinks: true as const } : {}) }
+  return { editable: raw.editable === true, pages, screens, ...(raw.shareLinks === true ? { shareLinks: true as const } : {}), ...(raw.shareShowable === true ? { shareShowable: true as const } : {}) }
 }
 
 /**

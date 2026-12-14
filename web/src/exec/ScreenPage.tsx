@@ -366,7 +366,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
     {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
       onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}
     {dialog === 'publish' ? <PublishDialog screen={screen} onPublish={publish} onClose={() => setDialog(null)} /> : null}
-    {dialog === 'share' && shareTarget ? <ShareDialog target={shareTarget} title={screen.title} onClose={() => setDialog(null)} /> : null}
+    {dialog === 'share' && shareTarget ? <ShareDialog target={shareTarget} title={screen.title} published={pages.settings?.screens ?? []} showable={pages.settings?.shareShowable} onClose={() => setDialog(null)} /> : null}
     {dialog === 'export' ? <ExportDialog screen={screen} sharedOn={screens.shared.enabled} onClose={() => setDialog(null)} /> : null}
   </div>
 }

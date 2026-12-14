@@ -52,6 +52,10 @@ const header = `# MLOps Monitor: tek dosyayla kurulum (örnek değerlerle).
 #   3. Uygulayın (cluster-admin ile):   oc apply -f deploy/install.prod.yaml
 #   4. Doğrulayın:   oc rollout status deployment/mlops-dashboard -n mlops-apps
 #                    oc get route mlops-dashboard -n mlops-apps -o jsonpath='{.spec.host}{"\n"}'
+#   5. Paylaşım bağlantılarının anahtarı (isteğe bağlı, yalnız ilk kurulumda bir kez; bu dosyada yoktur,
+#      yeniden uygulamak onu değiştirmez; yoksa bağlantı yalnız oluşturulurken bir kez gösterilir):
+#        oc create secret generic mlops-dashboard-share -n mlops-apps --from-literal=key="$(openssl rand -base64 32)"
+#        oc rollout restart deployment/mlops-dashboard -n mlops-apps
 #
 # Yetkiyi sonradan değiştirmek için "mlops-dashboard-access" ConfigMap'indeki listeleri düzenleyip
 # aynı komutu yeniden çalıştırın; pod yeniden başlamadan bir iki dakikada geçerli olur.
@@ -490,5 +494,95 @@ func TestTheAppOnlyReads(t *testing.T) {
 	}
 	if checked < 20 || clients < 6 {
 		t.Fatalf("%d source files read, %d of them make a client: the test no longer looks at the program", checked, clients)
+	}
+}
+
+// The share links' key (SHARE_LINK_KEY) is in a Secret made once by hand
+// (SHARE_SECRET_NAME): the Template neither makes nor generates it, so no
+// "oc process | oc apply" changes it. Only the dashboard container reads it,
+// as an optional env value: never a mount, never the proxy.
+func TestTheShareKeyReachesTheDashboardOnly(t *testing.T) {
+	template, err := os.ReadFile("openshift.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type envVar struct {
+		Name      string `json:"name"`
+		ValueFrom *struct {
+			SecretKeyRef *struct {
+				Name, Key string
+				Optional  bool
+			} `json:"secretKeyRef"`
+		} `json:"valueFrom"`
+	}
+	var parsed struct {
+		Parameters []struct {
+			Name, Value, Generate string
+		} `json:"parameters"`
+		Objects []struct {
+			Kind     string `json:"kind"`
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+			StringData map[string]string `json:"stringData"`
+			Spec       struct {
+				Template struct {
+					Spec struct {
+						Containers []struct {
+							Name    string   `json:"name"`
+							Env     []envVar `json:"env"`
+							EnvFrom []any    `json:"envFrom"`
+						} `json:"containers"`
+						Volumes []struct {
+							Secret *struct {
+								SecretName string `json:"secretName"`
+							} `json:"secret"`
+						} `json:"volumes"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
+		} `json:"objects"`
+	}
+	if err := yaml.Unmarshal(template, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, p := range parsed.Parameters {
+		values[p.Name] = p.Value
+		if p.Name == "SHARE_LINK_KEY" || p.Name == "SHARE_SECRET_NAME" && p.Generate != "" {
+			t.Errorf("parameter %s would give a new key on every oc process", p.Name)
+		}
+	}
+	if values["SHARE_SECRET_NAME"] != values["APP_NAME"]+"-share" {
+		t.Errorf("SHARE_SECRET_NAME defaults to %q, want APP_NAME-share", values["SHARE_SECRET_NAME"])
+	}
+	readers := []string{}
+	for _, object := range parsed.Objects {
+		if object.Kind == "Secret" && object.Metadata.Name != "${APP_NAME}-proxy" {
+			t.Errorf("the Template makes Secret %s: a re-deploy would change it", object.Metadata.Name)
+		}
+		pod := object.Spec.Template.Spec
+		for _, volume := range pod.Volumes {
+			if volume.Secret != nil && volume.Secret.SecretName == "${SHARE_SECRET_NAME}" {
+				t.Error("the share Secret is mounted as a volume")
+			}
+		}
+		for _, container := range pod.Containers {
+			for _, env := range container.Env {
+				ref := env.ValueFrom
+				if env.Name == "SHARE_LINK_KEY" || ref != nil && ref.SecretKeyRef != nil && ref.SecretKeyRef.Name == "${SHARE_SECRET_NAME}" {
+					readers = append(readers, container.Name)
+					if env.Name != "SHARE_LINK_KEY" || ref == nil || ref.SecretKeyRef == nil || ref.SecretKeyRef.Name != "${SHARE_SECRET_NAME}" || ref.SecretKeyRef.Key != "key" || !ref.SecretKeyRef.Optional {
+						t.Errorf("%s reads the share key as %+v", container.Name, env)
+					}
+				}
+			}
+		}
+	}
+	if !slices.Equal(readers, []string{"dashboard"}) {
+		t.Errorf("the share key is read by %q: by the dashboard only", readers)
+	}
+	if strings.Count(string(template), "${SHARE_SECRET_NAME}") != 1 || strings.Contains(string(template), "${SHARE_LINK_KEY}") {
+		t.Error("the share Secret is named somewhere else as well")
 	}
 }

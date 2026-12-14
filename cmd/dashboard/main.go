@@ -147,6 +147,11 @@ func main() {
 	// GET: editors only, same-origin only (see internal/pages).
 	pageStore := pages.Open(cfg.ReportDataDir)
 	pageStore.ShareLinks = cfg.ShareLinks
+	pageStore.UseShareKey(cfg.ShareLinkKey) // links can be shown again; empty: once
+	if cfg.ShareLinks {
+		// whether the Secret was found, never its value: a mistyped Secret otherwise passes silently
+		log.Printf("share links: on, links can be shown again: %t", cfg.ShareLinkKey != "")
+	}
 	api.Handle("/api/pages", pageStore.Handler(roles.Role, roles.Groups, screenSource.Snapshot))
 	api.Handle("/api/pages/", pageStore.Handler(roles.Role, roles.Groups, screenSource.Snapshot))
 	// the custom metrics of the published screens a manager or viewer sees
@@ -194,7 +199,8 @@ func main() {
 		var thanosClient *thanos.Client
 		var litellmClient *litellm.Client
 		if cfg.ThanosURL != "" {
-			thanosClient = thanos.New(cfg.ThanosURL, cfg.UpstreamTimeout)
+			// its own limit, like the scaling history: days of increase() take longer than UPSTREAM_TIMEOUT allows
+			thanosClient = thanos.New(cfg.ThanosURL, max(cfg.UpstreamTimeout, report.QueryTimeout))
 		}
 		if cfg.LiteLLMURL != "" {
 			litellmClient = litellm.NewClient(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout)

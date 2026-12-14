@@ -85,6 +85,9 @@ type Config struct {
 	// page without login. On unless SHARE_LINKS=off; no link exists until an
 	// editor makes one.
 	ShareLinks bool
+	// ShareLinkKey (SHARE_LINK_KEY, from Secret, optional) seals new links'
+	// tokens so editors can show a link again; empty: a link is shown once.
+	ShareLinkKey string
 	// EmbedAllowedOrigins are the sites (exact https origins) that may show a
 	// share page in a frame, e.g. https://app.powerbi.com. Empty: none.
 	EmbedAllowedOrigins []string
@@ -193,11 +196,16 @@ func Load() (Config, error) {
 	default:
 		e.fail("SHARE_LINKS must be on or off, got %.20q", value)
 	}
+	// never in an error: only its length is checked
+	cfg.ShareLinkKey = strings.TrimSpace(os.Getenv("SHARE_LINK_KEY"))
+	if n := len(cfg.ShareLinkKey); n > 0 && n < minShareLinkKey {
+		e.fail("SHARE_LINK_KEY must be at least %d characters (e.g. 32 random bytes in base64)", minShareLinkKey)
+	}
 	// they go into the Content-Security-Policy header: an exact origin and nothing else
 	cfg.EmbedAllowedOrigins = optionalList("EMBED_ALLOWED_ORIGINS")
 	for _, origin := range cfg.EmbedAllowedOrigins {
 		if !validEmbedOrigin(origin) {
-			e.fail("EMBED_ALLOWED_ORIGINS takes exact origins such as https://app.powerbi.com (https, lower case, no path, no wildcard), got %.110q", origin)
+			e.fail("EMBED_ALLOWED_ORIGINS takes origins such as https://app.powerbi.com or https://*.powerbi.com (https, lower case, no path; a wildcard only as the first label, before at least two more that are not a public suffix such as co.uk or github.io), got %.110q", origin)
 		}
 	}
 	if len(cfg.EmbedAllowedOrigins) > maxEmbedOrigins {
@@ -292,7 +300,42 @@ var (
 
 // validEmbedOrigin: an https origin of ASCII DNS labels (an IDN as xn--) and,
 // optionally, a port from 1 to 65535.
+//
+// A leading "*." (https://*.powerbi.com: every subdomain, as CSP frame-ancestors
+// reads it) is allowed when at least two labels follow it, so a whole top-level
+// domain (https://*.com) is never one, and those two are not a common public
+// suffix (https://*.co.uk, https://*.github.io: every customer's site).
 func validEmbedOrigin(origin string) bool {
+	if rest, wild := strings.CutPrefix(origin, "https://*."); wild {
+		host, _, _ := strings.Cut(rest, ":")
+		return strings.Count(host, ".") >= 1 && !publicSuffix(host) && exactEmbedOrigin("https://"+rest)
+	}
+	return exactEmbedOrigin(origin)
+}
+
+// publicSuffix: a two-label host of the common public suffix forms, a country
+// code under a generic second level (co.uk, com.tr) or a shared hosting domain.
+// ponytail: not the Public Suffix List; the operator still names only domains
+// the company controls or trusts. Use golang.org/x/net/publicsuffix if needed.
+func publicSuffix(host string) bool {
+	second, last, found := strings.Cut(host, ".")
+	if !found || strings.Contains(last, ".") {
+		return false
+	}
+	switch host {
+	case "github.io", "gitlab.io", "azurewebsites.net", "cloudfront.net", "herokuapp.com", "appspot.com",
+		"web.app", "firebaseapp.com", "netlify.app", "vercel.app", "pages.dev", "workers.dev":
+		return true
+	}
+	switch second {
+	case "co", "com", "org", "net", "gov", "edu", "ac", "gen", "biz", "ltd", "plc", "nic", "mil", "sch":
+		return len(last) == 2
+	}
+	return false
+}
+
+// exactEmbedOrigin: an https origin without a wildcard.
+func exactEmbedOrigin(origin string) bool {
 	_, port, hasPort := strings.Cut(strings.TrimPrefix(origin, "https://"), ":")
 	n, err := strconv.Atoi(port)
 	return embedOrigin.MatchString(origin) && (!hasPort || err == nil && n <= 65535)
@@ -308,6 +351,8 @@ const (
 	maxProfiles = 32
 	// maxEmbedOrigins bounds EMBED_ALLOWED_ORIGINS
 	maxEmbedOrigins = 10
+	// minShareLinkKey is the shortest SHARE_LINK_KEY: about 190 bits in base64
+	minShareLinkKey = 32
 )
 
 // optionalList is a comma list that may be missing: a key added after a

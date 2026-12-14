@@ -9,10 +9,10 @@ import (
 // word, so anything but an exact lower-case https origin is refused: no
 // scheme games, no userinfo, no path, no wildcard, no lookalike host, no
 // separators that would add a source or a directive.
-func TestEmbedOriginsRefuseEverythingButAnExactHTTPSOrigin(t *testing.T) {
+func TestEmbedOriginsRefuseEverythingButAnHTTPSOriginOrASubdomainWildcard(t *testing.T) {
 	for _, bad := range []string{
 		"http://app.powerbi.com", "HTTPS://app.powerbi.com", "https:/app.powerbi.com", "https:///app.powerbi.com", "//app.powerbi.com", "app.powerbi.com",
-		"https://*.powerbi.com", "https://*", "*", "https:", "https://", "https://.", "https://app.powerbi.com.", "https://.app.powerbi.com", "https://app..powerbi.com",
+		"https://*", "*", "https://*.com", "https://*.*.powerbi.com", "https://app.*.powerbi.com", "http://*.powerbi.com", "https://*powerbi.com", "https://*.powerbi.com.", "https://*..powerbi.com", "https://*.powerbi.com/x", "https:", "https://", "https://.", "https://app.powerbi.com.", "https://.app.powerbi.com", "https://app..powerbi.com",
 		"https://-app.powerbi.com", "https://app-.powerbi.com", "https://app_1.powerbi.com", "https://" + strings.Repeat("a", 64) + ".com",
 		"https://user@app.powerbi.com", "https://user:pw@app.powerbi.com", "https://app.powerbi.com@evil.example", "https://app.powerbi.com:443@evil.example",
 		"https://app.powerbi.com/", "https://app.powerbi.com/x", "https://app.powerbi.com?x", "https://app.powerbi.com#x", "https://app.powerbi.com\\",
@@ -52,5 +52,14 @@ func TestEmbedOriginsRefuseEverythingButAnExactHTTPSOrigin(t *testing.T) {
 		if err == nil && !cfg.ShareLinks {
 			t.Errorf("SHARE_LINKS=%q: off", bad)
 		}
+	}
+}
+
+// A subdomain wildcard as CSP frame-ancestors reads it: allowed with at least two labels after it.
+func TestEmbedOriginsTakeASubdomainWildcard(t *testing.T) {
+	setEnv(t, map[string]string{"SHARE_LINKS": "on", "EMBED_ALLOWED_ORIGINS": "https://*.powerbi.com, https://*.analysis.windows.net:443"})
+	cfg, err := Load()
+	if err != nil || strings.Join(cfg.EmbedAllowedOrigins, " ") != "https://*.powerbi.com https://*.analysis.windows.net:443" {
+		t.Fatalf("%q, %v", cfg.EmbedAllowedOrigins, err)
 	}
 }

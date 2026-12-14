@@ -80,7 +80,7 @@ export const INVENTORY: Widget[] = [
       const counts = countByKind(items(ctx))
       const total = counts.reduce((sum, c) => sum + c.total, 0)
       return <Panel title="Model envanteri" subtitle={`${formatNumber(total)} model ve zamanlanmış iş · türlerine göre`}
-        actions={<button type="button" className="text-button" onClick={() => ctx.navigate({ page: 'exec-inventory' })}>Tüm liste</button>}>
+        actions={<button type="button" className="text-button page-link" onClick={() => ctx.navigate({ page: 'exec-inventory' })}>Tüm liste</button>}>
         <div className="kind-tiles">{counts.map((c) => <KindTile key={c.kind} count={c} problems={ctx.problems} />)}</div>
       </Panel>
     },

@@ -2,7 +2,7 @@ import { KindTag } from '../KindTag'
 import { DataTable, type Column } from '../../components/DataTable'
 import { Panel } from '../../components/Panel'
 import { StackedBars } from '../../components/charts/StackedBars'
-import { MoreLine } from '../../components/BigDialog'
+import { MoreInDialog } from '../../components/BigDialog'
 import { groupRows } from '../../lib/chart'
 import { formatNumber } from '../../lib/format'
 import { allocatedGpu, allocatedMig, gpuTotals, gpuWord, usesAccelerator } from '../../lib/status'
@@ -65,7 +65,9 @@ export const CAPACITY: Widget[] = [
       return <Panel title={<><KindTag kind="gpu" />GPU’ları tutan projeler</>} subtitle={profiles.length ? 'Projelerdeki tüm işlerin ayırdığı tam GPU ve MIG dilimleri, türüne göre · en çok tutan üstte'
         : 'Modellerin şu an tuttuğu tam GPU ve MIG dilimleri, türüne göre (metrik sistemi bağlı değilse diğer işler görünmez) · en çok tutan üstte'}>
         <StackedBars rows={rows} series={series} noun="GPU / dilim" empty="Bu projelerde ayrılmış GPU yok." />
-        <MoreLine hidden={all > limit ? all - limit + 1 : 0} what="proje (Diğer)" onOpen={() => ctx.navigate({ page: 'exec-capacity' })} />
+        <MoreInDialog hidden={all > limit ? all - limit + 1 : 0} what="proje (Diğer)" title={`GPU’ları tutan projeler · ${formatNumber(all)} proje`}>
+          {() => <StackedBars rows={groupRows(amounts, (a) => a.namespace, (a) => a.profile, Infinity, (a) => a.value)} series={series} noun="GPU / dilim" empty="Bu projelerde ayrılmış GPU yok." />}
+        </MoreInDialog>
       </Panel>
     },
   },

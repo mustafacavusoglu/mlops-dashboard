@@ -9,6 +9,8 @@ import './styles.css'
 // a share link is /share#<token>: the token is read from the fragment (never sent to a server) and left there, so a reload works
 const share = window.location.pathname === SHARE_PATH
 const token = share ? shareToken(window.location.hash) : undefined
+// another link pasted into the same tab changes only the fragment: start again with it
+if (share) window.addEventListener('hashchange', () => window.location.reload())
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

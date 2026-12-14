@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createDemoDashboard, createDemoHistory, forViewer } from './src/mock/demo.ts'
@@ -8,7 +8,7 @@ import { MAX_PUBLISHED, pagePayload, PAGE_ROLES, publishedVisible, publishPayloa
 import { MANAGER_PAGES } from './src/exec/validate.ts'
 import { createDemoReport } from './src/mock/report.ts'
 import { BUILTIN_SCREENS } from './src/exec/screens.ts'
-import { LABEL_MAX, MAX_EXPIRY_DAYS, TOKEN_PATTERN, type ShareTarget } from './src/exec/share.ts'
+import { LABEL_MAX, MAX_EXPIRY_DAYS, MAX_TARGETS, TOKEN_PATTERN, type ShareLayout, type ShareTarget } from './src/exec/share.ts'
 
 /**
  * `DEMO_THANOS=off npm run dev` shows the app as it is without THANOS_URL: no scaling history, no /api/insight, no /api/report.
@@ -23,6 +23,8 @@ import { LABEL_MAX, MAX_EXPIRY_DAYS, TOKEN_PATTERN, type ShareTarget } from './s
  * for the OpenShift group "mlops". `DEMO_GROUPS=mlops,risk` gives the demo user those groups (default: none).
  * Share links (/api/pages/shares; /share#<token>, which reads /api/share/meta|dashboard|insight|report with the token in
  * X-Share-Token) are kept in memory too; `DEMO_SHARE=off` turns them off. /share/<anything> is a 404, as on the server.
+ * New links are sealed (AES-256-GCM, a random key per run) and can be shown again, as with SHARE_LINK_KEY;
+ * `DEMO_SHARE_KEY=off` runs without the key (a link is shown once). The seeded links are never showable.
  */
 process.env.DEMO_SHAPE ??= 'teams=50,projects=190,llm=20,ml=60,custom=30,batch=80'
 const thanosOff = process.env.DEMO_THANOS === 'off'
@@ -45,19 +47,38 @@ const published: Record<string, PublishedScreen> = {
 }
 const PAGE_BODY_LIMIT = 64 * 1024
 const shareOn = process.env.DEMO_SHARE !== 'off'
-type Share = { target: ShareTarget; label?: string; createdBy: string; createdAt: string; expiresAt?: string }
-/** The demo's share links by the hex SHA-256 of their token, as pages.json holds them; the token itself is never kept. */
+type Share = { targets: ShareTarget[]; layout: ShareLayout; label?: string; createdBy: string; createdAt: string; expiresAt?: string; sealed?: string }
+/** The demo's share links by the hex SHA-256 of their token, as pages.json holds them; the token is kept only sealed. */
 const shares = new Map<string, Share>()
 const MAX_SHARES = 100
 const sha256 = (token: string) => createHash('sha256').update(token).digest('hex')
+/** The demo's SHARE_LINK_KEY: random per run, so its links are showable until the dev server stops. */
+const shareKey = process.env.DEMO_SHARE_KEY === 'off' ? undefined : randomBytes(32)
+/** As internal/pages: nonce, ciphertext and tag in base64, the entry's hash as additional data. */
+function seal(hash: string, token: string): string | undefined {
+  if (!shareKey) return undefined
+  const nonce = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', shareKey, nonce).setAAD(Buffer.from(hash))
+  return Buffer.concat([nonce, cipher.update(token), cipher.final(), cipher.getAuthTag()]).toString('base64')
+}
+function unseal(hash: string, sealed?: string): string | undefined {
+  if (!shareKey || !sealed) return undefined
+  try {
+    const raw = Buffer.from(sealed, 'base64')
+    const decipher = createDecipheriv('aes-256-gcm', shareKey, raw.subarray(0, 12)).setAAD(Buffer.from(hash))
+    decipher.setAuthTag(raw.subarray(raw.length - 16))
+    const token = Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]).toString()
+    return sha256(token) === hash ? token : undefined
+  } catch { return undefined }
+}
 // seed links (their tokens are thrown away, so they only fill the editor's list); one has ended
 const DAY = 86_400_000
-for (const [target, label, createdBy, ago, ends] of [
-  [{ kind: 'page', id: 'exec' }, 'Power BI yönetim raporu', 'mlops', 12, undefined],
-  [{ kind: 'screen', id: 'yonetim-ozeti' }, 'Haftalık toplantı', 'ayse', 5, 25],
-  [{ kind: 'page', id: 'exec-capacity' }, 'Geçici denetim erişimi', 'mlops', 40, -10],
-] as [ShareTarget, string, string, number, number | undefined][]) {
-  shares.set(sha256(randomBytes(32).toString('base64url')), { target, label, createdBy, createdAt: new Date(Date.now() - ago * DAY).toISOString(), ...(ends !== undefined ? { expiresAt: new Date(Date.now() + ends * DAY).toISOString() } : {}) })
+for (const [targets, label, createdBy, ago, ends] of [
+  [[{ kind: 'page', id: 'exec' }, { kind: 'page', id: 'exec-usage' }], 'Power BI yönetim raporu', 'mlops', 12, undefined],
+  [[{ kind: 'screen', id: 'yonetim-ozeti' }], 'Haftalık toplantı', 'ayse', 5, 25],
+  [[{ kind: 'page', id: 'exec-capacity' }], 'Geçici denetim erişimi', 'mlops', 40, -10],
+] as [ShareTarget[], string, string, number, number | undefined][]) {
+  shares.set(sha256(randomBytes(32).toString('base64url')), { targets, layout: 'tabs', label, createdBy, createdAt: new Date(Date.now() - ago * DAY).toISOString(), ...(ends !== undefined ? { expiresAt: new Date(Date.now() + ends * DAY).toISOString() } : {}) })
 }
 const scale = process.env.DEMO_SCALE === 'large' ? 10 : 1
 
@@ -87,9 +108,19 @@ function mount(server: { middlewares: Connect.Server }) {
     if (!shareOn) return reply(404, { error: 'paylaşım bağlantıları kapalı' })
     if (viewer) return reply(403, { error: 'Bağlantıları yalnız editörler yönetir.' })
     const id = (req.url ?? '/').split('?')[0].replace(/^\//, '')
-    const listed = [...shares.entries()].map(([hash, share]) => ({ id: hash.slice(0, 12), ...share }))
+    const listed = [...shares.entries()].map(([hash, { sealed, ...share }]) => ({ id: hash.slice(0, 12), ...share, showable: unseal(hash, sealed) !== undefined }))
     if (req.method === 'GET' && !id) return reply(200, listed)
     if (req.headers['x-mlops-monitor'] !== '1') return reply(403, { error: 'X-MLOps-Monitor başlığı eksik' })
+    // a sealed link again: GET <id>/link, with the write guards; unknown, expired or unsealed: one 404
+    const reveal = /^([0-9a-f]{12})\/link$/.exec(id)
+    if (reveal) {
+      if (req.method !== 'GET') return reply(405, { error: 'yalnız GET' })
+      res.setHeader('Cache-Control', 'no-store')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      const entry = [...shares.entries()].find(([hash, share]) => hash.startsWith(reveal[1]) && (!share.expiresAt || Date.parse(share.expiresAt) > Date.now()))
+      const token = entry && unseal(entry[0], entry[1].sealed)
+      return token ? reply(200, { url: `/share#${token}` }) : reply(404, { error: 'Bu bağlantı tekrar gösterilemez.' })
+    }
     if (req.method === 'DELETE' && /^[0-9a-f]{12}$/.test(id)) {
       const hash = [...shares.keys()].find((key) => key.startsWith(id))
       if (!hash) return reply(404, { error: 'Böyle bir bağlantı yok.' })
@@ -98,16 +129,22 @@ function mount(server: { middlewares: Connect.Server }) {
     }
     if (req.method !== 'POST' || id) return reply(405, { error: 'yalnız GET, POST ve DELETE' })
     if (!String(req.headers['content-type']).startsWith('application/json')) return reply(415, { error: 'Content-Type application/json olmalı' })
-    readBody(req, reply, (body: { target?: ShareTarget; label?: unknown; expiresAt?: unknown }) => {
-      const target = body?.target
-      if (!target || !shareTarget(target)) return reply(400, { error: 'target: bir yönetici sayfası ya da yayınlanmış yönetici ekranı olmalı' })
+    readBody(req, reply, (body: { targets?: ShareTarget[]; target?: ShareTarget; layout?: unknown; label?: unknown; expiresAt?: unknown }) => {
+      // targets (1 to 10, none twice), or the one target of a 0.0.48 client
+      if (body?.target && body.targets) return reply(400, { error: 'targets ya da target, ikisi birden değil' })
+      const targets = body?.target ? [body.target] : body?.targets
+      if (!Array.isArray(targets) || !targets.length || targets.length > MAX_TARGETS) return reply(400, { error: `targets: 1 ile ${MAX_TARGETS} arası sayfa` })
+      if (targets.some((t, i) => !t || !shareTarget(t) || targets.slice(0, i).some((o) => o.kind === t.kind && o.id === t.id))) return reply(400, { error: 'targets: her biri bir yönetici sayfası ya da yayınlanmış yönetici ekranı olmalı, iki kez değil' })
+      const layout = body.layout ?? 'tabs'
+      if (layout !== 'tabs' && layout !== 'stacked') return reply(400, { error: 'layout: "tabs" ya da "stacked"' })
       if (body.label !== undefined && (typeof body.label !== 'string' || body.label.length > LABEL_MAX)) return reply(400, { error: `label: en çok ${LABEL_MAX} karakter` })
       const expires = body.expiresAt === undefined ? undefined : typeof body.expiresAt === 'string' ? Date.parse(body.expiresAt) : NaN
       if (expires !== undefined && !(expires > Date.now() && expires <= Date.now() + MAX_EXPIRY_DAYS * 86_400_000)) return reply(400, { error: 'expiresAt: gelecekte ve en çok iki yıl sonra olmalı' })
       if (shares.size >= MAX_SHARES) return reply(409, { error: `En çok ${MAX_SHARES} bağlantı olabilir.` })
       const token = randomBytes(32).toString('base64url')
       const hash = sha256(token)
-      shares.set(hash, { target: { kind: target.kind, id: target.id }, ...(body.label ? { label: body.label as string } : {}), createdBy: 'mlops', createdAt: new Date().toISOString(), ...(expires !== undefined ? { expiresAt: new Date(expires).toISOString() } : {}) })
+      const sealed = seal(hash, token)
+      shares.set(hash, { ...(sealed ? { sealed } : {}), targets: targets.map((t) => ({ kind: t.kind, id: t.id })), layout, ...(body.label ? { label: body.label as string } : {}), createdBy: 'mlops', createdAt: new Date().toISOString(), ...(expires !== undefined ? { expiresAt: new Date(expires).toISOString() } : {}) })
       reply(201, { id: hash.slice(0, 12), token, url: `/share#${token}` })
     })
   })
@@ -123,7 +160,7 @@ function mount(server: { middlewares: Connect.Server }) {
     next()
   })
   // the public side: GET only, no login, fixed paths, the token in exactly one X-Share-Token header;
-  // a missing, malformed, unknown or expired token, or a target that is gone, answers the same 404
+  // a missing, malformed, unknown or expired token, or a link whose pages are all gone, answers the same 404
   server.middlewares.use('/api/share', (req, res) => {
     const reply = jsonReply(res)
     res.setHeader('Cache-Control', 'no-store')
@@ -134,14 +171,19 @@ function mount(server: { middlewares: Connect.Server }) {
     const header = req.headers['x-share-token'] // node joins repeated headers with ", ", which fails the pattern
     const token = typeof header === 'string' ? header : ''
     const share = shareOn && TOKEN_PATTERN.test(token) ? shares.get(sha256(token)) : undefined
-    const screen = share && (!share.expiresAt || Date.parse(share.expiresAt) > Date.now()) ? shareTarget(share.target) : undefined
-    if (!screen || !['meta', 'dashboard', 'insight', 'report'].includes(part)) return reply(404, { error: 'bulunamadı' })
+    const live = share && (!share.expiresAt || Date.parse(share.expiresAt) > Date.now())
+    // a page that is gone is skipped
+    const pages = live ? share.targets.flatMap((target) => { const screen = shareTarget(target); return screen ? [{ target, screen }] : [] }) : []
+    if (!pages.length || !['meta', 'dashboard', 'insight', 'report'].includes(part)) return reply(404, { error: 'bulunamadı' })
     if (req.method !== 'GET') return reply(405, { error: 'yalnız GET' })
     const now = new Date()
     if (part === 'dashboard') return reply(200, forViewer(createDemoDashboard(now, scale)))
     if (part === 'insight') return thanosOff ? reply(404, { error: 'Thanos kapalı' }) : reply(200, createDemoInsight(now, scale))
     if (part === 'report') return thanosOff ? reply(404, { error: 'Dönem raporu kapalı' }) : reply(200, createDemoReport(now, scale))
-    reply(200, { title: screen.title, ...(screen.description ? { description: screen.description } : {}), widgets: screen.widgets, ...(screen.namespaces?.length ? { namespaces: screen.namespaces } : {}), target: share!.target, generatedAt: now.toISOString() })
+    reply(200, {
+      pages: pages.map(({ target, screen }) => ({ target, title: screen.title, ...(screen.description ? { description: screen.description } : {}), widgets: screen.widgets, ...(screen.namespaces?.length ? { namespaces: screen.namespaces } : {}), metrics: [] })),
+      layout: share!.layout, generatedAt: now.toISOString(),
+    })
   })
   // the server's rules in short: an editor gets every page with its roles, others the pages for their role;
   // writes are the editor's, carry the app's header and a JSON body of at most 64 KiB
@@ -161,7 +203,7 @@ function mount(server: { middlewares: Connect.Server }) {
       }))
       const screens = Object.values(published).filter((screen) => publishedVisible(screen, role, groups)).sort((a, b) => a.id.localeCompare(b.id))
         .map(({ roles, groups: named, ...screen }) => (viewer ? screen : { ...screen, roles, groups: named }))
-      return reply(200, { editable: true, pages, screens, ...(shareOn && !viewer ? { shareLinks: true } : {}) })
+      return reply(200, { editable: true, pages, screens, ...(shareOn && !viewer ? { shareLinks: true, shareShowable: shareKey !== undefined } : {}) })
     }
     if (!id || (req.method !== 'PUT' && req.method !== 'DELETE')) return reply(405, { error: id ? 'yalnız PUT ve DELETE' : 'yalnız GET' })
     if (viewer) return reply(403, { error: 'Sayfaları yalnız editörler düzenler.' })

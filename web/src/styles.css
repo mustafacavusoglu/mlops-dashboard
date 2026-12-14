@@ -438,6 +438,7 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
 .scaling-fleet .kpi-grid { margin-top: 0; }
 @media (max-width: 720px) { .mini-table { display: block; overflow-x: auto; } }
 .mini-table td:not(:last-child) { white-space: nowrap; }
+.mini-table td.wrap { white-space: normal; }
 
 /* Manager view (Yönetici): mode switch, status banner, trends, meters */
 .mode-switch { flex: none; margin-bottom: 0; }
@@ -821,6 +822,7 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .share-foot { padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 @media (max-width: 720px) { .share-page { padding: 14px 14px 18px; } }
 .share-dialog { width: min(720px, calc(100vw - 32px)); }
+.share-actions { display: inline-flex; align-items: center; gap: 12px; white-space: nowrap; }
 .share-copy { display: flex; align-items: flex-end; gap: 10px; margin-bottom: 10px; }
 .share-copy label { flex: 1; display: flex; flex-direction: column; gap: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; }
 .share-copy .code-area { margin: 0; resize: none; word-break: break-all; }
@@ -828,3 +830,16 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .share-list-title { margin: 18px 0 8px; font-size: 14px; }
 .share-result .text-button { padding: 0; }
 .link-cell { height: auto; padding: 0; text-align: left; white-space: normal; }
+/* a link to another page means nothing in a shared view: there is no other page */
+.share-page .page-link { display: none; }
+.share-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); }
+.share-tabs button { padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted); font: inherit; font-size: 13.5px; cursor: pointer; }
+.share-tabs button.active { border-bottom-color: var(--text); color: var(--text); font-weight: 600; }
+.share-tabs button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.share-desc { margin: 0 0 8px; font-size: 12.5px; }
+.share-section { display: flex; flex-direction: column; gap: 8px; }
+.share-section + .share-section { padding-top: 16px; border-top: 1px solid var(--border); }
+.share-head h2 { font-size: 16px; font-weight: 650; }
+.share-pages { display: flex; flex-direction: column; gap: 4px; padding: 0; margin: 0; border: 0; }
+.share-pages label { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 13px; font-weight: 400; }
+.share-pages legend { padding: 0; margin-bottom: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; }
