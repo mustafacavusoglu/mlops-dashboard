@@ -528,7 +528,11 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
 .notice ul { margin: 4px 0 0; padding-left: 18px; }
 @media (max-width: 860px) { .screen-form { grid-template-columns: 1fr; } .edit-actions { margin-left: 0; } }
 /* a half-width card with no neighbour takes the whole row */
-.screen-grid > :last-child:nth-child(odd), .screen-grid > .widget-slot:last-child:nth-child(odd) > * { grid-column: 1 / -1; }
+/* …unless the screen set that width itself ("Yarım"): then it stays half */
+.screen-grid > :last-child:nth-child(odd):not(.sized), .screen-grid > .widget-slot:not(.sized):last-child:nth-child(odd) > * { grid-column: 1 / -1; }
+/* a row of small cards on a screen: fixed columns (ScreenView sets --cols), two on a phone */
+.screen-kpi { grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); }
+@media (max-width: 860px) { .screen-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .widget-slot { display: contents; }
 
 /* A signed-in user who is in neither access group */
@@ -725,8 +729,8 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 /* period report: the period switch and the "Öne Çıkanlar" lines */
 .period-switch { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .period-switch .segmented, .panel-actions .segmented { margin-bottom: 0; }
-.hl-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-@media (max-width: 1100px) { .hl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* at most four cards a row, none narrower than 220 px: a half-width panel gets two */
+.hl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(220px, calc((100% - 30px) / 4)), 1fr)); gap: 10px; }
 .hl-card-ring .hl-note { white-space: normal; }
 .hl-card { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
 .hl-card-ring { flex-direction: row; align-items: center; }

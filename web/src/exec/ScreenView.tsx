@@ -67,9 +67,10 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
       ? <ErrorBoundary key={index} label={widget.title}>{widget.render(ctx, options)}</ErrorBoundary>
       : <div key={index} className="panel unknown-widget"><strong>Bilinmeyen kart</strong><span className="muted">“{item.widget}” bu sürümde yok; ekran daha yeni bir sürüm için yazılmış olabilir.</span></div>
     // display: contents, so the grid sees the card; "İndir" finds the cards of a topic by data-widget
-    if (!onChange) return <div key={index} className="widget-slot" data-widget={item.widget}>{body}</div>
+    // "sized": the screen chose this width, so a lone half card is not stretched to the full row
+    if (!onChange) return <div key={index} className={`widget-slot${item.width ? ' sized' : ''}`} data-widget={item.widget}>{body}</div>
     const name = widget?.title ?? item.widget
-    return <div key={index} className="edit-card">
+    return <div key={index} className={`edit-card${item.width ? ' sized' : ''}`}>
       <div className="edit-bar" role="group" aria-label={`${name} kartı`}>
         <strong>{name}</strong>
         {widget ? <span className="badge tone-neutral">{SOURCE_LABEL[widget.source]}</span> : null}
@@ -101,7 +102,9 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
 
   return <div className="page">
     {rows.map((row, index) => row.width === 'full' ? card(row.cells[0])
-      : <div key={index} className={row.width === 'kpi' ? 'kpi-row' : 'grid-2 screen-grid'}>{row.cells.map(card)}</div>)}
+      // a row of small cards keeps at least four columns, so one or two of them stay small
+      : row.width === 'kpi' ? <div key={index} className="kpi-row screen-kpi" style={{ ['--cols' as string]: Math.min(Math.max(row.cells.length, 4), 6) }}>{row.cells.map(card)}</div>
+      : <div key={index} className="grid-2 screen-grid">{row.cells.map(card)}</div>)}
     {!items.length ? <p className="chart-empty">{widgets.length ? 'Bu ekrandaki kartların veri kaynağı bağlı değil.' : onChange ? 'Ekran boş. “Kart ekle” ile başlayın.' : 'Bu ekranda henüz kart yok.'}</p> : null}
     {hidden && items.length ? <p className="chart-note">{hidden} kart gösterilmiyor: veri kaynağı ({[ctx.insightOff && 'Thanos', ctx.liteOff && !ctx.liteDenied && 'LiteLLM', ctx.reportOff && 'Dönem raporu'].filter(Boolean).join(', ')}) bağlı değil.</p> : null}
     {onChange && widgets.length >= LIMITS.widgets ? <p className="chart-note">Bir ekranda en çok {LIMITS.widgets} kart olabilir.</p> : null}

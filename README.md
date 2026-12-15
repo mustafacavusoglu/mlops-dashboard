@@ -404,13 +404,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.50 docker://registry.example.com/mlops/monitor:0.0.50
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.50
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.51 docker://registry.example.com/mlops/monitor:0.0.51
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.51
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.50 registry.example.com/mlops/monitor:0.0.50 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.51 registry.example.com/mlops/monitor:0.0.51 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.50 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.51 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -583,7 +583,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.50` | Bu Template. Dönem raporunda “Tahmin edilen satır” artık birikmiş sayacın günlük seviye farkından hesaplanır (seyrek çalışan batch işlerinde günlük `increase()` eksik sayıyordu); namespace biçiminde olmayan `model_name` değerleri de sayılır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:99529232969706933ac079f1e4e2d60899e1dbc5b038f36339d1d93d757beb49` |
+| `0.0.51` | Bu Template. Ekran düzenlerken seçilen genişlik (“Yarım”, “Küçük”) artık uygulanır: tek kalan yarım kart tam satıra yayılmaz, küçük kartlar en az dört sütunlu satırda durur; Öne Çıkanlar kutunun genişliğine uyar. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0051` |
+| `0.0.50` | Bu Template ile çalışır. Dönem raporunda “Tahmin edilen satır” artık birikmiş sayacın günlük seviye farkından hesaplanır (seyrek çalışan batch işlerinde günlük `increase()` eksik sayıyordu); namespace biçiminde olmayan `model_name` değerleri de sayılır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:99529232969706933ac079f1e4e2d60899e1dbc5b038f36339d1d93d757beb49` |
 | `0.0.49` | Bu Template ile çalışır (batch satırlarını eksik sayar). Paylaşım bağlantısı birden çok sayfa gösterebilir ve `<APP_NAME>-share` Secret’ı (bir kez elle oluşturulur) varsa sonradan yeniden gösterilebilir; `EMBED_ALLOWED_ORIGINS` alt alan adı için `*.` kabul eder. **Geri dönüş:** 0.0.49 `pages.json`’a yeni alanlar yazar; 0.0.48 bunları tanımaz, dosyayı geçersiz sayıp `pages.json.bad-<unix zamanı>` adıyla kenara alır ve bütün sayfalar, yayınlar ve bağlantılar boş başlar. Dosya silinmez: geri dönüşten sonra rapor diskindeki `pages.json.bad-<unix zamanı>` yeniden `pages.json` yapılarak geri yüklenir; 0.0.48 yeni alanları yine reddedeceği için bu, 0.0.49’a yeniden geçince yapılır. Bunu istemeyen 0.0.49’da kalır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:0618bb5661bcae6bff2fe1964bf39d3d0283b8c8cb4ac5372d2c1f7ec0e3a7c6` |
 | `0.0.48` | Bu Template ile çalışır (çok sayfalı bağlantı ve bağlantıyı yeniden gösterme yoktur). Editör, bir yönetici sayfası ya da yayındaki yönetici ekranı için girişsiz açılan, süreli ya da süresiz paylaşım bağlantısı oluşturur ve Power BI panosuna web içeriği kutucuğu olarak koyabilir (`SHARE_LINKS`, `EMBED_ALLOWED_ORIGINS`, varsayılan açık ama bağlantı oluşturulana kadar girişsiz açılan bir şey yok; bağlantı `/share#<anahtar>`, anahtar hiçbir istek yolunda yer almaz; oauth-proxy’ye üç `--skip-auth-regex` satırı ve `--request-logging=false`). Tüm bağlantılar MLOps görünümündeki **Paylaşım bağlantıları** sayfasında listelenir ve iptal edilir. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:67394b85d606ce0875712b3947cd4ae41180cb0efa70f75ae676c61056a072cb` |
 | `0.0.47` | Bu Template ile çalışır (paylaşım bağlantısı yoktur; `SHARE_LINKS`’i okumaz). Editör kişisel ekranını doğrudan yayınlar (rollere ya da OpenShift gruplarına; `pages.json`); yeni sürümü açılamayıp eski sürümü hizmet veren modeller “Eski sürüm çalışıyor” olarak gösterilir; `values.yaml`’da açık dağıtımı olmayan projeler hata yerine “Dağıtım kapalı” görünür; telefonda üst bar düzeltildi. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:3eeaecea7fc0563a26e2bb1cee41ed188ba58bfda6334cb14d7e41dea362b80b` |
@@ -704,7 +705,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.50` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.51` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |

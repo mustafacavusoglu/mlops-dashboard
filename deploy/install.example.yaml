@@ -230,7 +230,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dashboard
-          image: mustafa12/monitor:0.0.50 # <-- DEĞİŞTİR
+          image: mustafa12/monitor:0.0.51 # <-- DEĞİŞTİR
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
