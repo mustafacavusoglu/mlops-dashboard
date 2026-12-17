@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="tr" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>{{.Subject}}</title>
+{{msoHead}}
+</head>
+<body style="margin:0;padding:0;background-color:#f4f6f8;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;" bgcolor="#f4f6f8">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f4f6f8" style="background-color:#f4f6f8;border-collapse:collapse;">
+<tr><td align="center" style="padding:24px 12px 32px 12px;">
+{{msoOpen}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:640px;border-collapse:collapse;">
+<tr><td bgcolor="#1f2933" style="background-color:#1f2933;padding:26px 28px 24px 28px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
+<div style="font-size:11px;line-height:16px;color:#9aa5b1;letter-spacing:0.6px;">MLOps Monitoring</div>
+<div style="font-size:24px;line-height:32px;font-weight:bold;color:#ffffff;padding-top:4px;">{{.Title}}</div>
+<div style="font-size:14px;line-height:20px;color:#d5dbe1;padding-top:2px;">{{.Dates}} · {{.PeriodText}}</div>
+</td></tr>
+<tr><td height="16" style="height:16px;font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td></tr>
+{{range .Blocks}}{{$c := .Color}}
+<tr><td style="padding:0 0 16px 0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="background-color:#ffffff;border-collapse:collapse;border:1px solid #e3e7ec;">
+<tr><td height="3" bgcolor="{{$c.Accent}}" style="height:3px;background-color:{{$c.Accent}};font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td></tr>
+<tr><td style="padding:18px 24px 2px 24px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:15px;line-height:22px;font-weight:bold;color:#1f2933;">{{.Title}}</td></tr>
+<tr><td style="padding:10px 24px 20px 24px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;color:#1f2933;">
+{{if .Empty}}<div style="color:#6b7785;">{{.Empty}}</div>{{else}}
+{{if .Tiles}}{{$size := big (len .Tiles)}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+{{range rows .Tiles}}{{$w := spaced (len .)}}<tr>
+{{range $i, $t := .}}{{if $i}}<td width="2%" style="width:2%;font-size:1px;line-height:1px;">&nbsp;</td>{{end}}<td width="{{$w}}%" valign="top" bgcolor="#f7f9fb" style="width:{{$w}}%;background-color:#f7f9fb;padding:12px 14px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
+<div style="font-size:12px;line-height:16px;color:{{$t.Color.Accent}};font-weight:bold;">{{$t.Label}}</div>
+<div style="font-size:{{$size}}px;line-height:{{$size}}px;font-weight:bold;color:#1f2933;padding-top:8px;white-space:nowrap;">{{$t.Value}}{{if $t.Unit}}<span style="font-size:13px;font-weight:normal;color:#52606d;"> {{$t.Unit}}</span>{{end}}</div>
+{{if $t.Change}}<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:8px;"><tr><td bgcolor="{{badgeBG $t.Change.Tone}}" style="background-color:{{badgeBG $t.Change.Tone}};padding:2px 7px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:11px;line-height:16px;font-weight:bold;color:{{badgeFG $t.Change.Tone}};white-space:nowrap;">{{$t.Change.Text}}</td></tr></table>{{end}}
+{{if $t.Note}}<div style="font-size:11px;line-height:15px;color:#6b7785;padding-top:4px;">{{$t.Note}}</div>{{end}}
+</td>{{end}}
+</tr><tr><td colspan="7" height="8" style="height:8px;font-size:1px;line-height:1px;">&nbsp;</td></tr>{{end}}
+</table>
+{{end}}
+{{if .Cards}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+{{range pairs .Cards}}<tr>
+{{range $i, $k := .}}{{if $i}}<td width="2%" style="width:2%;font-size:1px;line-height:1px;">&nbsp;</td>{{end}}<td width="4" bgcolor="{{$k.Color.Accent}}" style="width:4px;background-color:{{$k.Color.Accent}};font-size:1px;line-height:1px;">&nbsp;</td>
+<td width="48%" valign="top" bgcolor="#f7f9fb" style="width:48%;background-color:#f7f9fb;padding:12px 14px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;">
+<div style="font-size:22px;line-height:26px;font-weight:bold;color:{{$k.Color.Accent}};white-space:nowrap;">{{$k.Value}}</div>
+<div style="font-size:12px;line-height:17px;color:#52606d;padding-top:4px;">{{$k.Text}}</div>
+</td>{{end}}{{if eq (len .) 1}}<td width="2%" style="width:2%;">&nbsp;</td><td width="4" style="width:4px;">&nbsp;</td><td width="48%" style="width:48%;">&nbsp;</td>{{end}}
+</tr><tr><td colspan="5" height="8" style="height:8px;font-size:1px;line-height:1px;">&nbsp;</td></tr>{{end}}
+</table>
+{{end}}
+{{with .Chart}}{{$width := width (len .Columns)}}{{$gap := gap (len .Columns)}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+<tr><td width="70%" valign="bottom" style="width:70%;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+<tr>{{range .Columns}}<td width="{{$width}}%" valign="bottom" style="width:{{$width}}%;padding:0 {{$gap}}px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+<tr><td height="{{.Spacer}}" valign="bottom" align="center" style="height:{{.Spacer}}px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;color:#1f2933;font-weight:bold;white-space:nowrap;">{{if .Peak}}{{.Value}}{{else}}&nbsp;{{end}}</td></tr>
+{{if .Height}}<tr><td height="{{.Height}}" bgcolor="{{if .Peak}}{{$c.Accent}}{{else}}{{$c.Tint}}{{end}}" style="height:{{.Height}}px;background-color:{{if .Peak}}{{$c.Accent}}{{else}}{{$c.Tint}}{{end}};font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td></tr>{{end}}
+</table>
+</td>{{end}}</tr>
+<tr>{{range .Columns}}<td align="center" style="padding:6px 0 0 0;border-top:1px solid #c9d0d8;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:11px;line-height:14px;color:{{if .Peak}}#1f2933{{else}}#6b7785{{end}};{{if .Peak}}font-weight:bold;{{end}}">{{if .Label}}{{.Label}}{{else}}&nbsp;{{end}}</td>{{end}}</tr>
+</table>
+</td>
+<td width="30%" valign="top" style="width:30%;padding:4px 0 0 20px;">
+{{range .Side}}<div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:11px;line-height:15px;color:#6b7785;padding-top:6px;">{{.Label}}</div>
+<div style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:16px;line-height:22px;font-weight:bold;color:#1f2933;padding-bottom:4px;">{{.Value}}</div>{{end}}
+</td></tr>
+</table>
+{{end}}
+{{if .Ratios}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:6px;">
+{{range .Ratios}}<tr><td style="padding:8px 0 10px 0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+<tr><td style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;color:#1f2933;">{{.Label}}{{if .Note}} <span style="font-size:11px;color:#6b7785;">· {{.Note}}</span>{{end}}</td>
+<td align="right" style="font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;font-weight:bold;color:#1f2933;white-space:nowrap;">{{.Value}}</td></tr>
+<tr><td colspan="2" style="padding-top:6px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{{.Color.Tint}}" style="background-color:{{.Color.Tint}};border-collapse:collapse;">
+<tr>{{if .Pct}}<td width="{{.Pct}}%" height="8" bgcolor="{{.Color.Accent}}" style="width:{{.Pct}}%;height:8px;background-color:{{.Color.Accent}};font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td>{{end}}{{if lt .Pct 100}}<td width="{{rest .Pct}}%" height="8" style="width:{{rest .Pct}}%;height:8px;font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td>{{end}}</tr>
+</table>
+</td></tr>
+</table>
+</td></tr>{{end}}
+</table>
+{{end}}
+{{if .Bars}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:6px;">
+{{range $i, $b := .Bars}}<tr>
+<td width="34%" valign="middle" bgcolor="{{stripe $i}}" style="width:34%;background-color:{{stripe $i}};padding:8px 12px 8px 10px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;color:#1f2933;word-break:break-word;">{{$b.Name}}{{if $b.Sub}}<div style="font-size:11px;line-height:15px;color:#6b7785;">{{$b.Sub}}</div>{{end}}</td>
+<td width="40%" valign="middle" bgcolor="{{stripe $i}}" style="width:40%;background-color:{{stripe $i}};padding:8px 12px 8px 0;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+<tr>{{if $b.Pct}}<td width="{{$b.Pct}}%" height="12" bgcolor="{{$c.Accent}}" style="width:{{$b.Pct}}%;height:12px;background-color:{{$c.Accent}};font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td>{{end}}{{if lt $b.Pct 100}}<td width="{{rest $b.Pct}}%" height="12" style="width:{{rest $b.Pct}}%;height:12px;font-size:1px;line-height:1px;mso-line-height-rule:exactly;">&nbsp;</td>{{end}}</tr>
+</table>
+</td>
+<td width="26%" valign="middle" align="right" bgcolor="{{stripe $i}}" style="width:26%;background-color:{{stripe $i}};padding:8px 10px 8px 0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;color:#1f2933;font-weight:bold;white-space:nowrap;">{{$b.Value}}{{if $b.Extra}}<div style="font-size:11px;line-height:15px;color:#6b7785;font-weight:normal;">{{$b.Extra}}</div>{{end}}</td>
+</tr>{{end}}
+</table>
+{{end}}
+{{if .Table}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin-top:8px;">
+<tr>{{range $i, $h := .Table.Head}}<td align="{{if $i}}right{{else}}left{{end}}" style="padding:6px 10px;border-bottom:1px solid #d5dbe1;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:12px;line-height:16px;color:#6b7785;">{{$h}}</td>{{end}}</tr>
+{{range $r, $row := .Table.Rows}}<tr>{{range $i, $cell := $row}}<td align="{{if $i}}right{{else}}left{{end}}" bgcolor="{{stripe $r}}" style="background-color:{{stripe $r}};padding:7px 10px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:13px;line-height:18px;color:#1f2933;">{{$cell}}</td>{{end}}</tr>{{end}}
+</table>
+{{end}}
+{{range .Notes}}<div style="padding-top:10px;font-size:12px;line-height:18px;color:#6b7785;">{{.}}</div>{{end}}
+{{end}}
+</td></tr>
+</table>
+</td></tr>
+{{end}}
+<tr><td style="padding:6px 4px 0 4px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#6b7785;">
+{{.Generated}} tarihinde hazırlandı. Bu e-posta MLOps Monitoring tarafından otomatik gönderilmiştir; yanıtlamayın.<br>
+Rakamlar, uygulamada izleyici (viewer) rolünün gördüğü özet verilerdir.
+</td></tr>
+</table>
+{{msoClose}}
+</td></tr>
+</table>
+</body>
+</html>

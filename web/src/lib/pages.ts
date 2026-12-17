@@ -4,7 +4,7 @@ export const PAGES = [
   'litellm', 'litellm-keys', 'litellm-models', 'litellm-teams', 'litellm-users', 'litellm-tags',
   'exec', 'exec-usage', 'exec-capacity', 'exec-inventory', 'exec-teams',
   'exec-batch', 'exec-model',
-  'screen', 'shares',
+  'screen', 'shares', 'mail',
 ] as const
 export type Page = (typeof PAGES)[number]
 

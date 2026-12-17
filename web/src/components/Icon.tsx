@@ -23,6 +23,7 @@ const PATHS = {
   activity: 'M3 12h4l3-8 4 16 3-8h4',
   layout: 'M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5z',
   plus: 'M12 5v14M5 12h14',
+  mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
   shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
 } as const
 

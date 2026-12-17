@@ -30,6 +30,8 @@ import { Projects } from './pages/Projects'
 import { Shares } from './pages/Shares'
 import { isLitellmPage, LITELLM_TEXT, LitellmApp } from './litellm/LitellmApp'
 import { useLitellm } from './litellm/useLitellm'
+import { MailPage } from './mail/MailPage'
+import { useMail } from './mail/useMail'
 
 const THEME_KEY = 'mlops-dashboard-theme'
 
@@ -42,6 +44,7 @@ const PAGE_TEXT: Partial<Record<Page, { title: string; subtitle: string }>> = {
   projects: { title: 'Projeler', subtitle: 'Proje JSON’undaki projeler ve cluster’da bulunan kaynakları' },
   batch: { title: 'Batch modelleri', subtitle: 'Argo CronWorkflow’lar, son çalışmalar ve Nexus image kontrolü' },
   shares: { title: 'Paylaşım bağlantıları', subtitle: 'Giriş yapmadan açılan bağlantıların listesi ve iptali' },
+  mail: { title: 'E-posta raporları', subtitle: 'Şablonlar ve düzenli gönderimler; yalnız editörler görür' },
   ...LITELLM_TEXT,
 }
 /** One empty list, so the menu is not rebuilt on every render before /api/pages answers. */
@@ -98,6 +101,8 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
   const { shared: sharedScreens, personal: personalScreens } = useMemo(() => screensFor(editor, screens.shared.screens, screens.personal), [editor, screens.shared.screens, screens.personal])
   // A manager page is a built-in screen; the `screen` page shows a shared or personal one, or (no id) the "new screen" page.
   const pages = usePages()
+  // editor-only; the menu lists the page only when the server has mail on (GET /api/mail, enabled)
+  const mail = useMail(editor)
   // a manager or viewer is listed the pages /api/pages sent them; page visibility is no data boundary
   const visible = useMemo(() => visiblePages(role, pages.settings), [role, pages.settings])
   // screens editors published from the app; the server sends a manager or viewer only those meant for them
@@ -182,8 +187,9 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
       ...own('Ekranlar'),
       // editor-only; the server makes share links only with SHARE_LINKS=on
       ...(pages.settings?.shareLinks ? [{ group: 'Ekranlar', page: 'shares', label: 'Paylaşım bağlantıları', icon: 'external' } satisfies NavItem] : []),
+      ...(mail.settings?.enabled ? [{ group: 'Ekranlar', page: 'mail', label: 'E-posta raporları', icon: 'mail' } satisfies NavItem] : []),
     ]
-  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, publishedScreens, personalScreens, editor, visible, data, pages.settings?.shareLinks])
+  }, [models, cronWorkflows, projects, lite.data, execMode, sharedScreens, publishedScreens, personalScreens, editor, visible, data, pages.settings?.shareLinks, mail.settings?.enabled])
 
   const goTo = (item: NavItem) => {
     navigate({ page: item.page, screen: item.screen ?? '' })
@@ -195,7 +201,7 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
   return <ConsoleContext.Provider value={data?.console ?? { url: '', refs: {} }}><div className="layout">
     <Sidebar items={navItems} page={page} screen={screen} sources={data?.sources} insight={usesInsight ? insight.data?.health : undefined} open={menuOpen} onNavigate={goTo} onClose={() => setMenuOpen(false)} />
     <div className="main">
-      <Topbar {...text} alert={execMode && data && managerProblemsOn(data) ? <ProblemsAlert models={data.models} cronWorkflows={data.cronWorkflows} navigate={navigate} /> : undefined} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || page === 'shares' || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
+      <Topbar {...text} alert={execMode && data && managerProblemsOn(data) ? <ProblemsAlert models={data.models} cronWorkflows={data.cronWorkflows} navigate={navigate} /> : undefined} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || page === 'shares' || page === 'mail' || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
         generatedAt={litellmPage ? lite.data?.generatedAt : data?.generatedAt} refreshing={litellmPage ? lite.loading : refreshing}
         onRefresh={() => void (litellmPage ? lite.refresh() : refresh())}
         theme={theme} onTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')} onMenu={() => setMenuOpen(true)} />
@@ -224,6 +230,7 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
           : page === 'screen' && !screensLoaded ? <div className="loading">Ekran yükleniyor…</div>
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>
           : page === 'shares' ? <Shares published={publishedScreens} navigate={navigate} />
+          : page === 'mail' ? <MailPage mail={mail} />
           : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} filter={filter} report={report} />
           : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} insight={insight.data} item={item} />
           : page === 'projects' ? <Projects projects={projects} models={models} cronWorkflows={cronWorkflows} namespace={namespace} filter={filter} navigate={navigate} item={item} />

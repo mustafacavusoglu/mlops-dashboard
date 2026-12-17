@@ -2,7 +2,9 @@ import type { ReactNode } from 'react'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { TYPE_LABELS } from '../lib/status'
 import { LIMITS, WIDTHS, type ScreenWidget, type WidgetOptions, type Width } from './validate'
-import { SOURCE_LABEL, type OptionName, type Widget, type WidgetContext } from './widget'
+import { CHART_LABEL, OPTION_KEY, SOURCE_LABEL, type Chart, type OptionName, type Widget, type WidgetContext } from './widget'
+import { METRIC_TEXT } from './period'
+import { isAverage, METRICS } from './report'
 import { findWidget } from './widgets'
 
 const WIDTH_LABEL: Record<Width, string> = { kpi: 'Küçük (gösterge)', half: 'Yarım', full: 'Tam' }
@@ -14,21 +16,28 @@ export const sourceOff = (ctx: WidgetContext, widget: Widget) =>
 type Change = (widgets: ScreenWidget[]) => void
 
 /** The inputs of one widget's options, in edit mode. An empty choice removes the option (the widget's default applies). */
-function OptionInputs({ names, options, ctx, onChange }: { names: OptionName[]; options: WidgetOptions; ctx: WidgetContext; onChange: (options: WidgetOptions) => void }) {
+function OptionInputs({ names, charts = [], options, ctx, onChange }: { names: OptionName[]; charts?: Chart[]; options: WidgetOptions; ctx: WidgetContext; onChange: (options: WidgetOptions) => void }) {
   const set = (name: OptionName, value: string | number | undefined) => {
     const next = { ...options }
-    if (value === undefined || value === '') delete next[name]
-    else next[name] = value
+    const key = OPTION_KEY[name]
+    if (value === undefined || value === '') delete next[key]
+    else next[key] = value
     onChange(next)
   }
-  const select = (name: OptionName, label: string, choices: [string, string][]) => <label key={name}>{label}
-    <select className="select" value={String(options[name] ?? '')} onChange={(event) => set(name, event.target.value)}>
-      {choices.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+  const select = (name: OptionName, label: string, choices: [string, string][], disabled: string[] = []) => <label key={name}>{label}
+    {/* a value the list does not have (a default written out, an unknown one) shows as the default */}
+    <select className="select" value={choices.some(([value]) => value === String(options[OPTION_KEY[name]] ?? '')) ? String(options[OPTION_KEY[name]] ?? '') : ''} onChange={(event) => set(name, event.target.value)}>
+      {choices.map(([value, text]) => <option key={value} value={value} disabled={disabled.includes(value)}>{text}</option>)}
     </select>
   </label>
+  // an average (GPU) has no per-model figures: those charts fall back to the default
+  const measure = METRICS.find((metric) => metric === options[OPTION_KEY.measure])
+  const average = !!measure && isAverage(measure)
   return <>{names.map((name) => name === 'type' ? select(name, 'Model türü', [['', 'Tümü'], ['llm', TYPE_LABELS.llm], ['ml', TYPE_LABELS.ml], ['custom', TYPE_LABELS.custom]])
     : name === 'range' ? select(name, 'Aralık', [['', 'Son 7 gün'], ['day', 'Son 24 saat']])
     : name === 'view' ? select(name, 'Gösterim', [['', 'Metriğin varsayılanı'], ['kpi', 'Tek değer'], ['table', 'Tablo'], ['bar', 'Yatay çubuklar'], ['trend', '7 günlük eğri']])
+    : name === 'chart' ? select(name, 'Grafik', charts.map((chart, i): [string, string] => [i ? chart : '', CHART_LABEL[chart]]), average ? ['bars', 'table'] : [])
+    : name === 'measure' ? select(name, 'Ölçüm', [['', METRIC_TEXT.requests.label], ...METRICS.filter((metric) => metric !== 'requests').map((metric): [string, string] => [metric, METRIC_TEXT[metric].label])])
     : name === 'metric' ? select(name, 'Metrik', [['', ctx.metrics.length ? 'Seçin…' : 'Tanımlı metrik yok'], ...ctx.metrics.map((metric): [string, string] => [metric.id, metric.title])])
     : <label key={name}>Satır sayısı
         <input className="select" type="number" min={1} max={100} placeholder="varsayılan" value={typeof options.limit === 'number' ? options.limit : ''}
@@ -80,7 +89,7 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
             {WIDTHS.map((width) => <option key={width} value={width}>{WIDTH_LABEL[width]}</option>)}
           </select>
         </label>
-        {widget?.options ? <OptionInputs names={widget.options} options={options} ctx={ctx}
+        {widget?.options ? <OptionInputs names={widget.options} charts={widget.charts} options={options} ctx={ctx}
           onChange={(next) => patch(index, { options: Object.keys(next).length ? next : undefined })} /> : null}
         <span className="edit-actions">
           <button type="button" className="icon-button" aria-label={`${name}: yukarı taşı`} title="Yukarı taşı" disabled={index === 0} onClick={() => move(index, -1)}>↑</button>

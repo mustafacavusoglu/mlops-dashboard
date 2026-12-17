@@ -42,6 +42,10 @@ bad({ ...base, widgets: 'problems' }, 'widgets')
 bad({ ...base, widgets: [{ widget: 'problems', width: 'huge' }] }, 'widgets[0].width')
 assert.deepEqual(ok({ ...base, widgets: [{ widget: 'problems', width: 'full', options: { limit: 5, type: 'llm', view: 'kpi' } }] }).widgets[0],
   { widget: 'problems', width: 'full', options: { limit: 5, type: 'llm', view: 'kpi' } })
+assert.deepEqual(ok({ ...base, widgets: [{ widget: 'period-metric', options: { metric: 'spend', view: 'bars' } }] }).widgets[0].options, { metric: 'spend', view: 'bars' }, 'the measure and the chart are kept as metric and view')
+// 0.0.51 sets aside a pages.json whose options carry any other name, so new names must stay out (widget.ts OPTION_KEY)
+assert.ok(validateScreen({ ...base, widgets: [{ widget: 'period-metric', options: { chart: 'bars' } }] }).errors.length, 'chart is not an option name')
+assert.ok(validateScreen({ ...base, widgets: [{ widget: 'period-metric', options: { measure: 'spend' } }] }).errors.length, 'measure is not an option name')
 for (const options of [
   { nested: { a: 1 } }, { list: [1] }, { text: 'x'.repeat(101) }, { n: Infinity }, { n: null }, { 'bad key': 1 }, { __proto__x: 1 }, [1],
   Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`k${i}`, i])),

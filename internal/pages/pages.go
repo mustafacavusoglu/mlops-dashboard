@@ -2,10 +2,14 @@
 // widgets a page shows and the roles whose menu lists it) and the screens
 // editors published from the app. Both are kept in pages.json in
 // REPORT_DATA_DIR, the app's own volume; without that directory editing is
-// off and every page is the built-in one.
+// off and every page is the built-in one. The report e-mail templates and
+// schedules (mail.go) are kept beside it in mail.json: a file of their own,
+// so a mail entry this build refuses sets aside mail.json only, and pages.json
+// stays what 0.0.51 reads.
 //
-// PUT and DELETE on /api/pages/<id> and /api/pages/screens/<id> are the app's
-// only inbound writes. They change this file and nothing else: no request
+// PUT and DELETE on /api/pages/<id> and /api/pages/screens/<id> (and the
+// /api/mail writes) are the app's only inbound writes. They change these files
+// and nothing else: no request
 // reaches the cluster or any other system through them. Which pages a role
 // sees is how the UI is organised, not a data boundary: every manager page
 // reads the same API routes, whose own role rules decide what is sent. The
@@ -31,6 +35,7 @@ import (
 
 	"monitor/internal/access"
 	"monitor/internal/datafile"
+	"monitor/internal/mail"
 	"monitor/internal/screens"
 	"monitor/internal/webui"
 )
@@ -92,12 +97,16 @@ func (p Published) shownTo(role string, groups []string) bool {
 func (p Published) metrics() []string { return metricIDs(p.Widgets) }
 
 // file is pages.json. Screens came in 0.0.47 and shares (share links, by the
-// hex SHA-256 of the token) in 0.0.48; both may be absent, so the version stays 1.
+// hex SHA-256 of the token) in 0.0.48; both may be absent, so the version
+// stays 1. Legacy is read only: the "mail" object a build of 0.0.52 before
+// mail.json kept here, moved to mail.json by Open (moveMail); a write never
+// carries it.
 type file struct {
 	Version int                  `json:"version"`
 	Pages   map[string]Page      `json:"pages"`
 	Screens map[string]Published `json:"screens,omitempty"`
 	Shares  map[string]Share     `json:"shares,omitempty"`
+	Legacy  json.RawMessage      `json:"mail,omitempty"`
 }
 
 // put is the body of PUT /api/pages/<id>; roles must be sent, [] included.
@@ -215,27 +224,44 @@ type Store struct {
 	ShareLinks bool
 	// aead seals new links' tokens so editors can show them again (UseShareKey); nil: off.
 	aead cipher.AEAD
+	// mail makes and sends report e-mail (UseMail); nil: MAIL_ENABLED off,
+	// every /api/mail route is 404 and RunMail returns at once.
+	mail         *mail.Service
+	mailEditable bool       // mail.json can be written; set once by UseMail
+	mailMu       sync.Mutex // guards the two maps below
+	// manual is when each schedule was last sent by hand in the last minute
+	// (one per schedule, maxManual in all; older entries are dropped);
+	// tries counts the failed attempts of each schedule's current slot.
+	manual map[string]time.Time
+	tries  map[string]attempt
 
-	mu   sync.Mutex   // one write at a time, held across the file write
-	read sync.RWMutex // guards data only, so readers never wait for a disk write
-	data file         // its maps are replaced on a write, never changed
+	// ponytail: one write lock for both files, so a page write waits for a
+	// mail write; writes are rare and small.
+	mu       sync.Mutex   // one write at a time, either file, held across the file write
+	read     sync.RWMutex // guards data and mailBook only, so readers never wait for a disk write
+	data     file         // pages.json; its maps are replaced on a write, never changed
+	mailBook mail.Book    // mail.json; likewise
 }
 
 // Open reads dir/pages.json. An empty dir turns editing off. A file that is
 // not valid is set aside as pages.json.bad-<unix> and every page starts as
 // the built-in one; a file that cannot be read or set aside turns editing off
 // until the next start, so it is never overwritten. Expired share links are
-// dropped; the file loses them on its next write.
+// dropped; the file loses them on its next write. mail.json is read the same
+// way on its own, by UseMail (openMail), and only with mail on: either file
+// can be set aside or turn its own writes off without the other.
 func Open(dir string) *Store {
 	s := &Store{dir: dir, data: file{Version: 1, Pages: map[string]Page{}, Screens: map[string]Published{}, Shares: map[string]Share{}}}
 	if dir == "" {
 		return s
 	}
+	var legacy json.RawMessage
 	writable, err := datafile.Load(dir, fileName, maxFile, time.Now(), func(data []byte) error {
 		f, err := decode(data)
 		if err == nil {
 			now := time.Now()
 			maps.DeleteFunc(f.Shares, func(_ string, sh Share) bool { return sh.expired(now) })
+			legacy, f.Legacy = f.Legacy, nil
 			s.data = f
 		}
 		return err
@@ -244,6 +270,9 @@ func Open(dir string) *Store {
 		log.Printf("pages: %v", err)
 	}
 	s.editable = writable
+	if writable && legacy != nil {
+		s.moveMail(legacy)
+	}
 	return s
 }
 
@@ -328,20 +357,25 @@ func (s *Store) write(change func(f *file) error) error {
 	if err := change(&next); err != nil {
 		return err
 	}
-	data, err := json.Marshal(next)
-	if err != nil {
-		return err
-	}
-	if len(data) > maxFile {
-		return errTooLarge
-	}
-	if err := datafile.Save(s.dir, fileName, maxFile, data); err != nil {
+	if err := s.save(fileName, next); err != nil {
 		return err
 	}
 	s.read.Lock()
 	s.data = next
 	s.read.Unlock()
 	return nil
+}
+
+// save writes v as dir/name (s.mu held): at most maxFile bytes.
+func (s *Store) save(name string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxFile {
+		return errTooLarge
+	}
+	return datafile.Save(s.dir, name, maxFile, data)
 }
 
 func fail(w http.ResponseWriter, status int, message string) {

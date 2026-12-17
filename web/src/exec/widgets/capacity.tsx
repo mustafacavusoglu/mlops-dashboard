@@ -10,7 +10,8 @@ import { gpuByNamespace, migRows, planCompliance, type MigRow, type NamespaceRow
 import { DASH, KpiTile, Meter, NoData, pct } from '../parts'
 import type { GpuProfile } from '../types'
 import { TrendChart } from '../TrendChart'
-import { clusterWide, optLimit, optRange, rangeLabel, type Widget, type WidgetContext } from '../widget'
+import { ColumnChart } from '../ColumnChart'
+import { clusterWide, optChart, optLimit, optRange, rangeLabel, type Chart, type Widget, type WidgetContext } from '../widget'
 
 const num = (value?: number) => (value === undefined ? DASH : formatNumber(Math.round(value * 10) / 10))
 /** "GH200 GPU", or "GPU" when the server names no whole GPU. */
@@ -30,6 +31,8 @@ const migColumns: Column<MigRow>[] = [
 export const profileLabel = (p: GpuProfile) => `${p.profile} GPU · ${p.whole ? 'tam GPU' : 'MIG dilimi'}`
 /** One colour per GPU kind: the categorical slots, whole GPUs first. */
 const PROFILE_COLORS = ['var(--series-llm)', 'var(--series-ml)', 'var(--series-batch)', 'var(--series-custom)', 'var(--neutral)']
+/** A level over time: a line by default. */
+const UTIL_CHARTS: Chart[] = ['line', 'columns']
 const profilesOf = (ctx: WidgetContext) => ctx.insight?.gpu.profiles ?? []
 
 export const CAPACITY: Widget[] = [
@@ -157,13 +160,16 @@ export const CAPACITY: Widget[] = [
     },
   },
   {
-    id: 'gpu-utilization-trend', title: 'GPU kullanım oranı seyri', group: 'Kapasite', source: 'thanos', width: 'half', options: ['range'],
+    id: 'gpu-utilization-trend', title: 'GPU kullanım oranı seyri', group: 'Kapasite', source: 'thanos', width: 'half', options: ['range', 'chart'], charts: UTIL_CHARTS,
     description: 'GPU kartlarının ortalama yükünün saatlik seyri.',
     render: (ctx, options) => {
       const points = ctx.insight?.trends.gpuUtilization
       return <Panel title={<><KindTag kind="gpu" />{`GPU kullanım oranı · ${rangeLabel(options)}`}</>} subtitle={`Kartların saatlik ortalama yükü${clusterWide(ctx)}`}>
-        {points ? <TrendChart label="GPU kullanım oranı" format={(v) => pct(v, 0)} max={100}
-          series={[{ key: 'util', label: 'Kullanım oranı', color: 'var(--series-llm)', points: optRange(options, points) }]} /> : <NoData off={ctx.insightOff} pending={!ctx.insight} />}
+        {!points ? <NoData off={ctx.insightOff} pending={!ctx.insight} />
+          : optChart(options, UTIL_CHARTS) === 'columns'
+            ? <ColumnChart bucket="hour" label="GPU kullanım oranı" format={(v) => pct(v, 0)} max={100} color="var(--series-llm)" points={optRange(options, points)} />
+            : <TrendChart label="GPU kullanım oranı" format={(v) => pct(v, 0)} max={100}
+                series={[{ key: 'util', label: 'Kullanım oranı', color: 'var(--series-llm)', points: optRange(options, points) }]} />}
       </Panel>
     },
   },

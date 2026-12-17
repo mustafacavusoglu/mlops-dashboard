@@ -46,6 +46,7 @@ const SCREEN_ID = /^[a-z0-9][a-z0-9-]{0,39}$/
 const WIDGET_ID = /^[a-z0-9-]{1,40}$/
 const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
 /** The options a card of the catalog reads; the server's parser has the same list. */
+// the names 0.0.51 accepts: a new name would make that release set aside pages.json on a rollback (widget.ts OPTION_KEY)
 const OPTION_NAMES = ['type', 'limit', 'range', 'metric', 'view']
 /** Control and format characters (the latter include the bidi overrides that make one title read as another). */
 const UNPRINTABLE = /[\p{Cc}\p{Cf}]/u

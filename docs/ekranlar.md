@@ -270,6 +270,45 @@ Power BI’da **Web içeriği** kutucuğuna gömme kodu yapıştırılır. Sayfa
 
 Demo sunucusu (`npm run dev`) bağlantıları bellekte tutar, açılışta üç örnek bağlantı (biri süresi dolmuş) koyar; `DEMO_SHARE=off` paylaşımı kapatır.
 
+## E-Posta Raporları
+
+**E-posta raporları** sayfası (MLOps görünümü, Ekranlar menüsü) yalnız editöre açıktır; `MAIL_ENABLED=on` değilse (`GET /api/mail` 404 ya da `enabled: false`) menüde yoktur. Sayfa iki bölümdür.
+
+**Şablonlar**: e-postanın hangi bölümlerden oluşacağı. Üç **Hazır** şablon vardır (Haftalık batch, Haftalık LLM (vLLM), Haftalık LiteLLM); değiştirilemez ve silinemez, **Önizle** ile açılır, **Kopyala** ile kendi şablonunuzun başlangıcı olur. **Yeni şablon** ya da **Düzenle** açılan pencerede:
+
+- **Başlık** (en çok 80 karakter) ve **Dönem**: Günlük, Haftalık, 2 Haftalık, Aylık.
+- **Bölümler** yukarıdan aşağı e-postanın sırasıdır: **Yukarı**/**Aşağı** ile sıralanır, **Kaldır** ile çıkarılır; “Eklenebilecek bölümler” listesinden **Ekle** ile eklenir (her bölüm bir kez, en çok 20). İlk N listeleyen bölümlerde **İlk** sayısı (1–20, varsayılan 5) seçilir.
+- **Görünüm**: günlük bölümler (Günlük batch tahminleri, Günlük LLM istekleri) **Sütun grafik** ya da **Tablo** (tarih ve değer; LLM’de token sütunu da), model listeleri (En çok tahmin yapan batch işleri, En çok kullanılan LLM modelleri, LiteLLM harcaması) **Yatay çubuk** ya da **Tablo** olarak gösterilir. İlk seçenek bugünkü görünümdür ve şablona yazılmaz; eski şablonlar aynı kalır.
+- **Metrik bloğu**, listenin başındaki satırdan **Metrik** ve **Görünüm** seçilerek eklenir; birden çok kez eklenebilir ve listede “LLM isteği · Günlük sütun” gibi okunur, metriği, görünümü ve **İlk** sayısı yerinde değişir. Metrikler: Tahmin edilen satır, LLM isteği, İşlenen token, LiteLLM harcaması, LiteLLM isteği, LiteLLM token, GPU kullanımı, Ayrılan GPU. Görünümler: **Toplam ve değişim** (dönemin değeri ve önceki döneme göre değişim), **Günlük sütun**, **Günlük tablo**, **Model başına çubuk** ve **Model başına tablo** (ilk N, varsayılan 5; ad, değer ve pay). GPU metrikleri ortalamadır (%0–100): model başına görünümleri yoktur, toplam yerine dönemin ortalaması yazılır.
+- **Önizleme**, sunucunun kaydedilmiş şablondan ürettiği e-postadır; hiçbir yetkisi olmayan bir çerçevede (`sandbox`) gösterilir. Hiç kaydedilmemiş şablonda “Önizleme için kaydedin” yazar; kaydedilmemiş değişiklik varsa önizleme kayıtlı hâli gösterir.
+- Bir gönderimin kullandığı şablon silinemez; sunucunun yanıtı pencerede gösterilir.
+
+| Bölüm | İçerik |
+| --- | --- |
+| Özet | Dönemin ana sayıları ve önceki döneme göre değişim |
+| Öne çıkanlar | Yönetici için 4–6 kısa satır, ana sayı kalın |
+| Günlük batch tahminleri | Gün gün tahmin edilen satır sayısı (sütun grafik) |
+| En çok tahmin yapan batch işleri | Satır sayısına göre ilk N iş |
+| Batch sağlığı | Zamanlanmış iş sayısı, son çalışmaların başarı oranı, başarısız işler (ilk N) |
+| Günlük LLM istekleri | Gün gün istek sayısı ve token toplamları |
+| En çok kullanılan LLM modelleri | İstek ve token sayısına göre ilk N model |
+| LLM gecikmesi | Model başına p95 gecikme ve ilk token süresi (ilk N) |
+| LiteLLM harcaması | Toplam harcama, model grubu başına harcama, istek ve 1.000 istek maliyeti (ilk N) |
+| GPU | Dönemin ortalama GPU kullanımı ve ayırması, profil başına şu anki kapasite |
+| Envanter | LLM, ML, Custom ve Batch sayıları, kaçının sağlıklı olduğu |
+| Açık sorunlar | Türe göre açık sorun sayısı, ayrıntısız (`MANAGER_SHOW_PROBLEMS` kapalıysa yok) |
+
+**Gönderimler**: hangi şablonun kime, ne zaman gideceği. Tabloda şablon, sıklık (“Her gün 08:30”, “Her pazartesi 09:00”), alıcı sayısı, durum (Etkin/Kapalı), son gönderim ve son hata vardır. **Yeni gönderim** ya da **Düzenle** penceresinde:
+
+- **Şablon**, **Sıklık** (Her gün / Her hafta ve gün), **Saat** (SS:DD, `REPORT_TIMEZONE` saat dilimine göre).
+- **Alıcılar** bir listedir (en çok 50): adres yazılıp **Ekle** ya da Enter ile eklenir, birkaç adres virgülle yapıştırılabilir. Her adres hemen denetlenir: biçimi geçerli olmalı ve alan adı `MAIL_ALLOWED_DOMAINS` içindekilerden biriyle tam aynı olmalıdır (alt alan adı sayılmaz). Uymayan adres kırmızı yazıyla gösterilir ve kaydetmeyi engeller; sunucu aynı kuralı ayrıca uygular.
+- **Konu** isteğe bağlıdır (en çok 120 karakter, satır sonu olamaz); boşsa “<şablon başlığı> · <tarihler>”.
+- **Etkin** kapalıysa gönderim zamanı gelince gönderilmez.
+
+**Şimdi gönder**, alıcı sayısını gösteren bir onaydan sonra gönderimi hemen yapar; sunucu bir gönderimi dakikada en çok bir kez gönderir.
+
+Demo sunucusu (`npm run dev`) şablon ve gönderimleri bellekte tutar; açılışta üç hazır şablon, bir özel şablon (Aylık yönetim özeti) ve iki gönderim (pazartesi 09:00 batch, her gün 08:30 LiteLLM) koyar. **Şimdi gönder** e-posta göndermez, yalnız son gönderim zamanını yazar. Hazır şablonların önizlemesi `internal/mail/testdata/<id>.html` dosyalarından gelir; özel şablonunki, Go kuruluysa `go run ./cmd/mailpreview` ile sunucunun kendi kodu ve aynı örnek verilerle üretilir (en çok 10 saniye; olmazsa bölüm adlarını sayan bir yer tutucu gösterilir). `DEMO_MAIL=off` sayfayı kapatır.
+
 ## Kart Kataloğu
 
 Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenShift, her zaman açık), **Thanos** (`THANOS_URL` gerekir), **LiteLLM** (`LITELLM_URL` gerekir), **Dönem raporu** (ikisinden biri yeter). Kaynağı kapalı olan kartlar ekranda gizlenir ve ekranın altında kaç kartın gösterilmediği yazar.
@@ -281,11 +320,12 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `section-general` | Bölüm başlığı · Genel durum | Dönem raporu | full | |
 | `highlights` | Öne Çıkanlar | Dönem raporu | full | |
 | `period-summary` | Dönem özeti | Dönem raporu | full | |
-| `period-trend` | Dil modelleri · dönem seyri | Dönem raporu | half | |
-| `period-models` | Dil modelleri · model başına | Dönem raporu | half | |
-| `period-batch-trend` | Batch modeller · dönem seyri | Dönem raporu | half | |
-| `period-batch-models` | Batch modeller · model başına | Dönem raporu | half | |
-| `period-gpu-trend` | GPU · dönem seyri | Dönem raporu | half | |
+| `period-trend` | Dil modelleri · dönem seyri | Dönem raporu | half | `view` |
+| `period-models` | Dil modelleri · model başına | Dönem raporu | half | `view` |
+| `period-batch-trend` | Batch modeller · dönem seyri | Dönem raporu | half | `view` |
+| `period-batch-models` | Batch modeller · model başına | Dönem raporu | half | `view` |
+| `period-gpu-trend` | GPU · dönem seyri | Dönem raporu | half | `view` |
+| `period-metric` | Dönem metriği | Dönem raporu | half (`total` ile kpi) | `metric`, `view`, `limit` |
 | `period-spend` | LiteLLM harcaması | Dönem raporu | full | `limit` |
 | `kpi-models-serving` | Hizmet veren model | Küme | kpi | `type` |
 | `kpi-open-problems` | Açık sorun | Küme | kpi | |
@@ -310,7 +350,7 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `kpi-model-gpu` | Modellerin kullandığı GPU | Küme | kpi | |
 | `gpu-meters` | Kapasite kullanımı | Thanos | full | |
 | `gpu-trend` | GPU kapasitesi ve ayrılan | Thanos | half | `range` |
-| `gpu-utilization-trend` | GPU kullanım oranı seyri | Thanos | half | `range` |
+| `gpu-utilization-trend` | GPU kullanım oranı seyri | Thanos | half | `range`, `view` |
 | `gpu-namespaces` | Proje alanlarına göre GPU | Küme | full | `limit` |
 | `mig` | Paylaşımlı GPU dilimleri (MIG) | Küme | full | |
 | `plan-deviation` | Ölçek planından sapma | Thanos | half | |
@@ -322,8 +362,8 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `kpi-running` | İşlenen istek | Thanos | kpi | |
 | `kpi-output-rate` | Çıktı hızı | Thanos | kpi | |
 | `kpi-error-rate` | Hata oranı | Thanos | kpi | |
-| `requests-trend` | Saatlik istek | Thanos | half | `range` |
-| `tokens-trend` | Saatlik token | Thanos | half | `range` |
+| `requests-trend` | Saatlik istek | Thanos | half | `range`, `view` |
+| `tokens-trend` | Saatlik token | Thanos | half | `range`, `view` |
 | `usage-models` | Modellere göre kullanım | Thanos | full | `limit` |
 | `llm-engine` | Dil modeli motorları (vLLM) | Thanos | full | `limit` |
 | `kpi-availability` | Erişilebilirlik | Thanos | kpi | |
@@ -347,15 +387,15 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 
 `gpu-profile-namespaces` kaynağı Küme olduğu için Thanos yokken de görünür; o zaman yalnızca modellerin tuttuğu GPU ve MIG dilimlerini gösterir. Envanter ve takım kartları, `values.yaml` okunmuyorsa takım ve ortam bilgisinin okunmadığını yazar.
 
-Seçenekler:
+Seçenekler (yalnız bu beş ad kabul edilir; yeni bir ad eklenmez, çünkü 0.0.51 tanımadığı bir adı taşıyan `pages.json`’u kenara alır ve geri dönüşte yayınlar kaybolur):
 
 | Seçenek | Değer |
 |---|---|
 | `type` | `llm`, `ml` ya da `custom`: yalnızca o türdeki modeller. Envanter kartlarında (`inventory`, `kpi-inventory`) `batch` de olur: zamanlanmış işler. |
 | `limit` | Gösterilecek satır sayısı, 1–100. |
 | `range` | `day`: eğrinin son 24 saati. Verilmezse son 7 gün. |
-| `metric` | Ortak dosyadaki özel metriğin `id` değeri. |
-| `view` | `kpi`, `table`, `trend` ya da `bar`: metriğin kendi görünümü yerine bu kullanılır. |
+| `metric` | `metric` (özel metrik) kartında: ortak dosyadaki özel metriğin `id` değeri. `period-metric` kartında: ölçüm (editörde **Ölçüm**): `rows`, `requests` (varsayılan), `tokens`, `spend`, `gatewayRequests`, `gatewayTokens`, `gpuUtilization` ya da `gpuAllocation`; bilinmeyen değer varsayılana döner. |
+| `view` | `metric` (özel metrik) kartında: `kpi`, `table`, `trend` ya da `bar`, metriğin kendi görünümü yerine bu kullanılır. Diğer kartlarda kartın grafiği (editörde **Grafik**); seçim yalnız bunu sunan kartlarda ve yalnız onların değerleriyle görünür, ilk değer varsayılandır (bugünkü görünüm). `requests-trend`, `tokens-trend`, `period-trend`, `period-batch-trend`: `columns` ya da `line`. `gpu-utilization-trend`, `period-gpu-trend`: `line` ya da `columns`. `period-models`, `period-batch-models`: `bars` ya da `table` (model, değer, pay). `period-metric`: `columns`, `line`, `bars`, `table` ya da `total` (tek gösterge: dönemin değeri ve önceki döneme göre değişim); `bars` ve `table` GPU ölçümlerinde yoktur, `columns` olur. Yıllık dönemde seyir kartları her zaman ay başına sütundur. Bilinmeyen değer varsayılana döner. |
 
 ## Thanos’tan Okunan Metrikler
 

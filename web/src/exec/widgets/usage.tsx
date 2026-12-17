@@ -9,8 +9,9 @@ import { HIGH_ERROR_RATE, SLOW_QUEUE_S } from '../Engine'
 import { KV_CACHE_FULL, usage } from '../figures'
 import { compact, DASH, KpiTile, latency, NoData, pct } from '../parts'
 import { ColumnChart } from '../ColumnChart'
+import { TrendChart } from '../TrendChart'
 import type { ModelUsage, TrendPoint } from '../types'
-import { clusterWide, optLimit, optRange, rangeLabel, type Widget, type WidgetContext } from '../widget'
+import { clusterWide, optChart, optLimit, optRange, rangeLabel, type Chart, type Widget, type WidgetContext } from '../widget'
 import type { WidgetOptions } from '../validate'
 
 const count = (value?: number) => (value === undefined ? DASH : compact(value))
@@ -43,11 +44,15 @@ const engineColumns: Column<ModelUsage>[] = [
   { key: 'errors', header: 'Hata oranı · 24 sa', render: (u) => (u.errorRate === undefined ? DASH : <span className={u.errorRate > HIGH_ERROR_RATE ? 'issue' : undefined}>{pct(u.errorRate)}</span>), sortValue: (u) => sortable(u.errorRate) },
 ]
 
+const TREND_CHARTS: Chart[] = ['columns', 'line']
+
 const trendPanel = (ctx: WidgetContext, options: WidgetOptions, title: string, subtitle: string, label: string, points?: TrendPoint[]) =>
   <Panel title={<><KindTag kind="llm" />{`${title} · ${rangeLabel(options)}`}</>} subtitle={`${subtitle}${clusterWide(ctx)}`}>
-    {/* a count per hour: one column an hour */}
-    {points ? <ColumnChart bucket="hour" label={label} format={compact} color="var(--series-llm)" points={optRange(options, points)} />
-      : <NoData off={ctx.insightOff} pending={!ctx.insight} />}
+    {/* a count per hour: one column an hour, or a line when the screen picks it */}
+    {!points ? <NoData off={ctx.insightOff} pending={!ctx.insight} />
+      : optChart(options, TREND_CHARTS) === 'line'
+        ? <TrendChart label={label} format={compact} series={[{ key: 'v', label, color: 'var(--series-llm)', points: optRange(options, points) }]} />
+        : <ColumnChart bucket="hour" label={label} format={compact} color="var(--series-llm)" points={optRange(options, points)} />}
   </Panel>
 
 /** The models with the most of one figure as bar rows; past `limit` the rest fold into one row. */
@@ -131,12 +136,12 @@ export const USAGE: Widget[] = [
     render: (ctx) => { const u = usage(ctx.insight, ctx.inScope); return <KpiTile label={<><KindTag kind="llm" />Hata oranı · 24 sa</>} value={u.errorRate === undefined ? DASH : pct(u.errorRate)} sub={u.errorRate === undefined ? absent(ctx) : 'iptal ya da hatayla biten istekler'} tone={u.errorRate === undefined ? undefined : u.errorRate > HIGH_ERROR_RATE ? 'critical' : 'good'} /> },
   },
   {
-    id: 'requests-trend', title: 'Saatlik istek', group: 'Kullanım', source: 'thanos', width: 'half', options: ['range'],
+    id: 'requests-trend', title: 'Saatlik istek', group: 'Kullanım', source: 'thanos', width: 'half', options: ['range', 'chart'], charts: TREND_CHARTS,
     description: 'Tüm dil modellerine gelen isteklerin saatlik seyri.',
     render: (ctx, options) => trendPanel(ctx, options, 'Saatlik istek', 'Tüm dil modelleri', 'İstek', ctx.insight?.trends.requests),
   },
   {
-    id: 'tokens-trend', title: 'Saatlik token', group: 'Kullanım', source: 'thanos', width: 'half', options: ['range'],
+    id: 'tokens-trend', title: 'Saatlik token', group: 'Kullanım', source: 'thanos', width: 'half', options: ['range', 'chart'], charts: TREND_CHARTS,
     description: 'İşlenen girdi ve çıktı tokenlarının saatlik seyri.',
     render: (ctx, options) => trendPanel(ctx, options, 'Saatlik token', 'Girdi + çıktı', 'Token', ctx.insight?.trends.tokens),
   },

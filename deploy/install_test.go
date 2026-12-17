@@ -309,18 +309,22 @@ func TestOnlyShareLinksPassTheLoginProxyWithoutLogin(t *testing.T) {
 }
 
 // The app only reads: it changes nothing in the cluster or in any system it
-// talks to (Azure Repos, Nexus, Thanos, LiteLLM). Its writes are two files on
-// its own volume: the period report (report.json) and the manager pages
+// talks to (Azure Repos, Nexus, Thanos, LiteLLM). Its writes are three files
+// on its own volume: the period report (report.json), the manager pages
 // editors changed, the screens they published and the share links they made
-// (pages.json). The only requests it accepts other than GET are PUT and
-// DELETE on /api/pages/<id> and /api/pages/screens/<id>, and POST and DELETE
-// on /api/pages/shares, from editors, which change pages.json and nothing
-// else. Four things make that so, and this test holds them in place:
+// (pages.json), and the report e-mail templates and schedules (mail.json).
+// The only requests it accepts other than GET are PUT and DELETE on
+// /api/pages/<id> and /api/pages/screens/<id>, POST and DELETE on
+// /api/pages/shares, and PUT, DELETE and POST (send now) under /api/mail,
+// from editors, which change pages.json and mail.json and nothing else; the
+// only thing it sends that is not an HTTP GET or HEAD is report e-mail over
+// SMTP, to SMTP_HOST:SMTP_PORT only (internal/mail, TestOnlyTheMailSenderDials).
+// Four things make that so, and this test holds them in place:
 //
 //   - the ClusterRole grants nothing but list and watch;
 //   - every mount is read-only but the report volume, which only the
 //     dashboard container mounts, and only internal/datafile writes files;
-//   - only internal/pages handles a method other than GET (inbound);
+//   - only internal/pages (pages.go, mail.go) handles a method other than GET (inbound);
 //   - every HTTP and Kubernetes client is built on readonly.Transport, which
 //     refuses any request other than GET and HEAD before it is sent (tested
 //     in internal/readonly) - this, not the search below, is the guarantee;
@@ -451,8 +455,11 @@ func TestTheAppOnlyReads(t *testing.T) {
 	allowed := map[string]*regexp.Regexp{
 		"../internal/datafile/datafile.go": regexp.MustCompile(`^os\.(CreateTemp|Rename|Remove)\($`),
 		"../internal/pages/pages.go":       regexp.MustCompile(`^http\.Method(Put|Delete|Post)$`),
+		"../internal/pages/mail.go":        regexp.MustCompile(`^http\.Method(Put|Delete|Post)$`),
 	}
 	allowedUsed := map[string]int{}
+	// the files internal/datafile is handed: these three and no other
+	var dataFiles []string
 	// whoever makes a client makes it on the read-only transport
 	makesClient := regexp.MustCompile(`http\.Client\{|rest\.InClusterConfig\(|rest\.TransportFor\(|http\.DefaultClient|http\.Get\(|http\.Head\(`)
 	checked, clients := 0, 0
@@ -466,6 +473,9 @@ func TestTheAppOnlyReads(t *testing.T) {
 				return err
 			}
 			checked++
+			if strings.Contains(string(source), `"monitor/internal/datafile"`) {
+				dataFiles = append(dataFiles, dataFileNames(string(source))...)
+			}
 			if makesClient.Match(source) {
 				clients++
 				if !strings.Contains(string(source), "readonly.Transport") || strings.Contains(string(source), "http.DefaultClient") {
@@ -487,6 +497,11 @@ func TestTheAppOnlyReads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	slices.Sort(dataFiles)
+	dataFiles = slices.Compact(dataFiles)
+	if !slices.Equal(dataFiles, []string{"mail.json", "pages.json", "report.json"}) {
+		t.Errorf("the app writes %q: report.json, pages.json and mail.json only", dataFiles)
+	}
 	for path := range allowed {
 		if allowedUsed[path] == 0 {
 			t.Errorf("%s has no write: the allowance for it is stale", path)
@@ -494,6 +509,166 @@ func TestTheAppOnlyReads(t *testing.T) {
 	}
 	if checked < 20 || clients < 6 {
 		t.Fatalf("%d source files read, %d of them make a client: the test no longer looks at the program", checked, clients)
+	}
+}
+
+// dials are the source lines that connect, listen, open a raw socket, run a
+// program or turn certificate checks off, whatever the package is imported as.
+var dials = regexp.MustCompile(`\.(Dial|Listen)\w*\(|net\.Dial|http\.Transport\{|InsecureSkipVerify|smtp\.SendMail|` +
+	`"net/rpc"|"net/http/httputil"|"syscall"|syscall\.\w|"os/exec"|"golang.org/x/sys/unix"|unix\.(Socket|Connect)`)
+
+// dialLines are source's lines that dials matches, comments left out.
+func dialLines(source string) []string {
+	var found []string
+	for _, line := range strings.Split(source, "\n") {
+		if dials.MatchString(line) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
+			found = append(found, strings.TrimSpace(line))
+		}
+	}
+	return found
+}
+
+// The scanner finds a dial through any package alias, a raw socket and a
+// program run, not only the "net." spellings.
+func TestDialScannerSeesAliases(t *testing.T) {
+	sample := `package x
+
+import n "net"; import s "syscall"; import "os/exec"; import "golang.org/x/sys/unix"; import r "net/rpc"
+
+func f() {
+	c, _ := n.DialTCP("tcp", nil, nil)
+	l, _ := n.ListenTCP("tcp", nil)
+	d := n.Dialer{}
+	d.DialContext(ctx, "tcp", "x:1")
+	fd, _ := unix.Socket(2, 1, 0)
+	unix.Connect(fd, nil)
+	s.Kill(1, 9)
+	exec.Command("sh")
+	// n.DialTCP in a comment is not code
+}`
+	want := []string{
+		`import n "net"; import s "syscall"; import "os/exec"; import "golang.org/x/sys/unix"; import r "net/rpc"`,
+		`c, _ := n.DialTCP("tcp", nil, nil)`, `l, _ := n.ListenTCP("tcp", nil)`, `d.DialContext(ctx, "tcp", "x:1")`,
+		`fd, _ := unix.Socket(2, 1, 0)`, `unix.Connect(fd, nil)`,
+	}
+	if got := dialLines(sample); !slices.Equal(got, want) {
+		t.Errorf("found %q, want %q", got, want)
+	}
+}
+
+// The app's only network connection that is not an HTTP GET or HEAD is the
+// mail sender's: one dial, in internal/mail/smtp.go, to SMTP_HOST:SMTP_PORT
+// (config), TLS 1.2 or later with the certificate checked for SMTP_HOST.
+// Nothing else dials, listens (but the HTTP server in main), opens a socket,
+// runs a program or turns certificate checks off; main uses syscall for
+// SIGTERM only.
+func TestOnlyTheMailSenderDials(t *testing.T) {
+	const sender = "../internal/mail/smtp.go"
+	found := map[string][]string{}
+	for _, root := range []string{"../cmd", "../internal"} {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			source, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if lines := dialLines(string(source)); lines != nil {
+				found[filepath.ToSlash(path)] = lines
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string][]string{
+		sender: {
+			"dialer := net.Dialer{Timeout: dialTimeout}",
+			`conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(s.cfg.Host, strconv.Itoa(s.cfg.Port)))`,
+		},
+		"../cmd/dashboard/main.go": {
+			`"syscall"`,
+			"ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)",
+			"if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {",
+		},
+	}
+	for path, lines := range found {
+		if !slices.Equal(lines, want[path]) {
+			t.Errorf("%s connects, listens or runs something: %q; only the mail sender dials, want %q", path, lines, want[path])
+		}
+	}
+	for path := range want {
+		if found[path] == nil {
+			t.Errorf("%s: nothing found; the allowance for it is stale", path)
+		}
+	}
+	source, err := os.ReadFile(sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, must := range []string{"ServerName: s.cfg.Host", "MinVersion: tls.VersionTLS12", `client.Extension("STARTTLS")`, "!encrypted && !s.cfg.AllowPlain", "CheckRecipient(address, s.cfg.AllowedDomains)"} {
+		if !strings.Contains(string(source), must) {
+			t.Errorf("the mail sender lacks %q", must)
+		}
+	}
+}
+
+// The mail Secret (SMTP user name and password) is made by hand and read by
+// the dashboard container only, as optional env values.
+func TestTheMailSecretReachesTheDashboardOnly(t *testing.T) {
+	template, err := os.ReadFile("openshift.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Objects []struct {
+			Spec struct {
+				Template struct {
+					Spec struct {
+						Containers []struct {
+							Name string `json:"name"`
+							Env  []struct {
+								Name      string `json:"name"`
+								ValueFrom *struct {
+									SecretKeyRef *struct {
+										Name, Key string
+										Optional  bool
+									} `json:"secretKeyRef"`
+								} `json:"valueFrom"`
+							} `json:"env"`
+						} `json:"containers"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
+		} `json:"objects"`
+	}
+	if err := yaml.Unmarshal(template, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]string{"SMTP_USERNAME": "username", "SMTP_PASSWORD": "password"}
+	readers := []string{}
+	for _, object := range parsed.Objects {
+		for _, container := range object.Spec.Template.Spec.Containers {
+			for _, env := range container.Env {
+				ref := env.ValueFrom
+				fromMail := ref != nil && ref.SecretKeyRef != nil && ref.SecretKeyRef.Name == "${MAIL_SECRET_NAME}"
+				if keys[env.Name] == "" && !fromMail {
+					continue
+				}
+				readers = append(readers, container.Name+":"+env.Name)
+				if !fromMail || ref.SecretKeyRef.Key != keys[env.Name] || !ref.SecretKeyRef.Optional {
+					t.Errorf("%s reads %s as %+v", container.Name, env.Name, env)
+				}
+			}
+		}
+	}
+	if !slices.Equal(readers, []string{"dashboard:SMTP_USERNAME", "dashboard:SMTP_PASSWORD"}) {
+		t.Errorf("the mail Secret is read by %q", readers)
+	}
+	if strings.Count(string(template), "${MAIL_SECRET_NAME}") != 2 {
+		t.Error("the mail Secret is named somewhere else as well")
 	}
 }
 
@@ -584,5 +759,42 @@ func TestTheShareKeyReachesTheDashboardOnly(t *testing.T) {
 	}
 	if strings.Count(string(template), "${SHARE_SECRET_NAME}") != 1 || strings.Contains(string(template), "${SHARE_LINK_KEY}") {
 		t.Error("the share Secret is named somewhere else as well")
+	}
+}
+
+// dataFileName is a string literal that ends in .json: in a file that
+// imports internal/datafile, every name it may hand datafile.Load or Save,
+// whether assigned to a constant or variable or passed inline.
+var dataFileName = regexp.MustCompile(`"([^"\\\n]*\.json)"`)
+
+// dataFileNames are the names dataFileName finds in source.
+func dataFileNames(source string) []string {
+	var found []string
+	for _, m := range dataFileName.FindAllStringSubmatch(source, -1) {
+		found = append(found, m[1])
+	}
+	return found
+}
+
+// The data file scanner of TestTheAppOnlyReads sees a .json literal however
+// it reaches datafile: a constant, a variable or an argument. It is a
+// tripwire for a reviewer, not a proof: a name built at run time with no
+// ".json" literal (fmt.Sprintf, a raw string, an environment value) escapes it.
+func TestDataFileScannerSeesInlineLiterals(t *testing.T) {
+	sample := `package x
+
+import "monitor/internal/datafile"
+
+const fileName = "one.json"
+
+func f(dir string, data []byte) {
+	_ = datafile.Save(dir, "other.json", 1, data)
+	name := "an" + "other.json"
+	_ = datafile.Load(dir, name, 1, now, decode)
+	_ = datafile.Save(dir, "third" + ".json", 1, data)
+	_ = datafile.Save(dir, fileName, 1, data)
+}`
+	if found := dataFileNames(sample); !slices.Equal(found, []string{"one.json", "other.json", "other.json", ".json"}) {
+		t.Errorf("the scanner found %q in a file that hands datafile four names", found)
 	}
 }

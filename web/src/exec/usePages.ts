@@ -3,21 +3,24 @@ import { readPageSettings, WRITE_HEADERS, type PageSettings, type PublishedScree
 import type { ManagerPage, ScreenWidget } from './validate'
 import { readRevealed, readShares, TOKEN_PATTERN, type ShareLink, type sharePayload } from './share'
 
-/** A request to /api/pages/<path>: the answer's JSON (if any), or why it failed, in Turkish. */
-async function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<{ error?: string; data?: unknown }> {
+/** A request to an /api URL with the app's headers: the answer's JSON (if any), or why it failed, in Turkish. */
+export async function apiRequest(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, body?: unknown): Promise<{ error?: string; data?: unknown; status?: number }> {
   try {
-    const response = await fetch(`/api/pages/${path}`, { method, headers: method === 'GET' ? { Accept: 'application/json', 'X-MLOps-Monitor': '1' } : WRITE_HEADERS, body: body === undefined ? undefined : JSON.stringify(body) })
+    const response = await fetch(url, { method, headers: method === 'GET' ? { Accept: 'application/json', 'X-MLOps-Monitor': '1' } : WRITE_HEADERS, body: body === undefined ? undefined : JSON.stringify(body) })
     const text = (await response.text()).slice(0, response.ok ? undefined : 300)
+    const status = response.status
     if (response.ok) {
-      try { return { data: text ? JSON.parse(text) : undefined } } catch { return { error: 'sunucunun yanıtı JSON değil' } }
+      try { return { data: text ? JSON.parse(text) : undefined, status } } catch { return { error: 'sunucunun yanıtı JSON değil', status } }
     }
     let message = text
     try { message = String((JSON.parse(text) as { error?: unknown }).error ?? text) } catch { /* plain text */ }
-    return { error: message || `HTTP ${response.status}` }
+    return { error: message || `HTTP ${status}`, status }
   } catch {
     return { error: 'sunucuya ulaşılamadı' }
   }
 }
+/** A request to /api/pages/<path>. */
+const request = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) => apiRequest(method, `/api/pages/${path}`, body)
 
 /** Why a write failed, in Turkish; undefined when it worked. `path` is "<page>" or "screens/<id>". */
 const write = async (method: 'PUT' | 'DELETE', path: string, body?: unknown) => (await request(method, path, body)).error

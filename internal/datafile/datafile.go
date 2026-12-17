@@ -1,6 +1,6 @@
 // Package datafile holds the app's only file writes: whole JSON files in
-// REPORT_DATA_DIR, the directory of its own volume (report.json and
-// pages.json). Nothing else is written, here or anywhere.
+// REPORT_DATA_DIR, the directory of its own volume (report.json, pages.json
+// and mail.json). Nothing else is written, here or anywhere.
 package datafile
 
 import (

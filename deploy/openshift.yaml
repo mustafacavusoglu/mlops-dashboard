@@ -30,7 +30,7 @@ parameters:
     value: mlops-dashboard
   - name: IMAGE
     description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
-    value: mustafa12/monitor:0.0.51
+    value: mustafa12/monitor:0.0.52
   - name: IMAGE_PULL_POLICY
     description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent
@@ -81,6 +81,9 @@ parameters:
   - name: SHARE_SECRET_NAME
     description: Secret whose "key" seals the token of each new share link (SHARE_LINK_KEY, at least 32 characters) so editors can show a link again; APP_NAME-share (change it with APP_NAME). Made once, never by this Template, so a re-deploy never changes it - oc create secret generic APP_NAME-share --from-literal=key="$(openssl rand -base64 32)". Optional - without it a link is shown only when it is made. Read README, Paylaşım Bağlantısı Ve Power BI.
     value: mlops-dashboard-share
+  - name: MAIL_SECRET_NAME
+    description: Secret whose "username" and "password" are the SMTP login for report e-mail (SMTP_USERNAME, SMTP_PASSWORD); APP_NAME-mail (change it with APP_NAME). Made once by hand, never by this Template - oc create secret generic APP_NAME-mail --from-literal=username=... --from-literal=password=... Optional - without it mail is sent without SMTP AUTH (a relay that trusts the cluster). Read README, E-Posta Raporları.
+    value: mlops-dashboard-mail
 
   # App settings (ConfigMap)
   - name: OPENSHIFT_CONSOLE_URL
@@ -154,6 +157,27 @@ parameters:
   - name: EMBED_ALLOWED_ORIGINS
     description: Comma list of the exact https origins that may show a share page in a frame, e.g. https://app.powerbi.com (lower case, no path, at most 10). A leading "*." takes every subdomain (https://*.powerbi.com); a wildcard over a public suffix (*.co.uk, *.com.tr, *.github.io) is refused. Name only domains the company controls or trusts. Empty - share pages cannot be framed. Every other page of the app can never be framed.
     value: https://app.powerbi.com
+  - name: MAIL_ENABLED
+    description: on or off. On lets editors design report e-mails and schedule them (daily or weekly, in REPORT_TIMEZONE); the app then connects to SMTP_HOST:SMTP_PORT, its only outbound connection that is not an HTTP read. Off - every /api/mail route answers 404 and nothing is scheduled. Read README, E-Posta Raporları.
+    value: "off"
+  - name: SMTP_HOST
+    description: The company's SMTP server or relay (host name or IP, no port) - the only address mail is sent to. Required with MAIL_ENABLED=on. Its certificate must be valid for this name.
+    value: ""
+  - name: SMTP_PORT
+    description: SMTP port - 587 for STARTTLS (submission), 465 for SMTP_TLS=tls, 25 for an in-cluster relay.
+    value: "587"
+  - name: SMTP_TLS
+    description: starttls (the server must offer STARTTLS, or nothing is sent), tls (TLS from the first byte, port 465) or none (unencrypted - only with SMTP_ALLOW_PLAIN=on). TLS 1.2 or later, the server certificate is checked against the image's CA bundle for SMTP_HOST.
+    value: starttls
+  - name: SMTP_ALLOW_PLAIN
+    description: on or off. On allows SMTP_TLS=none (and SMTP AUTH over it) - for an in-cluster relay only; mail and any password then cross the network in clear text.
+    value: "off"
+  - name: SMTP_FROM
+    description: The sender address of report e-mail, one bare address such as rapor@sirket.example (the relay must accept it). Required with MAIL_ENABLED=on.
+    value: ""
+  - name: MAIL_ALLOWED_DOMAINS
+    description: Comma list of the recipient domains report e-mail may go to, e.g. sirket.example - exact domains, lower case, no wildcard (a subdomain is another domain). Required with MAIL_ENABLED=on; it keeps company figures from being mailed outside.
+    value: ""
   - name: REPORT_TIMEZONE
     description: IANA time zone whose calendar days the period report counts in (weekly, monthly and yearly figures), e.g. Europe/Istanbul. Empty counts UTC days. LiteLLM spend days are always UTC days.
     value: Europe/Istanbul
@@ -226,6 +250,13 @@ objects:
       REPORT_TIMEZONE: "${REPORT_TIMEZONE}"
       SHARE_LINKS: "${SHARE_LINKS}"
       EMBED_ALLOWED_ORIGINS: "${EMBED_ALLOWED_ORIGINS}"
+      MAIL_ENABLED: "${MAIL_ENABLED}"
+      SMTP_HOST: "${SMTP_HOST}"
+      SMTP_PORT: "${SMTP_PORT}"
+      SMTP_TLS: "${SMTP_TLS}"
+      SMTP_ALLOW_PLAIN: "${SMTP_ALLOW_PLAIN}"
+      SMTP_FROM: "${SMTP_FROM}"
+      MAIL_ALLOWED_DOMAINS: "${MAIL_ALLOWED_DOMAINS}"
       # The volume below; empty writes nothing and reports only what Thanos and LiteLLM still hold.
       REPORT_DATA_DIR: /var/lib/mlops-monitor/report
 
@@ -371,6 +402,20 @@ objects:
                     secretKeyRef:
                       name: ${SHARE_SECRET_NAME}
                       key: key
+                      optional: true
+                # optional: the SMTP login for report e-mail (MAIL_ENABLED);
+                # made by hand (README, E-Posta Raporları), never logged
+                - name: SMTP_USERNAME
+                  valueFrom:
+                    secretKeyRef:
+                      name: ${MAIL_SECRET_NAME}
+                      key: username
+                      optional: true
+                - name: SMTP_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: ${MAIL_SECRET_NAME}
+                      key: password
                       optional: true
               volumeMounts:
                 - name: access
@@ -543,8 +588,9 @@ objects:
         insecureEdgeTerminationPolicy: Redirect
 
   # Only the OpenShift router reaches the pod, and only on the proxy port.
-  # Egress is not restricted here: Azure Repos and Nexus are outside the cluster,
-  # and a NetworkPolicy cannot name them; an EgressFirewall can.
+  # Egress is not restricted here: Azure Repos, Nexus and the SMTP server
+  # (MAIL_ENABLED) are outside the cluster, and a NetworkPolicy cannot name
+  # them; an EgressFirewall can.
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:

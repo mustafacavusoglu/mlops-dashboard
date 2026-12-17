@@ -53,6 +53,10 @@ var (
 	widths           = map[string]bool{"": true, "kpi": true, "half": true, "full": true}
 	views            = map[string]bool{"kpi": true, "table": true, "trend": true, "bar": true}
 	// optionNames are the options a card of the catalog reads (web/src/exec/widget.ts).
+	// Keep them the five 0.0.51 knows: its CheckWidgets refuses any other name
+	// and sets the whole pages.json aside, so a rollback would lose every edited
+	// page, published screen and share link. A new card setting reuses a name
+	// (the chart type is "view", the period card's measure "metric").
 	optionNames = map[string]bool{"type": true, "limit": true, "range": true, "metric": true, "view": true}
 	// managerPages are the built-in pages of the manager view (web/src/exec/validate.ts).
 	managerPages = map[string]bool{"exec": true, "exec-capacity": true, "exec-usage": true, "exec-reliability": true, "exec-inventory": true, "exec-teams": true}

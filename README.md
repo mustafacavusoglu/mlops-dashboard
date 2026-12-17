@@ -181,6 +181,59 @@ Bilinmesi gerekenler:
 | Başlıklar | `/share` ve `/api/share/*` `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex` alır, veri yanıtları ayrıca `Vary: X-Share-Token`; CSP aynıdır, yalnızca `frame-ancestors` `EMBED_ALLOWED_ORIGINS` olur ve `X-Frame-Options` gönderilmez (site adı alamaz). Diğer bütün adresler `frame-ancestors 'none'` ve `X-Frame-Options: DENY` alır. |
 | Kabul edilen risk | Bağlantıyı bilen herkes, iptal edilene ya da süresi dolana kadar sayfanın yönetici verisini görür; bağlantının kime iletildiği uygulamanın denetiminde değildir. Bir gruba sınırlı yayındaki ekran paylaşılırsa bu sınır bağlantı için geçerli değildir. Süreli bağlantı tercih edilmeli, kullanılmayan bağlantılar iptal edilmelidir. |
 
+## E-Posta Raporları
+
+Editör, MLOps görünümündeki **E-posta raporları** sayfasında bir rapor şablonu tasarlar ve bir **gönderim** kurar; uygulama o şablonu seçilen günde ve saatte (`REPORT_TIMEZONE`) alıcılara e-posta olarak yollar. Yöneticiye yöneliktir: dönem özeti, günlük sütun grafiği, öne çıkanlar, en büyük kalemler. `MAIL_ENABLED=on` verilmedikçe kapalıdır: `/api/mail` adreslerinin hepsi `404` verir, zamanlayıcı çalışmaz, arayüz sayfayı göstermez.
+
+**Ne gönderilir.** Seçilen dönemin (dün, son 7, 14 ya da 30 tam gün; bugün dahil değildir) özet rakamları: batch satırları, LLM isteği ve token, LiteLLM harcaması, GPU kullanımı ve ayrılan payı, model başına ve iş başına sıralamalar, zamanlanmış işlerin başarı oranı ve son çalışması başarısız olan işlerin adı, model ve iş sayıları, yanıt süreleri (p95), açık sorun sayıları. `MANAGER_SHOW_PROBLEMS=off` ise yönetici görünümü gibi açık sorunlar, başarısız iş adları ve sayısı ile “sağlıklı” oranı gönderilmez; yalnız kaçının çalıştığı ve başarı oranı (“M / N başarılı”) görünür. Bunlar uygulamada **izleyicinin (viewer) gördüğü** verinin aynısıdır ve aynı fonksiyonlarla üretilir (`/api/dashboard`, `/api/insight`, `/api/report` izleyici yanıtı). İmaj adları, adresler, sunucu adları, hata metinleri, LiteLLM anahtarları, kullanıcı ve ekip harcamaları **gönderilmez**. Şablon yalnız şu bölümlerden kurulur: `summary`, `highlights`, `batch-daily`, `batch-models`, `batch-health`, `llm-daily`, `llm-models`, `llm-latency`, `litellm-spend`, `gpu`, `inventory`, `problems`, `metric`.
+
+**Bölümler ve görünümler.** Bir bölüm `{"kind", "limit"?, "view"?, "metric"?}` biçimindedir. `view` verilmezse bölüm ilk (varsayılan) görünümüyle çizilir; eski şablonlar bu yüzden aynen kalır. Listede olmayan bir görünüm ya da metrik, görünüm almayan bir bölüme `view`, `metric` dışındaki bir bölüme `metric` ve bilinmeyen bir alan `400` ile reddedilir.
+
+| Bölüm | Görünümler (ilki varsayılan) | `limit` |
+|---|---|---|
+| `batch-daily`, `llm-daily` | `columns` (günlük sütun grafiği), `table` (tarih ve değer; `llm-daily` token sütunu da) | yok |
+| `batch-models`, `llm-models`, `litellm-spend` | `bars` (yatay çubuk), `table` (aynı satır ve sütunlar, rakamla) | 1–20 (varsayılan 5) |
+| `metric` | `total` (dönem değeri ve önceki döneme göre değişim), `daily` (günlük sütun ve yan rakamlar), `daily-table` (tarih ve değer), `models` (model başına ilk N yatay çubuk), `models-table` (ilk N satır: ad, değer, pay) | yalnız `models`, `models-table` ile, 1–20 (varsayılan 5) |
+| diğerleri | görünüm almaz | `batch-health`, `llm-latency`: 1–20 |
+
+**Metrik bloğu** (`"kind": "metric"`) bir şablonda birden çok kez kullanılabilir; diğer bölüm türleri bir şablonda en çok bir kez yer alır (editör de sunucu da ikincisini reddeder). Metrik bloğunda `metric` ve `view` zorunludur. Metrikler: `rows` (tahmin edilen satır), `requests` (LLM isteği), `tokens` (işlenen token), `spend` (LiteLLM harcaması), `gatewayRequests` (LiteLLM isteği), `gatewayTokens` (LiteLLM token), `gpuUtilization` (GPU kullanımı), `gpuAllocation` (ayrılan GPU). İki GPU metriği küme geneli ortalamadır (%0–100): model görünümleri onlar için reddedilir, `total` dönem ortalamasını, `daily` “Ortalama” ve “En yüksek gün”ü gösterir, “Toplam” yazmaz. Blok başlığı metrikten ve görünümden kurulur (“LLM isteği · günlük”); rengi metriğin grubudur (batch yeşil, LLM mavi, LiteLLM sarı, GPU gri). Metrik bloğu, ilgili bölüm gibi özet ve öne çıkanlar için konu sayılır. Her görünüm e-postanın düz metin kısmında da yer alır.
+
+**Hazır şablonlar** (değiştirilemez, kopyalanıp düzenlenebilir; dönem 7 gün): **Haftalık Batch Raporu** (özet, günlük satır grafiği, öne çıkanlar, en çok satır tahmin eden işler, zamanlanmış işlerin durumu, envanter), **Haftalık LLM Raporu** (özet, günlük istek grafiği, öne çıkanlar, en çok kullanılan modeller, yanıt süreleri, GPU), **Haftalık LiteLLM Raporu** (özet, günlük harcama grafiği ve model grubu başına harcama, öne çıkanlar, en çok kullanılan modeller). Örnek çıktılar: `internal/mail/testdata/<id>.html` (uydurma verilerle, `internal/mail/sample.go`); bütün metrik görünümleri ve tablo görünümleri için `ornek-metrik.html`. Geliştirme aracı `go run ./cmd/mailpreview < sablon.json > onizleme.html` bir şablon JSON’unu (stdin, en çok 64 KiB, sıkı çözümleme ve şablon kuralları) aynı örnek verilerle, şablonun dönemi kadar günle (ör. `30d` için 30 gün) çizer; geçersiz girdide stderr’e yazıp `2` ile çıkar. Ağa bağlanmaz, dosya açmaz ve imaja girmez (Dockerfile yalnız `./cmd/dashboard`’u derler); web demosu özel şablonların önizlemesi için kullanır.
+
+**Kim yönetir.** Yalnızca editörler: şablon ve gönderim ekleme, değiştirme, silme, önizleme ve **Şimdi gönder** sunucuda editör rolüyle sınırlıdır (`403`). Yazma istekleri diğer yazmalarla aynı korumalardan geçer (`X-MLOps-Monitor: 1`, `Sec-Fetch-Site`, `Origin`, JSON, 64 KiB). Şablonlar ve gönderimler rapor diskinde, `pages.json`’ın yanındaki kendi dosyaları `mail.json`’da durur (aynı yazma yolu: `0600`, geçici dosyaya yazılıp yerine taşınarak, en çok 256 KiB). Açılışta okunamayan ya da bu sürümün tanımadığı bir değer taşıyan (ör. daha yeni bir sürümün görünümü) `mail.json` yalnız kendisi `mail.json.bad-<unix zamanı>` adıyla kenara alınır ve e-posta ayarları boş başlar; sayfalar, yayınlar ve paylaşım bağlantıları (`pages.json`) etkilenmez, `pages.json`’daki bir sorun da e-posta ayarlarını etkilemez. En çok 30 şablon (her biri en çok 20 bölüm), 30 gönderim, gönderim başına 50 alıcı, konu en çok 120 karakter, başlık en çok 80 karakter; ikisi de en çok 200 bayt (Türkçe harf 2, simge 4 bayt sayılır). **Alıcı adresi** yalın olmalıdır: yerel kısım (`@`’den önce) küçük harfe çevrilince `^[a-z0-9][a-z0-9._+-]*$` kuralına uyar, yalnız ASCII’dir; `%`, `!`, tırnak, boşluk ya da Türkçe harf içeren adres kabul edilmez (relay’ler `ayse%dis.example@sirket.example` gibi adresleri başka alan adına iletebilir). Aynı kural `SMTP_FROM` için de geçerlidir.
+
+**Zamanlama.** Zamanlayıcı dakikada bir bakar. Gönderim günlük (her gün `SS:DD`) ya da haftalık (seçilen gün `SS:DD`) olur; saat `REPORT_TIMEZONE`’un duvar saatidir (yaz saati geçişinde de 09:00, 09:00 kalır). Bir zaman dilimi (slot) bir kez gönderilir; gönderim başarısız olursa sonraki dakikalarda en çok 3 kez denenir, sonra bir sonraki zamana kadar beklenir ve **Son hata** sütununda genel bir metin görünür (“Gönderilemedi; ayrıntı pod logunda.”). Pod kapalıyken kaçan zaman 6 saatten yeniyse açılınca gönderilir, daha eskiyse atlanır. Kaydedildiği andan önceki bir zaman gönderilmez (15:00’te 09:00 için kurulan gönderim ertesi gün başlar). **Şimdi gönder** aynı gönderim için dakikada bir kez, bütün gönderimler için toplam dakikada en çok 20 kez çalışır (fazlası `429`); tarayıcı kapansa da başlamış gönderim yarıda kesilmez (en çok 45 sn). Tek pod varsayılır (`REPLICAS=1`, zaten gerekli).
+
+**Ayarlar ve neden gerekli oldukları.** Adım adım açma, deneme gönderimi ve hata çözümü (bir asistanın izleyebileceği biçimde): [Adım 7: E-Posta Raporlarını Açma](#adım-7-e-posta-raporlarını-açma-isteğe-bağlı).
+
+| Anahtar | Neden |
+|---|---|
+| `MAIL_ENABLED` | `on`/`off` (varsayılan `off`). Uygulamanın küme dışına HTTP okuması dışında bağlandığı tek yol budur; bilerek açılmalıdır. |
+| `SMTP_HOST` | Şirketin SMTP sunucusu ya da relay’i (ad ya da IP, port yok). Postanın gidebileceği **tek** adres; açıkken zorunlu. Sertifikası bu ada göre denetlenir. |
+| `SMTP_PORT` | Varsayılan `587` (submission, STARTTLS). `SMTP_TLS=tls` için genellikle `465`, küme içi relay için `25`. |
+| `SMTP_TLS` | `starttls` (varsayılan): sunucu STARTTLS sunmazsa **hiçbir şey gönderilmez**. `tls`: bağlantı baştan TLS. `none`: şifresiz; yalnız `SMTP_ALLOW_PLAIN=on` ile kabul edilir. Her durumda en az TLS 1.2 ve imajın CA listesine göre sertifika denetimi (`ServerName = SMTP_HOST`); sertifika denetimini kapatan bir ayar yoktur. Kurum içi CA ile imzalı sertifika için CA’nın imaja ya da pod’un güvendiği listeye eklenmesi gerekir. |
+| `SMTP_ALLOW_PLAIN` | `on`/`off` (varsayılan `off`). Yalnız küme içinde, aynı ağdaki bir relay için. Açıkken posta (ve varsa parola) ağda şifresiz gider; daha zayıftır. Kapalıyken şifresiz bağlantıda `AUTH` hiç denenmez. |
+| `SMTP_FROM` | Gönderen adres (tek, yalın: `rapor@sirket.example`); relay’in kabul ettiği bir adres olmalı. Görünen ad “MLOps Monitoring”dir. |
+| `MAIL_ALLOWED_DOMAINS` | Alıcıların olabileceği alan adları, virgülle, birebir (`sirket.example`; `alt.sirket.example` ayrı bir alan adıdır, `*` yok). Açıkken zorunludur: şirket rakamlarının dışarıya, kişisel ya da başka bir şirketin adresine gitmesini sunucuda engeller. Kural kayıtta ve **her gönderimde** yeniden uygulanır; listeden çıkarılan bir alan adına kayıtlı gönderim de gitmez. |
+| `MAIL_SECRET_NAME` | SMTP kullanıcı adı ve parolasını taşıyan Secret (varsayılan `<APP_NAME>-mail`, anahtarları `username`, `password`). İsteğe bağlı: yoksa `AUTH` yapılmaz (kümeye güvenen relay). Parola loglanmaz, hata mesajlarına girmez. |
+
+SMTP kimliği Template’te yoktur; bir kez elle oluşturulur, yeniden kurulum onu değiştirmez:
+
+```sh
+oc create secret generic <APP_NAME>-mail -n <NAMESPACE> --from-literal=username='rapor@sirket.example' --from-literal=password='...'
+oc rollout restart deployment/<APP_NAME> -n <NAMESPACE>
+```
+
+Yalnızca `dashboard` konteyneri bu iki değeri ortam değişkeni olarak (`secretKeyRef`, isteğe bağlı) okur; proxy görmez. Sunucu `AUTH PLAIN` sunuyorsa onu, yoksa `AUTH LOGIN`’i kullanır (Exchange ve Microsoft 365 çoğunlukla yalnız `LOGIN` sunar). Microsoft 365’te kullanıcının “SMTP AUTH” izni açık olmalıdır; şirketin relay’i varsa o tercih edilmelidir.
+
+**Outlook notları.** E-posta Outlook masaüstü (Word motoru), Outlook web ve mobilde aynı görünsün diye yalnız tablolarla kurulur: tek 640 piksellik orta sütun, bütün stiller satır içinde, renkler hem `bgcolor` hem stil olarak, genişlik için Outlook’a özel koşullu yorumlar (`<!--[if mso]>`), sistem yazı tipleri (Segoe UI, Arial). Grafikler resim değil tablo hücresidir (sütunlar ve yatay çubuklar renkli hücrelerdir); SVG, resim, betik, dış kaynak, web yazı tipi yoktur, bu yüzden “resimleri indir” uyarısı çıkmaz ve hiçbir şey dışarıdan yüklenmez. Her e-postanın düz metin (`text/plain`) eşi de vardır (`multipart/alternative`, UTF-8, quoted-printable). Başlıklar `Auto-Submitted: auto-generated` ve `X-Auto-Response-Suppress: All` taşır: otomatik yanıtlar (izin mesajları) geri dönmez. Sayılar Türkçe yazılır (“12,4 milyon”, “$1.234,56”).
+
+**Kümeden ne çıkar.** Yalnız e-postanın kendisi, yalnız `SMTP_HOST:SMTP_PORT`’a: yukarıdaki özet rakamlar, şablonun başlığı ve alıcı adresleri. Alıcıların hepsi `To` satırında görünür (gizli alıcı yoktur). Bağlantı noktası bir `NetworkPolicy` ile sınırlanmaz (dışarıdaki bir sunucuyu adlandıramaz); gerekiyorsa `EgressFirewall` ile yalnız SMTP sunucusuna izin verilir.
+
+**Önizleme.** Editör şablonu kaydedince önizleme, sunucunun hazırladığı e-postayı (`GET /api/mail/templates/<id>/preview`) uygulamanın kendi sayfasındaki kum havuzlu bir çerçevede gösterir. Yanıt `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` taşır: betik çalışmaz, hiçbir şey yüklenmez, başka bir site çerçeveye alamaz.
+
+**Denetim.** Her değişiklik ve her gönderim pod loguna bir satır yazar; adres ve içerik yazılmaz, yalnız alıcı **sayısı**: `mail: audit: user "ayse" saved schedule pazartesi (template haftalik-batch, weekly 1 09:00, 12 recipients, enabled true)`, `mail: audit: sent schedule pazartesi (template haftalik-batch) on schedule to 12 recipients`. Başarısız gönderimde SMTP yanıtı yalnız koduyla yazılır (`SMTP reply 550`), çünkü metni adres içerebilir.
+
 ## Dönem Raporu
 
 Yönetici görünümü ve MLOps özeti son 7, 14 ve 30 günün (bugün dahil, şu ana kadar; önceki dönemle karşılaştırırken önceki dönem geçen süreye göre ölçeklenir, böylece yarım gün düşüş gibi görünmez), her takvim ayının ve her yılın rakamlarını gösterir; her rakam bir önceki aynı uzunluktaki dönemle karşılaştırılır. Veriler `GET /api/report` ile gelir; viewer’lar da alır, çünkü yanıtta yalnızca toplamlar ve model adları vardır (LiteLLM anahtarı, kullanıcısı ya da takımı yoktur).
@@ -207,7 +260,7 @@ sum(max by (model_name) (max_over_time(mlops_batch_cumulative_predicted_rows_tot
 
 **Varsayımlar.** vLLM istek ve token rakamları sayaç artışıdır; sayaç sıfırlanırsa `increase()` bunu düzeltir. Bir metrik Thanos’ta hiç yoksa o rakam yanıtta yer almaz ve arayüz onu göstermez. Önceki dönemle karşılaştırma, yalnızca o metriğin verisi önceki dönemin ilk gününe kadar uzanıyorsa yapılır (yarım dönem tam dönemle karşılaştırılmaz).
 
-**Aylar nasıl tutulur.** `REPORT_DATA_DIR` verilmişse uygulama kendi diskine (`<APP_NAME>-report` PVC) tek bir dosya yazar: `report.json`. Dosyada bu ay ile önceki iki ayın günlük rakamları ve daha eski ayların toplamları (en çok 36 ay) durur. Bir ay bu üç aylık pencereden çıkınca günleri toplanıp o ayın kaydına dönüşür. Kaynakların hâlâ tuttuğu bir gün her okumada yeniden yazılır; artık tutmadığı gün dosyadaki hâliyle kalır. Thanos rakamları (satır, istek, token) kapanmış bir günde yalnızca büyüyebilir: Thanos’un saklama süresinin sonuna gelen bir gün, örneklerinin bir kısmı silindiği için küçük okunur ve dosyadaki tam rakamın yerine geçmemelidir. LiteLLM rakamları her okumada olduğu gibi yazılır. Böylece Thanos yalnızca birkaç hafta saklasa da aylık ve yıllık rakamlar birikir. Yıl, aylarının toplamıdır (toplamayı arayüz yapar).
+**Aylar nasıl tutulur.** `REPORT_DATA_DIR` verilmişse uygulama kendi diskine (`<APP_NAME>-report` PVC) dönem raporu için tek bir dosya yazar: `report.json` (yönetici sayfaları `pages.json`’a, e-posta ayarları `mail.json`’a ayrıca yazılır). Dosyada bu ay ile önceki iki ayın günlük rakamları ve daha eski ayların toplamları (en çok 36 ay) durur. Bir ay bu üç aylık pencereden çıkınca günleri toplanıp o ayın kaydına dönüşür. Kaynakların hâlâ tuttuğu bir gün her okumada yeniden yazılır; artık tutmadığı gün dosyadaki hâliyle kalır. Thanos rakamları (satır, istek, token) kapanmış bir günde yalnızca büyüyebilir: Thanos’un saklama süresinin sonuna gelen bir gün, örneklerinin bir kısmı silindiği için küçük okunur ve dosyadaki tam rakamın yerine geçmemelidir. LiteLLM rakamları her okumada olduğu gibi yazılır. Böylece Thanos yalnızca birkaç hafta saklasa da aylık ve yıllık rakamlar birikir. Yıl, aylarının toplamıdır (toplamayı arayüz yapar).
 
 LiteLLM günlük harcamayı kendi veritabanında uzun süre tutar. Bu yüzden uygulama her açılışta, son 12 tamamlanmış aydan dosyada hiç kaydı olmayanları LiteLLM’den ay ay (sırayla) okur: yeni bir kurulum geçmiş yılın harcamasını hemen gösterir; satır ve LLM rakamları için bu mümkün değildir, onlar kurulumdan sonra birikir. LiteLLM bu ucu tanımıyorsa (eski sürüm, 404) kaynak durumu “LiteLLM sürümü günlük harcama API’sini desteklemiyor” olur ve diğer rakamlar gösterilmeye devam eder.
 
@@ -217,7 +270,7 @@ LiteLLM günlük harcamayı kendi veritabanında uzun süre tutar. Bu yüzden uy
 
 **Kapanmış bir günde fazla sayım.** Thanos rakamları kapanmış bir günde yalnızca büyüyebildiği için, bir gün bir kez fazla okunursa (ör. Thanos’ta yinelenen seriler) o fazla kendiliğinden düzelmez. Düzeltmek için: uygulamayı durdurun (`oc scale deployment/mlops-dashboard --replicas=0 -n mlops-apps`), `mlops-dashboard-report` PVC’sini bağlayan geçici bir pod açın (ör. `oc debug deployment/mlops-dashboard -n mlops-apps --image=<kabuk ve düzenleyici içeren bir imaj>`; PVC aynı yola bağlanır) ve `/var/lib/mlops-monitor/report/report.json` dosyasında (PVC’nin kökünde `report.json`) `days` altındaki o günün kaydını (`"YYYY-AA-GG"`) düzeltin ya da silin. Dosya düz JSON’dur; geçerli JSON olarak kalmalıdır. Sonra uygulamayı yeniden 1’e ölçekleyin; silinen gün kaynaklar hâlâ tutuyorsa bir sonraki okumada yeniden yazılır.
 
-**Kurulum notları.** Template, `REPORT_STORAGE_SIZE` (varsayılan `10Gi`) boyutunda `ReadWriteOnce` bir PVC’yi her kurulumda oluşturur (isteğe bağlı değildir) ve yalnızca `dashboard` container’ına `/var/lib/mlops-monitor/report` olarak bağlar; oauth-proxy bu diski görmez. Cluster’ın varsayılan storage class’ı kullanılır. Başka bir class gerekiyorsa PVC’ye `storageClassName` eklenir (Template parametresi değildir: boş bir değer “varsayılan class” değil “class yok” anlamına gelir ve PVC bağlanmaz). Disk tek pod’a bağlandığı için Deployment `Recreate` stratejisiyle güncellenir (eski pod durur, yenisi başlar; birkaç saniyelik kesinti) ve `REPLICAS` 1 kalmalıdır. `fsGroup` verilmez; OpenShift’in restricted SCC’si pod’a kendisi atar ve disk yazılabilir olur.
+**Kurulum notları.** Template, `REPORT_STORAGE_SIZE` (varsayılan `10Gi`) boyutunda `ReadWriteOnce` bir PVC’yi her kurulumda oluşturur (isteğe bağlı değildir) ve yalnızca `dashboard` container’ına `/var/lib/mlops-monitor/report` olarak bağlar; oauth-proxy bu diski görmez. Cluster’ın varsayılan storage class’ı kullanılır. Başka bir class gerekiyorsa PVC’ye `storageClassName` eklenir (Template parametresi değildir: boş bir değer “varsayılan class” değil “class yok” anlamına gelir ve PVC bağlanmaz). Disk tek pod’a bağlandığı için Deployment `Recreate` stratejisiyle güncellenir (eski pod durur, yenisi başlar; birkaç saniyelik kesinti) ve `REPLICAS` 1 kalmalıdır. `fsGroup` verilmez; OpenShift’in restricted SCC’si pod’a kendisi atar ve disk yazılabilir olur. Diskte yalnızca üç dosya durur: `report.json` (dönem raporu), `pages.json` (yönetici sayfaları, yayınlanan ekranlar, paylaşım bağlantıları) ve `mail.json` (e-posta şablonları ve gönderimleri); bir de açılışta bozuk bulunup kenara alınanlar (`<ad>.bad-<unix zamanı>`, her dosya için en yeni üçü). Her dosya ötekilerden bağımsız okunur ve kenara alınır.
 
 **Disk İzinleri.** PVC’nin yazılabilir olması, restricted SCC’nin pod’a `fsGroup` atamasına dayanır. Kurulumdan sonra dönem raporunun kaynak durumunda rapor dosyası hatası görünüyorsa önce disk izinlerine bakın: pod’un SCC’si (`oc get pod -n mlops-apps -o yaml | grep scc`) ve bağlanan dizinin grup izni. `REPORT_STORAGE_SIZE` varsayılanı `10Gi` kalır; dosyanın kendisi küçüktür (en çok birkaç on MiB).
 
@@ -270,7 +323,7 @@ Veri, bir LiteLLM sayfası açıldığında ve “Yenile”ye basıldığında i
 
 ## Konfigürasyon
 
-Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametreleridir; Template bunları `<APP_NAME>-config` ConfigMap’ine yazar. Kodda varsayılan değer yoktur; eksik veya hatalı anahtarlar açılışta tek bir hata mesajında listelenir ve servis başlamaz. 0.0.40’ta eklenen üç anahtar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) 0.0.41’de eklenen iki anahtar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) ve 0.0.48’de eklenen iki anahtar (`SHARE_LINKS`, `EMBED_ALLOWED_ORIGINS`) isteğe bağlıdır: eski bir ConfigMap’te yoklarsa uygulama yine başlar.
+Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametreleridir; Template bunları `<APP_NAME>-config` ConfigMap’ine yazar. Kodda varsayılan değer yoktur; eksik veya hatalı anahtarlar açılışta tek bir hata mesajında listelenir ve servis başlamaz. 0.0.40’ta eklenen üç anahtar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) 0.0.41’de eklenen iki anahtar (`REPORT_TIMEZONE`, `REPORT_DATA_DIR`) 0.0.48’de eklenen iki anahtar (`SHARE_LINKS`, `EMBED_ALLOWED_ORIGINS`) ve 0.0.52’de eklenen e-posta anahtarları (`MAIL_ENABLED`, `SMTP_*`, `MAIL_ALLOWED_DOMAINS`) isteğe bağlıdır: eski bir ConfigMap’te yoklarsa uygulama yine başlar.
 
 | Anahtar | Açıklama |
 |---|---|
@@ -286,6 +339,7 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametr
 | `MANAGER_SHOW_PROBLEMS` | İsteğe bağlı, `on` (varsayılan; yoksa ya da boşsa da) ya da `off`; başka değer açılış hatasıdır. `off` ise Yönetici görünümünde sorun listesi, sorun sayıları ve sorun rozeti gösterilmez; MLOps görünümü değişmez. Sunucu yalnızca ayarı bildirir (`managerProblems`), gizlemeyi arayüz yapar. |
 | `SHARE_LINKS` | İsteğe bağlı, `on` (varsayılan; yoksa ya da boşsa da) ya da `off`; başka değer açılış hatasıdır. `on` ise editörler girişsiz açılan [paylaşım bağlantısı](#paylaşım-bağlantısı-ve-power-bi) oluşturabilir. `off` iken bütün paylaşım adresleri `404` verir. |
 | `EMBED_ALLOWED_ORIGINS` | İsteğe bağlı. Paylaşım sayfasını çerçevede (`<iframe>`) gösterebilecek siteler, tam origin olarak, virgülle (ör. `https://app.powerbi.com`): `https`, küçük harfli ASCII alan adı (uluslararası ad `xn--` biçiminde), port verilirse 1–65535, yol ve boşluk yok, en çok 10; alt alan adlarının hepsi için başa `*.` yazılabilir (ör. `https://*.powerbi.com`; ardından en az iki etiket gelmeli, `https://*.com` kabul edilmez, `*` başka yerde olamaz; `*.co.uk`, `*.com.tr`, `*.github.io` gibi ortak sonekler reddedilir, kural yukarıda “Paylaşım Bağlantısı Ve Power BI”da; yalnızca şirketin denetlediği ya da güvendiği alan adları yazılır); uymayan değer açılış hatasıdır. Boşsa paylaşım sayfası da çerçevelenemez. Uygulamanın diğer sayfalarını etkilemez. |
+| `MAIL_ENABLED`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_ALLOW_PLAIN`, `SMTP_FROM`, `MAIL_ALLOWED_DOMAINS` | İsteğe bağlı; `MAIL_ENABLED` yoksa ya da `off` ise diğerleri okunmaz. Açıkken `SMTP_HOST`, `SMTP_FROM`, `MAIL_ALLOWED_DOMAINS` zorunludur; `SMTP_TLS=none` yalnız `SMTP_ALLOW_PLAIN=on` ile kabul edilir; uymayan değer açılış hatasıdır. Her birinin ne işe yaradığı [E-Posta Raporları](#e-posta-raporları)’ndadır. `SMTP_USERNAME`, `SMTP_PASSWORD` Secret’tan gelir. |
 | `CUSTOM_METRICS` | `on` ise ekran dosyasındaki özel metrikler (PromQL) çalıştırılır; varsayılan kapalıdır. Açmadan önce bkz. [docs/ekranlar.md](docs/ekranlar.md#özel-metrikler). |
 | `PROJECT_REFRESH_INTERVAL` | Proje JSON’unun ve ekran dosyasının yenilenme aralığı. |
 | `NEXUS_MANIFEST_URL_TEMPLATE` | `{namespace}` ve `{imageId}` içeren manifest URL şablonu. |
@@ -299,7 +353,7 @@ Ortama özgü bütün değerler `deploy/openshift.yaml` Template’inin parametr
 | `GPU_SHOWN_PROFILES` | İsteğe bağlı. Gösterilen MIG profilleri, virgülle (ör. `1g.20gb,2g.20gb,4g.40gb`); boşsa hepsi (Thanos’tan gelen ve profil adı biçiminde olmayan ad gösterilmez). Kapasite sayfasındaki profil listesini ve MIG tablosunu sınırlar. |
 | `BATCH_METRICS_NAMESPACE` | İsteğe bağlı. Batch metriklerini (`mlops_batch_*`) yayımlayan exporter’ın namespace’i; verilirse yalnızca orada toplanan seriler okunur. Boşsa her namespace’ten okunur. Namespace adı kuralına uymalıdır. |
 | `REPORT_TIMEZONE` | İsteğe bağlı. [Dönem raporunun](#dönem-raporu) günlerini sayan IANA saat dilimi (Template’te `Europe/Istanbul`); yoksa ya da boşsa UTC. Gerekli, çünkü “bugün”, “bu hafta” ve “bu ay” yöneticinin takvimine göre kesilmelidir; UTC’de gün Türkiye saatiyle 03:00’te başlardı. Geçersiz ad açılış hatasıdır. LiteLLM harcama günleri her durumda UTC günüdür. |
-| `REPORT_DATA_DIR` | İsteğe bağlı. Dönem raporunun `report.json` ve düzenlenen yönetici sayfalarının `pages.json` dosyasını yazdığı dizin; Template bunu uygulamanın kendi diskine (`/var/lib/mlops-monitor/report`) ayarlar. Gerekli, çünkü Thanos genellikle yalnızca birkaç hafta saklar: aylık ve yıllık rakamlar ancak uygulama ayları kendisi tutarsa mümkündür. Temiz, mutlak bir yol olmalıdır. Boşsa hiçbir şey yazılmaz, rapor yalnızca kaynakların o an tuttuğu günleri kapsar ve yönetici sayfaları düzenlenemez. Uygulamanın yazdığı tek yer burasıdır. |
+| `REPORT_DATA_DIR` | İsteğe bağlı. Dönem raporunun `report.json`, düzenlenen yönetici sayfalarının `pages.json` ve e-posta şablonlarıyla gönderimlerinin `mail.json` dosyasını yazdığı dizin; Template bunu uygulamanın kendi diskine (`/var/lib/mlops-monitor/report`) ayarlar. Gerekli, çünkü Thanos genellikle yalnızca birkaç hafta saklar: aylık ve yıllık rakamlar ancak uygulama ayları kendisi tutarsa mümkündür. Temiz, mutlak bir yol olmalıdır. Boşsa hiçbir şey yazılmaz, rapor yalnızca kaynakların o an tuttuğu günleri kapsar ve yönetici sayfaları düzenlenemez. Uygulamanın yazdığı tek yer burasıdır. |
 | `CRONWORKFLOW_RESOURCE`, `WORKFLOW_RESOURCE`, `INFERENCE_SERVICE_RESOURCE`, `SERVING_RUNTIME_RESOURCE`, `LLM_INFERENCE_SERVICE_RESOURCE`, `SCALED_OBJECT_RESOURCE` | İzlenen API’ler, `group/version/resource` biçiminde. |
 
 Azure PAT ve LiteLLM anahtarı Secret’tan okunur ve loglanmaz. Template bu Secret’ları oluşturmaz, adına ve anahtarına göre başvurur ([kurulum, 2. adım](#2-secret)). LiteLLM için master key yerine yalnızca okuma yetkili bir anahtar (`proxy_admin_viewer` rolü) ve `https` adres önerilir.
@@ -329,23 +383,23 @@ CronWorkflow spec’indeki her `image:` alanı okunur. Adında CronWorkflow’un
 
 ## Salt Okunur Çalışma
 
-Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Yazdığı yalnızca kendi diskindeki iki dosyadır: [dönem raporu](#dönem-raporu) (`report.json`) ve editörlerin düzenlediği [yönetici sayfaları](#yönetici-görünümü), [yayınladığı ekranlar](#ekran-yayınlama) ile oluşturduğu [paylaşım bağlantıları](#paylaşım-bağlantısı-ve-power-bi) (`pages.json`); `REPORT_DATA_DIR` boşsa ikisi de yoktur. Bu dört katmanda sağlanır:
+Uygulama cluster’da ve konuştuğu hiçbir sistemde (Azure Repos, Nexus, Thanos, LiteLLM) bir şeyi oluşturmaz, değiştirmez, silmez. Tek giden yazma, açıkça açılırsa [e-posta raporlarıdır](#e-posta-raporları): yalnız `SMTP_HOST:SMTP_PORT`’a SMTP ile posta gönderir (`TestOnlyTheMailSenderDials`: programda başka bir bağlantı kuran ya da dinleyen kod yoktur). Yazdığı yalnızca kendi diskindeki üç dosyadır: [dönem raporu](#dönem-raporu) (`report.json`), editörlerin düzenlediği [yönetici sayfaları](#yönetici-görünümü), [yayınladığı ekranlar](#ekran-yayınlama) ile oluşturduğu [paylaşım bağlantıları](#paylaşım-bağlantısı-ve-power-bi) (`pages.json`) ve [e-posta](#e-posta-raporları) şablonlarıyla gönderimleri (`mail.json`); `REPORT_DATA_DIR` boşsa hiçbiri yoktur. Bu dört katmanda sağlanır:
 
 | Katman | Nasıl |
 |---|---|
 | Cluster yetkisi | ServiceAccount’un ClusterRole’ünde yalnızca `list` ve `watch` vardır ([RBAC](#rbac)); `create`, `update`, `patch`, `delete` yoktur, kod istese de API sunucusu reddeder. İkinci bağlama OpenShift’in salt okunur `cluster-monitoring-view` rolüdür. |
 | Çalışan program | Bütün HTTP ve Kubernetes istemcileri tek bir taşıyıcı üzerine kuruludur (`internal/readonly`): `GET` ve `HEAD` dışındaki her istek gönderilmeden reddedilir. Yani ileride yanlışlıkla bir yazma çağrısı eklense bile istek çıkmaz. Uygulamanın kendi API’si yalnızca `GET` kabul eder; tek istisna `PUT` ve `DELETE /api/pages/<id>` ile `/api/pages/screens/<id>`, `POST /api/pages/shares` ve `DELETE /api/pages/shares/<id>`’dir (aşağıda). |
-| Disk | Container’ın dosya sistemi salt okunurdur. Yazılabilir tek bağlama, yalnızca `dashboard` container’ına bağlanan `<APP_NAME>-report` PVC’sidir; program orada yalnızca `report.json` ve `pages.json` dosyalarını (ve onları yazarken bir geçici dosyayı, bozuk bir dosyayı kenara alırken `*.bad-*` dosyasını) oluşturur; dosya yazan tek yer `internal/datafile`’dır. Dosyalar diske yazılır, hiçbir sisteme gönderilmez. Bu PVC kurulumun oluşturduğu bir nesnedir; uygulama cluster’da PVC ya da başka bir nesne oluşturmaz. |
+| Disk | Container’ın dosya sistemi salt okunurdur. Yazılabilir tek bağlama, yalnızca `dashboard` container’ına bağlanan `<APP_NAME>-report` PVC’sidir; program orada yalnızca `report.json`, `pages.json` ve `mail.json` dosyalarını (ve onları yazarken bir geçici dosyayı, bozuk bir dosyayı kenara alırken `*.bad-*` dosyasını) oluşturur; dosya yazan tek yer `internal/datafile`’dır. Dosyalar diske yazılır, hiçbir sisteme gönderilmez. Bu PVC kurulumun oluşturduğu bir nesnedir; uygulama cluster’da PVC ya da başka bir nesne oluşturmaz. |
 | Kullanıcı token’ı | Giriş proxy’sinin uygulamaya ilettiği token’ın kapsamı `user:info`’dur: kullanıcının adını ve gruplarını okumaktan başka işe yaramaz. `OAUTH_SCOPE` daha geniş bir kapsamla (`user:full`) değiştirilmemelidir. |
 
-Nexus’a imaj `HEAD` ile sorulur; manifest aktarılmaz. Nexus’un bunu “son indirilme” sayıp saymadığı Nexus’a bağlıdır ([Nexus Image Kontrolü](#nexus-image-kontrolü)). `TestTheAppOnlyReads` ve `internal/readonly` testleri bu katmanları yerinde tutar: Template’e başka bir yetki, yazılabilir başka bir bağlama ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse, `internal/datafile` dışında bir dosya yazma çağrısı ya da `internal/pages/pages.go` dışında `PUT`/`DELETE`/`POST` yazılırsa test kırılır; her istemcinin kurucu fonksiyonla kurulduğunda da `POST` göndermediği ayrıca sınanır.
+Nexus’a imaj `HEAD` ile sorulur; manifest aktarılmaz. Nexus’un bunu “son indirilme” sayıp saymadığı Nexus’a bağlıdır ([Nexus Image Kontrolü](#nexus-image-kontrolü)). `TestTheAppOnlyReads` ve `internal/readonly` testleri bu katmanları yerinde tutar: Template’e başka bir yetki, yazılabilir başka bir bağlama ya da programa taşıyıcıyı kullanmayan bir istemci eklenirse, `internal/datafile` dışında bir dosya yazma çağrısı ya da `internal/pages` (`pages.go`, `mail.go`) dışında `PUT`/`DELETE`/`POST` yazılırsa ya da program bu üç dosyadan başka bir dosya adı tanımlarsa test kırılır; her istemcinin kurucu fonksiyonla kurulduğunda da `POST` göndermediği ayrıca sınanır.
 
-**Gelen tek yazma isteği.** Uygulamanın kabul ettiği `GET` dışındaki tek istek, editörün yönetici sayfasını kaydetmesi (`PUT /api/pages/<id>`) ya da varsayılana döndürmesi (`DELETE /api/pages/<id>`) , bir ekranı yayınlaması (`PUT /api/pages/screens/<id>`) ya da yayından kaldırması (`DELETE /api/pages/screens/<id>`) ve bir paylaşım bağlantısı oluşturması (`POST /api/pages/shares`) ya da iptal etmesidir (`DELETE /api/pages/shares/<id>`). Bu istekler yalnızca `pages.json` dosyasını değiştirir; cluster’a, Azure’a, Thanos’a, LiteLLM’e ya da Nexus’a hiçbir şey yazılmaz ve dışarıya giden istekler yine yalnızca `GET`/`HEAD` olabilir. Korumalar:
+**Gelen tek yazma isteği.** Uygulamanın kabul ettiği `GET` dışındaki tek istek, editörün yönetici sayfasını kaydetmesi (`PUT /api/pages/<id>`) ya da varsayılana döndürmesi (`DELETE /api/pages/<id>`) , bir ekranı yayınlaması (`PUT /api/pages/screens/<id>`) ya da yayından kaldırması (`DELETE /api/pages/screens/<id>`) ve bir paylaşım bağlantısı oluşturması (`POST /api/pages/shares`) ya da iptal etmesidir (`DELETE /api/pages/shares/<id>`). Bu istekler yalnızca `pages.json` dosyasını değiştirir (e-posta rotalarının yazmaları, `/api/mail`, yalnızca `mail.json`’u); cluster’a, Azure’a, Thanos’a, LiteLLM’e ya da Nexus’a hiçbir şey yazılmaz ve dışarıya giden istekler yine yalnızca `GET`/`HEAD` olabilir. Korumalar:
 
 - Rol sunucuda denetlenir: yalnızca editör (`403` diğerlerine). Sayfa kimliği yalnızca beş hazır yönetici sayfasından biri olabilir (`404`). Yayınlanan ekran ortak ekran dosyasının kurallarıyla doğrulanır; kimliği bir sayfa adı ya da ortak dosyadaki bir ekran olamaz, en çok 50 ekran yayınlanabilir, metrik kartı yalnızca ortak dosyadaki bir metriği gösterebilir (sorgu taşıyamaz).
 - Tarayıcıdan sahte istek (CSRF) engellenir: `X-MLOps-Monitor: 1` başlığı zorunludur (başka bir site bu başlığı ön kontrol olmadan ekleyemez, uygulama da ön kontrole yanıt vermez); `Sec-Fetch-Site` varsa `same-origin`, `Origin` varsa uygulamanın kendi adresi olmalıdır (`403`).
 - `PUT` ve `POST` gövdesi: `Content-Type: application/json` (`415`), en çok 64 KiB (`413`), bilinmeyen alan kabul etmeyen katı JSON; kartlar ortak ekran dosyasıyla aynı kurallarla (en çok 40 kart, kart kimliği deseni, genişlik, seçenekler) ve roller yalnızca `manager`/`viewer` olarak doğrulanır (`400`).
-- Aynı anda tek yazma yapılır; dosya `0600` izniyle, geçici dosyaya yazılıp yerine taşınarak yazılır, en çok 256 KiB’tır. Açılışta bozuk bulunan dosya üzerine yazılmaz, `pages.json.bad-<unix zamanı>` adıyla kenara alınır.
+- Aynı anda tek yazma yapılır; dosya `0600` izniyle, geçici dosyaya yazılıp yerine taşınarak yazılır, en çok 256 KiB’tır. Açılışta bozuk bulunan dosya üzerine yazılmaz, `pages.json.bad-<unix zamanı>` adıyla kenara alınır. `mail.json` aynı kurallarla ama ayrı okunur ve kenara alınır: birindeki bozuk bir kayıt ötekini boşaltmaz. `MAIL_ENABLED` kapalıyken `mail.json` hiç okunmaz, kenara da alınmaz.
 - Her yazma pod loguna bir denetim satırı bırakır: kullanıcı adı, sayfa, işlem ve kart sayısı (`pages: audit: user "…" saved page exec (5 widgets, roles ["manager"])`, `… published screen gpu-takibi (2 widgets, roles [], 1 groups)`); gövde yazılmaz.
 
 Uygulamanın dışında kalanlar:
@@ -404,13 +458,13 @@ Kapalı ağda imaj kurum içi registry’den ve digest ile kullanılır. İntern
 
 ```sh
 # Hedef adresi kendi registry'nize göre yazın
-skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.51 docker://registry.example.com/mlops/monitor:0.0.51
-skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.51
+skopeo copy --all docker://docker.io/mustafa12/monitor:0.0.52 docker://registry.example.com/mlops/monitor:0.0.52
+skopeo inspect --format '{{.Digest}}' docker://registry.example.com/mlops/monitor:0.0.52
 ```
 
-Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.51 registry.example.com/mlops/monitor:0.0.51 --keep-manifest-list=true` aynı işi yapar.
+Beklenen: ikinci komut, [Sürümler](#sürümler) tablosundaki digest’i yazar. Dosyadaki `image` satırı `registry.example.com/mlops/monitor@sha256:<digest>` olur. `skopeo` yoksa `oc image mirror docker.io/mustafa12/monitor:0.0.52 registry.example.com/mlops/monitor:0.0.52 --keep-manifest-list=true` aynı işi yapar.
 
-İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.51 --push .` çalıştırılır.
+İmaj kaynak koddan da derlenebilir: `Dockerfile` içindeki üç `FROM` satırı kurum içi mirror’a çevrilir (digest’ler aynı kalır) ve `docker buildx build --platform linux/amd64 -t registry.example.com/mlops/monitor:0.0.52 --push .` çalıştırılır.
 
 Registry kimlik doğrulaması istiyorsa, ilk `oc apply` sonrasında pull secret ServiceAccount’a bağlanır: `oc secrets link mlops-dashboard <pull-secret-adı> --for=pull -n mlops-apps`.
 
@@ -494,6 +548,106 @@ Sonra özellikler tek tek denenir:
    Dosya yokken ekran sayfalarının üstünde “Ortak ekranlar” uyarısı görünür; dosya eklendikten sonra en geç `PROJECT_REFRESH_INTERVAL` (5 dakika) içinde kaybolur.
 4. **Yönetici sayfasını düzenleme.** Yönetici görünümünde bir sayfada **Bu sayfayı düzenle** → kartları değiştir → **Kaydet** → **Dışa aktar**; JSON ekran dosyasının `screens` listesine eklenir ve commit edilir. Beş dakika içinde sayfa herkes için yeni hâliyle görünür. Adımlar: [docs/ekranlar.md](docs/ekranlar.md#yönetici-sayfalarını-düzenleme).
 5. **LiteLLM.** MLOps görünümünde LiteLLM sayfaları anahtar, takım ve model listelerini gösterir. “LiteLLM verisi alınamadı” uyarısı adres, anahtar ya da NetworkPolicy sorunudur.
+
+### Adım 7: E-Posta Raporlarını Açma (İsteğe Bağlı)
+
+Bu adım e-posta raporlarını (`0.0.52` ve sonrası) açar. Atlanırsa özellik kapalı kalır, uygulama başka bir şey için SMTP’ye bağlanmaz. Ayarların anlamı: [E-Posta Raporları](#e-posta-raporları).
+
+**Asistan için ek kurallar** (yukarıdaki [Asistan İçin Kurallar](#asistan-için-kurallar) da geçerlidir):
+
+- Değerleri **kullanıcıdan iste**, tahmin etme. Örnek adları (`smtp.sirket.example`, `sirket.example`) gerçek değer sanma.
+- SMTP parolasını sohbete, dosyaya ya da komut satırına yazdırma; Secret’ı kullanıcı aşağıdaki `read -rs` komutuyla kendi terminalinde oluşturur.
+- `SMTP_TLS=none` ve `SMTP_ALLOW_PLAIN=on` yalnız kullanıcı “küme içi, şifresiz relay” dediğinde yazılır. Bir hatayı geçmek için şifrelemeyi kapatma; sertifika denetimini kapatan bir ayar zaten yoktur.
+- `MAIL_ALLOWED_DOMAINS`’e yalnız kullanıcının adını verdiği alan adlarını yaz; `*`, `gmail.com` gibi genel alan adları ya da “her ihtimale karşı” eklenen alan adları yazma.
+- Deneme gönderimi yalnız kullanıcının verdiği deneme adresine yapılır.
+
+**7.1. Kullanıcıdan alınacak bilgiler**
+
+| Bilgi | Örnek | Ayar | Not |
+|---|---|---|---|
+| SMTP sunucusu (ad ya da IP, port yok) | `smtp.sirket.example` | `SMTP_HOST` | Sertifika bu ada göre denetlenir; IP verilirse sertifika o IP’yi taşımalıdır. |
+| Port ve bağlantı türü | `587` + STARTTLS | `SMTP_PORT`, `SMTP_TLS` | `587` → `starttls`; `465` → `tls`; küme içi şifresiz relay `25` → `none` (+ `SMTP_ALLOW_PLAIN=on`). |
+| Kimlik doğrulama var mı | evet / hayır | Secret `mlops-dashboard-mail` | Relay kümeye IP ile güveniyorsa “hayır”; Secret oluşturulmaz. Microsoft 365’te hesabın “SMTP AUTH” izni açık olmalıdır. |
+| Gönderen adres | `rapor@sirket.example` | `SMTP_FROM` | Sunucunun bu hesap ya da relay için kabul ettiği adres. |
+| Alıcı alan adları | `sirket.example` | `MAIL_ALLOWED_DOMAINS` | Virgülle, küçük harf, birebir (`alt.sirket.example` ayrı yazılır). |
+| Deneme alıcısı | `ayse.yilmaz@sirket.example` | (yalnız 7.5) | Alan adı yukarıdaki listede olmalı. |
+
+**7.2. SMTP kimliği (yalnız kimlik doğrulama varsa).** Kullanıcı kendi terminalinde çalıştırır; parola ekrana ve kabuk geçmişine düşmez:
+
+```sh
+read -r  SMTP_USER   # kullanıcı adı, ör. rapor@sirket.example
+read -rs SMTP_PASS   # parola (ekranda görünmez)
+oc create secret generic mlops-dashboard-mail -n mlops-apps \
+  --from-literal=username="$SMTP_USER" --from-literal=password="$SMTP_PASS"
+unset SMTP_PASS
+oc get secret mlops-dashboard-mail -n mlops-apps -o jsonpath='{.data}' | grep -o '"[a-z]*"'
+```
+
+Beklenen: son komut `"password"` ve `"username"` yazar (değerleri değil). Secret `APP_NAME` farklıysa `<APP_NAME>-mail` adını alır (Template’te `MAIL_SECRET_NAME`). Parola değişince yalnız bu Secret yeniden oluşturulur (`oc delete secret … && oc create secret …`) ve 7.4’teki `rollout restart` çalıştırılır.
+
+**7.3. Ayarları yazma.** Kurulum hangi yolla yapıldıysa o dosya düzenlenir.
+
+- **Tek dosya** (`deploy/install.prod.yaml`): `mlops-dashboard-config` ConfigMap’indeki satırlar:
+
+  ```yaml
+  MAIL_ENABLED: "on"
+  SMTP_HOST: "smtp.sirket.example"        # 7.1
+  SMTP_PORT: "587"
+  SMTP_TLS: "starttls"
+  SMTP_ALLOW_PLAIN: "off"
+  SMTP_FROM: "rapor@sirket.example"
+  MAIL_ALLOWED_DOMAINS: "sirket.example"
+  ```
+
+  ```sh
+  oc apply --dry-run=server -f deploy/install.prod.yaml && oc apply -f deploy/install.prod.yaml
+  ```
+
+- **Parametre dosyası** (`deploy/params.prod.env`): dosyadaki yorumlu `MAIL_ENABLED`, `SMTP_*`, `MAIL_ALLOWED_DOMAINS` satırları açılıp doldurulur (aynı değerler, tırnaksız), sonra:
+
+  ```sh
+  oc process -f deploy/openshift.yaml --param-file=deploy/params.prod.env | oc apply -f -
+  ```
+
+**7.4. Yeniden başlatma ve açılış satırı.** Ayarlar ortam değişkeni olarak okunduğu için pod yeniden başlatılır:
+
+```sh
+oc rollout restart deployment/mlops-dashboard -n mlops-apps
+oc rollout status deployment/mlops-dashboard -n mlops-apps --timeout=5m
+oc logs deploy/mlops-dashboard -c dashboard -n mlops-apps | grep -E "mail:|SMTP_|MAIL_"
+```
+
+Beklenen satır: `mail: on, SMTP smtp.sirket.example:587 (starttls), 1 recipient domains, SMTP AUTH: true` (Secret yoksa `SMTP AUTH: false`). Bu satır **bağlantı denemez**, yalnız ayarların okunduğunu gösterir. Pod açılmıyorsa (`CrashLoopBackOff`) önceki konteynerin logu (`oc logs deploy/mlops-dashboard -c dashboard -n mlops-apps --previous`) ayarın hangisinin yanlış olduğunu yazar:
+
+| Log | Düzeltme |
+|---|---|
+| `SMTP_HOST must be the SMTP server's host name or IP address` | Port ya da `smtp://` yazılmış; yalnız ad. |
+| `SMTP_TLS=none … needs SMTP_ALLOW_PLAIN=on` | Şifresiz bağlantı istenmiyorsa `SMTP_TLS=starttls`; isteniyorsa (yalnız küme içi relay) kullanıcıya sorup `SMTP_ALLOW_PLAIN=on`. |
+| `SMTP_FROM must be one bare e-mail address` | Ad içermeyen tek adres: `rapor@sirket.example`. |
+| `MAIL_ALLOWED_DOMAINS is required` / `takes lower-case domain names` | En az bir alan adı, küçük harf, `@` ve `*` olmadan. |
+| `SMTP_USERNAME and SMTP_PASSWORD must be given together` | Secret’ta iki anahtar da olmalı (`username`, `password`); 7.2. |
+
+**7.5. Deneme gönderimi.** Editör olarak girilir: MLOps görünümü → **E-posta raporları** → **Yeni gönderim** → şablon **Haftalık batch raporu** (ya da LLM, LiteLLM), alıcı yalnız deneme adresi → **Kaydet** → satırda **Şimdi gönder**. Sonra:
+
+```sh
+oc logs deploy/mlops-dashboard -c dashboard -n mlops-apps --since=5m | grep "mail: audit"
+```
+
+Beklenen: `mail: audit: sent schedule <id> (template haftalik-batch) by user "<editör>" to 1 recipients` ve deneme kutusunda “Haftalık Batch Raporu · <tarihler>” konulu e-posta (gelmediyse önce gereksiz/karantina klasörüne bakılır). Başarısızsa satır `… failed: <neden>` biçimindedir; tabloda neden ve çözüm:
+
+| `failed:` sonrası | Anlamı | Yapılacak |
+|---|---|---|
+| `timeout` ya da `connection refused`, `no such host` | Pod sunucuya ulaşamıyor. | Adın küme içinden çözüldüğünü ve `SMTP_HOST:SMTP_PORT`’a çıkışın açık olduğunu (EgressFirewall, şirket güvenlik duvarı) ağ ekibiyle doğrula. NetworkPolicy çıkışı kısıtlamaz. |
+| `the SMTP server does not offer STARTTLS` | Sunucu bu portta STARTTLS sunmuyor. | Sunucu 465’te TLS destekliyorsa `SMTP_TLS=tls`, `SMTP_PORT=465`. Şifresize geçme; yalnız kullanıcı küme içi relay derse 7.1’deki kural. |
+| `x509: certificate signed by unknown authority` | Sunucu sertifikası kurum içi CA ile imzalı. | CA’nın imajın güvendiği listeye eklenmesi gerekir (imajı yeniden üretmek); sertifika denetimi kapatılamaz. Kullanıcıya bildir. |
+| `x509: certificate is valid for …, not …` | `SMTP_HOST` sertifikadaki adla aynı değil. | Sertifikadaki adı (ya da relay’in asıl adını) `SMTP_HOST`’a yaz. |
+| `SMTP AUTH failed` | Kullanıcı adı ya da parola yanlış, ya da hesapta SMTP AUTH kapalı (Microsoft 365). | 7.2’yi yeniden yap; Microsoft 365’te yöneticiden hesap için “Authenticated SMTP” izni iste. |
+| `the SMTP server offers no AUTH, but SMTP_USERNAME is set` | Relay kimlik istemiyor. | Secret’ı sil (`oc delete secret mlops-dashboard-mail -n mlops-apps`), 7.4’teki yeniden başlatma. |
+| `SMTP reply 530` | Sunucu önce kimlik ya da şifreleme istiyor. | 7.2 (Secret) ve `SMTP_TLS`’i kontrol et. |
+| `SMTP reply 550`, `553`, `554` ya da `recipient refused` | Sunucu göndereni ya da alıcıyı reddetti (relay izni yok, `SMTP_FROM` bu hesaba ait değil). | `SMTP_FROM`’u hesabın adresiyle aynı yap ya da posta ekibinden bu adres için relay izni iste. |
+| `SMTP reply 421`, `451`, `452` | Geçici ret. | Zamanlanmış gönderim aynı zaman dilimi içinde 3 kez yeniden denenir; **Şimdi gönder** bir dakika sonra yeniden denenebilir. Sürerse posta ekibine bildir. |
+
+**7.6. Gerçek gönderimleri kurma.** Deneme geçince editörler şablonları ve gönderimleri arayüzden kurar (şablon tasarımı, metrik blokları, görünümler: [E-Posta Raporları](#e-posta-raporları)). Kapatmak için `MAIL_ENABLED: "off"` yazılıp 7.3–7.4 tekrarlanır; kayıtlı şablon ve gönderimler `mail.json`’da kalır, yeniden açınca geri gelir.
 
 ### Eski Sürümden (0.0.37) Geçiş
 
@@ -583,7 +737,8 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | İmaj | Template ile uyum |
 |---|---|
-| `0.0.51` | Bu Template. Ekran düzenlerken seçilen genişlik (“Yarım”, “Küçük”) artık uygulanır: tek kalan yarım kart tam satıra yayılmaz, küçük kartlar en az dört sütunlu satırda durur; Öne Çıkanlar kutunun genişliğine uyar. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:d3bd00b980f9854feb4106d2b865afcac339792e8c36efb696f91b727af770a3` |
+| `0.0.52` | Bu Template. Zamanlanmış e-posta raporları ([E-Posta Raporları](#e-posta-raporları)): editör MLOps görünümünde şablon tasarlar, günlük ya da haftalık gönderim kurar; üç hazır şablon (haftalık Batch, LLM, LiteLLM). `MAIL_ENABLED` açılmadıkça kapalıdır. **Geri dönüş:** şablonlar ve gönderimler ayrı bir dosyadadır (`mail.json`); `pages.json` 0.0.51’in okuduğu biçimde kalır (kartlarda kaydedilen grafik seçimleri de 0.0.51’in bildiği `view` ve `metric` seçenek adlarıyla saklanır), bu yüzden 0.0.51’e dönüşte sayfalar, yayınlar ve paylaşım bağlantıları korunur. 0.0.51 `mail.json`’u okumaz; `MAIL_ENABLED` kapalıyken 0.0.52 de ona dokunmaz. Dosya diskte kalır ve e-posta açık bir 0.0.52’ye geçince kullanılır. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_0052` |
+| `0.0.51` | Bu Template ile çalışır (e-posta raporu yoktur; `MAIL_*`, `SMTP_*` anahtarlarını okumaz). Ekran düzenlerken seçilen genişlik (“Yarım”, “Küçük”) artık uygulanır: tek kalan yarım kart tam satıra yayılmaz, küçük kartlar en az dört sütunlu satırda durur; Öne Çıkanlar kutunun genişliğine uyar. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:d3bd00b980f9854feb4106d2b865afcac339792e8c36efb696f91b727af770a3` |
 | `0.0.50` | Bu Template ile çalışır. Dönem raporunda “Tahmin edilen satır” artık birikmiş sayacın günlük seviye farkından hesaplanır (seyrek çalışan batch işlerinde günlük `increase()` eksik sayıyordu); namespace biçiminde olmayan `model_name` değerleri de sayılır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:99529232969706933ac079f1e4e2d60899e1dbc5b038f36339d1d93d757beb49` |
 | `0.0.49` | Bu Template ile çalışır (batch satırlarını eksik sayar). Paylaşım bağlantısı birden çok sayfa gösterebilir ve `<APP_NAME>-share` Secret’ı (bir kez elle oluşturulur) varsa sonradan yeniden gösterilebilir; `EMBED_ALLOWED_ORIGINS` alt alan adı için `*.` kabul eder. **Geri dönüş:** 0.0.49 `pages.json`’a yeni alanlar yazar; 0.0.48 bunları tanımaz, dosyayı geçersiz sayıp `pages.json.bad-<unix zamanı>` adıyla kenara alır ve bütün sayfalar, yayınlar ve bağlantılar boş başlar. Dosya silinmez: geri dönüşten sonra rapor diskindeki `pages.json.bad-<unix zamanı>` yeniden `pages.json` yapılarak geri yüklenir; 0.0.48 yeni alanları yine reddedeceği için bu, 0.0.49’a yeniden geçince yapılır. Bunu istemeyen 0.0.49’da kalır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:0618bb5661bcae6bff2fe1964bf39d3d0283b8c8cb4ac5372d2c1f7ec0e3a7c6` |
 | `0.0.48` | Bu Template ile çalışır (çok sayfalı bağlantı ve bağlantıyı yeniden gösterme yoktur). Editör, bir yönetici sayfası ya da yayındaki yönetici ekranı için girişsiz açılan, süreli ya da süresiz paylaşım bağlantısı oluşturur ve Power BI panosuna web içeriği kutucuğu olarak koyabilir (`SHARE_LINKS`, `EMBED_ALLOWED_ORIGINS`, varsayılan açık ama bağlantı oluşturulana kadar girişsiz açılan bir şey yok; bağlantı `/share#<anahtar>`, anahtar hiçbir istek yolunda yer almaz; oauth-proxy’ye üç `--skip-auth-regex` satırı ve `--request-logging=false`). Tüm bağlantılar MLOps görünümündeki **Paylaşım bağlantıları** sayfasında listelenir ve iptal edilir. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:67394b85d606ce0875712b3947cd4ae41180cb0efa70f75ae676c61056a072cb` |
@@ -705,7 +860,7 @@ Sık değiştirilen diğerleri:
 
 | Parametre | Varsayılan | Açıklama |
 |---|---|---|
-| `IMAGE` | `mustafa12/monitor:0.0.51` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
+| `IMAGE` | `mustafa12/monitor:0.0.52` | Kapalı ağda kurum içi registry’den, `@sha256` digest ile verin. |
 | `ROUTE_HOST` | (boş) | Route adresi; boşsa OpenShift üretir. |
 | `THANOS_URL` | `https://thanos-querier.openshift-monitoring.svc:9091` | Boşsa ölçek geçmişi, yönetici metrikleri ve vLLM metrikleri kapalıdır. |
 | `LITELLM_URL` | `http://litellm:4000` | Boşsa LiteLLM sayfaları kapalıdır. |
@@ -818,9 +973,10 @@ Metrikler için ServiceAccount ayrıca OpenShift’in hazır `cluster-monitoring
 
 Kod, imaj ve kurulum bağımsız bir güvenlik incelemesinden geçirildi; bulgular, yapılan düzeltmeler, kabul edilen riskler ve her düzeltmenin testi [docs/guvenlik-incelemesi.md](docs/guvenlik-incelemesi.md) içindedir. Özet:
 
-- Giriş OpenShift OAuth ile zorunludur (tek istisna, açıkça açılırsa paylaşım bağlantılarıdır: [Paylaşım Bağlantısı Ve Power BI](#paylaşım-bağlantısı-ve-power-bi)); erişim OpenShift gruplarıyla verilir ve LiteLLM verisi (dönem raporundaki model grubu toplamları dışında) yalnızca editörlere açıktır; uygulama salt okunurdur: dışarıya yalnızca `GET`/`HEAD` gönderebilir, `GET` dışında yalnızca editörün yönetici sayfası kaydını, ekran yayınlamasını ve paylaşım bağlantılarını (`PUT`/`DELETE /api/pages/<id>` ve `/api/pages/screens/<id>`, `POST`/`DELETE /api/pages/shares`, CSRF korumalı) kabul eder ve yazdığı yalnızca kendi diskindeki iki dosyadır, `report.json` ve `pages.json` ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
+- Giriş OpenShift OAuth ile zorunludur (tek istisna, açıkça açılırsa paylaşım bağlantılarıdır: [Paylaşım Bağlantısı Ve Power BI](#paylaşım-bağlantısı-ve-power-bi)); erişim OpenShift gruplarıyla verilir ve LiteLLM verisi (dönem raporundaki model grubu toplamları dışında) yalnızca editörlere açıktır; uygulama salt okunurdur: dışarıya yalnızca `GET`/`HEAD` gönderebilir, `GET` dışında yalnızca editörün yönetici sayfası kaydını, ekran yayınlamasını, paylaşım bağlantılarını ve e-posta ayarlarını (`PUT`/`DELETE /api/pages/<id>` ve `/api/pages/screens/<id>`, `POST`/`DELETE /api/pages/shares`, `/api/mail`, CSRF korumalı) kabul eder ve yazdığı yalnızca kendi diskindeki üç dosyadır, `report.json`, `pages.json` ve `mail.json` ([Salt Okunur Çalışma](#salt-okunur-çalışma)).
 - Tarayıcıdan gelen hiçbir değer bir PromQL sorgusuna, başka bir sistemin adresine ya da HTML’e ulaşmaz.
-- Her yanıtta Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY` ve `Referrer-Policy` başlıkları vardır; tek fark, paylaşım adreslerinin `EMBED_ALLOWED_ORIGINS`’teki sitelerce çerçevelenebilmesidir (orada `X-Frame-Options` yoktur).
+- Her yanıtta Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY` ve `Referrer-Policy` başlıkları vardır; farklar: paylaşım adresleri `EMBED_ALLOWED_ORIGINS`’teki sitelerce çerçevelenebilir (orada `X-Frame-Options` yoktur), e-posta önizlemesi yalnız uygulamanın kendi sayfasında, `sandbox` ile çerçevelenir.
+- E-posta raporları (`MAIL_ENABLED`, varsayılan kapalı) yalnız `SMTP_HOST:SMTP_PORT`’a, TLS 1.2+ ve sertifika denetimiyle, yalnız `MAIL_ALLOWED_DOMAINS` içindeki alıcılara, izleyicinin gördüğü özet veriyle gider ([E-Posta Raporları](#e-posta-raporları)).
 - İmaj distroless, root olmayan kullanıcıyla ve salt okunur dosya sistemiyle çalışır; base image’lar digest ile sabitlenmiştir.
 
 ## Geliştirme
@@ -856,7 +1012,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t <registry>/monitor:<s�
 | `internal/display` | Başkasının yazdığı bir adın gösterilebilir olup olmadığı kuralı (`values.yaml`, CronWorkflow ortam değişkenleri). |
 | `internal/yamlsafe` | Başkasının yazdığı küçük YAML dosyalarını (yetki dosyası, `values.yaml`) açmadan okur: alias yok, tek belge, sınırlı boyut, anahtarlar harfi harfine. |
 | `internal/screens` | Ortak ekran dosyasını doğrular: `GET /api/screens`. |
-| `internal/pages` | Editörlerin düzenlediği yönetici sayfaları ve kimin göreceği (`pages.json`): `GET /api/pages`, `PUT`/`DELETE /api/pages/<id>`. |
+| `internal/pages` | Editörlerin düzenlediği yönetici sayfaları ve kimin göreceği (`pages.json`): `GET /api/pages`, `PUT`/`DELETE /api/pages/<id>`; e-posta şablonları, gönderimleri ve zamanlayıcı (`mail.json`, `/api/mail`). |
 | `internal/datafile` | Uygulamanın dosya yazan tek yeri: `REPORT_DATA_DIR` içinde tüm dosyayı geçici dosya ve yeniden adlandırmayla yazar, bozuk dosyayı kenara alır. |
 | `internal/batch` | CronWorkflow satırları, işlerin tabloları (ortam değişkenlerinden), çalışma geçmişi ve image kontrolleri. |
 | `internal/serving` | Modelleri sınıflandırır, runtime’ı çözer, KEDA planını hesaplar. |

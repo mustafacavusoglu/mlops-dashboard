@@ -15,7 +15,11 @@ export const WIDGET_GROUPS: WidgetGroup[] = ['Genel', 'Dönem raporu', 'Envanter
 export type WidgetSource = 'cluster' | 'thanos' | 'litellm' | 'report'
 export const SOURCE_LABEL: Record<WidgetSource, string> = { cluster: 'Küme', thanos: 'Thanos', litellm: 'LiteLLM', report: 'Dönem raporu' }
 
-export type OptionName = 'type' | 'limit' | 'range' | 'metric' | 'view'
+export type OptionName = 'type' | 'limit' | 'range' | 'metric' | 'view' | 'chart' | 'measure'
+
+/** Option `chart`: how a card draws its figures. A card lists the ones it offers, its default first. */
+export type Chart = 'columns' | 'line' | 'bars' | 'table' | 'total'
+export const CHART_LABEL: Record<Chart, string> = { columns: 'Sütun grafik', line: 'Çizgi grafik', bars: 'Yatay çubuk', table: 'Tablo', total: 'Toplam ve değişim' }
 
 /** A custom metric defined centrally (GET /api/screens); its values arrive with /api/insight. */
 export type MetricView = 'kpi' | 'table' | 'trend' | 'bar'
@@ -65,6 +69,8 @@ export type Widget = {
   /** Natural width; a screen may override it. Consecutive `kpi` widgets share one row. */
   width: Width
   options?: OptionName[]
+  /** The values of option `chart` this card offers, its default first; the editor shows "Grafik" only for cards with them. */
+  charts?: Chart[]
   /** The card is about open problems: left out when the screen may not name them. */
   problemCard?: true
   /** Natural width when it depends on the options (a custom metric shown as one value is a KPI). */
@@ -84,6 +90,18 @@ export const optLimit = (options: WidgetOptions, fallback: number) =>
 /** Option `range`: the last 24 hours of an hourly trend instead of the whole week. */
 export const optRange = (options: WidgetOptions, points: TrendPoint[] = []) => (options.range === 'day' ? points.slice(-25) : points)
 export const rangeLabel = (options: WidgetOptions) => (options.range === 'day' ? 'son 24 saat' : 'son 7 gün')
+
+/**
+ * Where an editor control is stored in a widget's options. The chart type and
+ * the period card's measure reuse the names "view" and "metric": 0.0.51 knows
+ * only type, limit, range, metric and view, and sets aside a pages.json with
+ * any other option name, so new names would break a rollback. Those two names
+ * mean something else only on the "metric" (custom metric) card.
+ */
+export const OPTION_KEY: Record<OptionName, string> = { type: 'type', limit: 'limit', range: 'range', metric: 'metric', view: 'view', chart: 'view', measure: 'metric' }
+
+/** Option `chart` (stored as "view"): one the card offers, else its default (the first); an unknown value never breaks a card. */
+export const optChart = (options: WidgetOptions, charts: Chart[]): Chart => charts.find((chart) => chart === options[OPTION_KEY.chart]) ?? charts[0]
 
 /** " · küme geneli" on figures that do not follow the screen's namespaces. */
 export const clusterWide = (ctx: WidgetContext) => (ctx.scoped ? ' · küme geneli' : '')

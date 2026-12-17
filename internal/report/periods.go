@@ -86,33 +86,8 @@ func build(s *state, now time.Time) Response {
 	date := func(daysBack int) string { return today.AddDate(0, 0, -daysBack).Format(dateLayout) }
 	out := Response{GeneratedAt: now.UTC(), Timezone: now.Location().String(), Currency: "USD", Periods: []Period{}, Days: []Day{}, Months: []Month{}}
 
-	// earliest is where each metric's data begins, stored days or months
-	earliest := map[string]string{}
-	note := func(metric, day string) {
-		if first, ok := earliest[metric]; !ok || day < first {
-			earliest[metric] = day
-		}
-	}
-	for day, values := range s.Days {
-		for metric := range values {
-			note(metric, day)
-		}
-	}
-	for month, record := range s.Months {
-		for metric := range record.Values {
-			note(metric, month+"-01")
-		}
-	}
-	sumDays := func(from, to string) Values {
-		sum := Values{}
-		for day, values := range s.Days {
-			if day >= from && day <= to {
-				sum.addAll(values)
-			}
-		}
-		// an average is the mean of the days that have it
-		return sum.finish()
-	}
+	earliest := firstDays(s)
+	sumDays := func(from, to string) Values { return sumDays(s, from, to) }
 
 	// Periods end today, so a fresh source shows at once; Days says how much
 	// of today is in them.
@@ -191,6 +166,77 @@ func build(s *state, now time.Time) Response {
 	slices.SortFunc(out.Months, func(a, b Month) int { return cmp.Compare(a.Month, b.Month) })
 	out.Months = out.Months[max(0, len(out.Months)-maxMonths):]
 	return out
+}
+
+// firstDays is where each metric's data begins, stored days or months.
+func firstDays(s *state) map[string]string {
+	earliest := map[string]string{}
+	note := func(metric, day string) {
+		if first, ok := earliest[metric]; !ok || day < first {
+			earliest[metric] = day
+		}
+	}
+	for day, values := range s.Days {
+		for metric := range values {
+			note(metric, day)
+		}
+	}
+	for month, record := range s.Months {
+		for metric := range record.Values {
+			note(metric, month+"-01")
+		}
+	}
+	return earliest
+}
+
+// sumDays sums the stored days from..to (inclusive); an average is the mean
+// of the days that have it.
+func sumDays(s *state, from, to string) Values {
+	sum := Values{}
+	for day, values := range s.Days {
+		if day >= from && day <= to {
+			sum.addAll(values)
+		}
+	}
+	return sum.finish()
+}
+
+// Window is a closed period for a report e-mail: n whole local days ending
+// yesterday, the n days before it (only metrics whose data reaches back that
+// far, as in Period), the models, and each day's totals.
+type Window struct {
+	From, To string // local dates, inclusive
+	Current  Totals
+	Previous Totals
+	ByModel  ByModel
+	Days     []Day
+}
+
+// Window builds the closed window of n days (1 to readDays/2) before now's
+// local day, from memory.
+func (s *Source) Window(now time.Time, n int) Window {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return window(s.state, now.In(s.location), n)
+}
+
+func window(s *state, now time.Time, n int) Window {
+	n = min(max(n, 1), readDays/2)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	date := func(daysBack int) string { return today.AddDate(0, 0, -daysBack).Format(dateLayout) }
+	current := sumDays(s, date(n), date(1))
+	w := Window{From: date(n), To: date(1), Current: totals(current), Previous: Totals{}, ByModel: byModel(current)}
+	earliest := firstDays(s)
+	previousFrom := date(2 * n)
+	for metric, value := range totals(sumDays(s, previousFrom, date(n+1))) {
+		if first, ok := earliest[metric]; ok && first <= previousFrom {
+			w.Previous[metric] = value
+		}
+	}
+	for back := n; back >= 1; back-- {
+		w.Days = append(w.Days, Day{Date: date(back), Totals: totals(s.Days[date(back)])})
+	}
+	return w
 }
 
 func totals(v Values) Totals {

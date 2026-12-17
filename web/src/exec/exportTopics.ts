@@ -23,7 +23,7 @@ export const TOPICS: { id: TopicId; title: string }[] = [
 export const WIDGET_TOPIC: Record<string, TopicId | null> = {
   'section-period': null, 'section-general': null,
 
-  highlights: 'ozet', 'period-summary': 'ozet', 'status-banner': 'ozet',
+  highlights: 'ozet', 'period-summary': 'ozet', 'period-metric': 'ozet', 'status-banner': 'ozet',
 
   'period-trend': 'llm', 'period-models': 'llm', 'llm-usage': 'llm', 'kpi-requests': 'llm', 'kpi-tokens': 'llm',
   'kpi-request-rate': 'llm', 'kpi-waiting': 'llm', 'kpi-running': 'llm', 'kpi-output-rate': 'llm', 'kpi-error-rate': 'llm',

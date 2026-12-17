@@ -91,7 +91,36 @@ type Config struct {
 	// EmbedAllowedOrigins are the sites (exact https origins) that may show a
 	// share page in a frame, e.g. https://app.powerbi.com. Empty: none.
 	EmbedAllowedOrigins []string
+
+	// Mail holds the scheduled e-mail reports' settings (MAIL_ENABLED and SMTP_*).
+	Mail Mail
 }
+
+// Mail is how report e-mails leave: one SMTP server, one sender address and
+// the recipient domains they may go to. Off unless MAIL_ENABLED=on; off, the
+// other keys are not read.
+type Mail struct {
+	Enabled bool
+	Host    string // SMTP_HOST: the only address mail is sent to
+	Port    int    // SMTP_PORT, 587 when empty
+	// TLS is starttls (the default), tls (TLS from the first byte, usually
+	// port 465) or none (only with AllowPlain: an in-cluster relay).
+	TLS        string
+	AllowPlain bool
+	From       string // SMTP_FROM: a bare address
+	// AllowedDomains are the recipient domains (lower case); every recipient
+	// must be in one of them.
+	AllowedDomains []string
+	// Username and Password (from the optional Secret) turn on SMTP AUTH; never logged.
+	Username, Password string
+}
+
+// Mail TLS modes.
+const (
+	MailSTARTTLS = "starttls"
+	MailTLS      = "tls"
+	MailPlain    = "none"
+)
 
 // ServingRules classifies KServe InferenceServices by their ServingRuntime image.
 type ServingRules struct {
@@ -211,6 +240,7 @@ func Load() (Config, error) {
 	if len(cfg.EmbedAllowedOrigins) > maxEmbedOrigins {
 		e.fail("EMBED_ALLOWED_ORIGINS names at most %d origins", maxEmbedOrigins)
 	}
+	cfg.Mail = loadMail(&e)
 	if (cfg.LiteLLMURL == "") != (cfg.LiteLLMMasterKey == "") {
 		e.fail("LITELLM_URL and LITELLM_MASTER_KEY must be set together")
 	}

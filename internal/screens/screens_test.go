@@ -354,3 +354,33 @@ func TestViewerGetsOnlyTheMetricDefinitionsOfItsScreens(t *testing.T) {
 		t.Errorf("editor: %s", body)
 	}
 }
+
+// The card options the UI reads are accepted (their values it checks itself); other names are not.
+func TestWidgetOptionNames(t *testing.T) {
+	ok := []Widget{{Widget: "period-metric", Width: "half", Options: map[string]any{"metric": "requests", "view": "columns", "limit": 5.0}},
+		{Widget: "period-trend", Options: map[string]any{"view": "line"}}}
+	if err := CheckWidgets(ok); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"charts", "Chart", "html", "onclick"} {
+		if CheckWidgets([]Widget{{Widget: "period-metric", Options: map[string]any{name: "line"}}}) == nil {
+			t.Errorf("option %q accepted", name)
+		}
+	}
+}
+
+// "chart" and "measure" were option names of 0.0.52 before its release. They
+// stay refused: 0.0.51 refuses every option name but its five and sets the
+// whole pages.json aside, so a page saved with a new name is lost on a
+// rollback (internal/pages TestAttackRollbackTo0051ReadsPagesJSON). A new card
+// setting reuses view or metric instead.
+func TestNoOptionNameBeyond0051(t *testing.T) {
+	for _, name := range []string{"chart", "measure"} {
+		if CheckWidgets([]Widget{{Widget: "period-metric", Options: map[string]any{name: "requests"}}}) == nil {
+			t.Errorf("option %q accepted: a rollback to 0.0.51 would set pages.json aside", name)
+		}
+	}
+	if len(optionNames) != 5 {
+		t.Errorf("option names %v: 0.0.51 knows type, limit, range, metric and view only", optionNames)
+	}
+}

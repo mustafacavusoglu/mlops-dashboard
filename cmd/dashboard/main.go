@@ -22,6 +22,7 @@ import (
 	"monitor/internal/history"
 	"monitor/internal/insight"
 	"monitor/internal/litellm"
+	"monitor/internal/mail"
 	"monitor/internal/model"
 	"monitor/internal/pages"
 	"monitor/internal/projects"
@@ -161,8 +162,9 @@ func main() {
 	// Manager-view and custom-metric figures from Thanos, read on a fixed cadence
 	// and served from memory. Without THANOS_URL the route is absent (404), which
 	// the UI reads as "Thanos off".
+	var insightSource *insight.Source
 	if cfg.ThanosURL != "" {
-		insightSource := insight.NewSource(thanos.New(cfg.ThanosURL, cfg.UpstreamTimeout), cfg.Serving,
+		insightSource = insight.NewSource(thanos.New(cfg.ThanosURL, cfg.UpstreamTimeout), cfg.Serving,
 			func() []insight.Workload {
 				// KServe names a model's Deployment "<name>-predictor", an LLMInferenceService's "<name>-kserve".
 				objects := clusterWatcher.Snapshot().Objects
@@ -195,6 +197,7 @@ func main() {
 	// The period report (sums per day and month, viewers too), read every 15
 	// minutes and served from memory. Without either source the route is absent
 	// (404), which the UI reads as "report off".
+	var reportSource *report.Source
 	if cfg.ThanosURL != "" || cfg.LiteLLMURL != "" {
 		var thanosClient *thanos.Client
 		var litellmClient *litellm.Client
@@ -205,11 +208,40 @@ func main() {
 		if cfg.LiteLLMURL != "" {
 			litellmClient = litellm.NewClient(cfg.LiteLLMURL, cfg.LiteLLMMasterKey, cfg.UpstreamTimeout)
 		}
-		reportSource := report.NewSource(thanosClient, litellmClient, cfg.Serving, cfg.ReportTimezone, cfg.ReportDataDir)
+		reportSource = report.NewSource(thanosClient, litellmClient, cfg.Serving, cfg.ReportTimezone, cfg.ReportDataDir)
 		go reportSource.Run(ctx)
 		api.Handle("/api/report", reportSource)
 		shareViews.Report = func() any { return reportSource.Current() }
 	}
+	// Scheduled report e-mail (MAIL_ENABLED): templates and schedules in
+	// mail.json (read by UseMail, before the server starts), routes under
+	// /api/mail (editors), one scheduler goroutine. Off, the routes answer 404,
+	// nothing is scheduled and mail.json is left as it is. A mail holds what
+	// a viewer sees: the same viewer answers the share links read.
+	if cfg.Mail.Enabled {
+		sender := mail.NewSender(cfg.Mail)
+		pageStore.UseMail(&mail.Service{Config: cfg.Mail, Location: cfg.ReportTimezone, Send: sender.Send,
+			Collect: func(days int, now time.Time) mail.Data {
+				// without a report the mail still names its days
+				yesterday := now.In(cfg.ReportTimezone).AddDate(0, 0, -1)
+				window := report.Window{From: yesterday.AddDate(0, 0, 1-days).Format(time.DateOnly), To: yesterday.Format(time.DateOnly)}
+				if reportSource != nil {
+					window = reportSource.Window(now, days)
+				}
+				var snap *insight.Snapshot
+				if insightSource != nil {
+					viewer := insightSource.Viewer(nil)
+					snap = &viewer
+				}
+				dash := dashboardHandler.Viewer(context.Background())
+				return mail.Collect(window, snap, &dash, cfg.ReportTimezone)
+			}})
+		go pageStore.RunMail(ctx)
+		// the address mail goes to and the domains it may go to; never the user or password
+		log.Printf("mail: on, SMTP %s:%d (%s), %d recipient domains, SMTP AUTH: %t", cfg.Mail.Host, cfg.Mail.Port, cfg.Mail.TLS, len(cfg.Mail.AllowedDomains), cfg.Mail.Username != "")
+	}
+	api.Handle("/api/mail", pageStore.MailHandler(roles.Role))
+	api.Handle("/api/mail/", pageStore.MailHandler(roles.Role))
 	if historySource != nil {
 		// minute-by-minute replica history is part of the MLOps view
 		api.Handle("/api/history", roles.RequireEditor(historySource))
@@ -229,7 +261,7 @@ func main() {
 		Addr:              cfg.HTTPAddr,
 		Handler:           webui.New(guarded, cfg.WebDir, cfg.ShareLinks, cfg.EmbedAllowedOrigins),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second, // only a page edit or a new share link has a body, at most 64 KiB
+		ReadTimeout:       15 * time.Second, // only a page edit, a share link or a mail template or schedule has a body, at most 64 KiB
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,

@@ -44,11 +44,13 @@ export function TrendChart({ series, format, label, height = 220, max, spark = f
 
   const drawn = series.filter((s) => s.points.length > 1)
   if (!drawn.length) return <p className="chart-empty">Bu dönem için veri yok.</p>
-  const pad = spark ? { left: 2, right: 6, top: 6, bottom: 4 } : { left: 44, right: 14, top: 10, bottom: 24 }
   // reduce, not Math.min(...array): a spread of a long series overflows the call stack
   let from = Infinity, to = -Infinity, highest = 0
   for (const s of drawn) for (const [t, v] of s.points) { from = Math.min(from, t); to = Math.max(to, t); highest = Math.max(highest, v) }
   const top = max ?? niceMax(highest)
+  // room for the longest axis label ("1,5 milyon"), about 6.5 px a character at 11 px, as in ColumnChart
+  const pad = spark ? { left: 2, right: 6, top: 6, bottom: 4 }
+    : { left: Math.max(44, 14 + Math.ceil(Math.max(...[0, top / 2, top].map((v) => format(v).length)) * 6.5)), right: 14, top: 10, bottom: 24 }
   const plotW = Math.max(10, width - pad.left - pad.right), plotH = height - pad.top - pad.bottom
   const x = (t: number) => pad.left + ((t - from) / (to - from || 1)) * plotW
   const y = (v: number) => pad.top + plotH - (Math.min(v, top) / top) * plotH

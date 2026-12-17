@@ -51,19 +51,22 @@ const TILES: Metric[] = ['rows', 'requests', 'tokens', 'spend']
 /** Shown only when the report has them (a cluster without GPUs has neither). */
 const GPU_TILES: Metric[] = ['gpuUtilization', 'gpuAllocation']
 
+/** One metric of the period as a tile, with its change against the earlier period. */
+export function MetricTile({ metric, view }: { metric: Metric; view: PeriodView }) {
+  const value = view.current[metric]
+  // the report has the metric on other days: nothing in this period (a monthly batch job in a week without its run)
+  const quiet = value === undefined && view.known.includes(metric)
+  return <KpiTile label={<><KindTag kind={METRIC_KIND[metric]} />{`${METRIC_TEXT[metric].label} · ${view.title.toLocaleLowerCase('tr-TR')}`}</>}
+    // an average has no zero to show: 0 % would claim idle GPUs
+    value={value !== undefined ? METRIC_TEXT[metric].format(value) : quiet && !isAverage(metric) ? METRIC_TEXT[metric].format(0) : DASH}
+    sub={quiet ? (metric === 'rows' ? 'bu dönemde tahmin yok' : 'bu dönemde veri yok')
+      : value === undefined ? 'kaynak bağlı değil' : <Change metric={metric} view={view} />} />
+}
+
 /** One tile per headline metric of the period, each with its change. */
 export function PeriodTiles({ view }: { view: PeriodView }) {
   return <div className="kpi-row">
-    {[...TILES, ...GPU_TILES.filter((metric) => view.known.includes(metric))].map((metric) => {
-      const value = view.current[metric]
-      // the report has the metric on other days: nothing in this period (a monthly batch job in a week without its run)
-      const quiet = value === undefined && view.known.includes(metric)
-      return <KpiTile key={metric} label={<><KindTag kind={METRIC_KIND[metric]} />{`${METRIC_TEXT[metric].label} · ${view.title.toLocaleLowerCase('tr-TR')}`}</>}
-        // an average has no zero to show: 0 % would claim idle GPUs
-        value={value !== undefined ? METRIC_TEXT[metric].format(value) : quiet && !isAverage(metric) ? METRIC_TEXT[metric].format(0) : DASH}
-        sub={quiet ? (metric === 'rows' ? 'bu dönemde tahmin yok' : 'bu dönemde veri yok')
-          : value === undefined ? 'kaynak bağlı değil' : <Change metric={metric} view={view} />} />
-    })}
+    {[...TILES, ...GPU_TILES.filter((metric) => view.known.includes(metric))].map((metric) => <MetricTile key={metric} metric={metric} view={view} />)}
   </div>
 }
 

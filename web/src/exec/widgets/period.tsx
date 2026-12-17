@@ -5,15 +5,16 @@ import { StackedBars, type BarRow } from '../../components/charts/StackedBars'
 import { availability } from '../figures'
 import { highlights, money } from '../highlights'
 import { HighlightCards } from '../HighlightCards'
-import { KindTag, type Kind } from '../KindTag'
-import { compact, DASH } from '../parts'
-import { METRIC_TEXT, PeriodBlock, PeriodTiles } from '../period'
+import { KindTag, METRIC_KIND, type Kind } from '../KindTag'
+import { compact, DASH, KpiTile, pct } from '../parts'
+import { METRIC_TEXT, MetricTile, PeriodBlock, PeriodTiles } from '../period'
 import { NO_EXPORT } from '../Download'
-import { isAverage, localDay, modelName, periodView, readChoice, type Metric, type Named, type PeriodView } from '../report'
+import { isAverage, localDay, METRICS, modelName, periodView, readChoice, type Metric, type Named, type PeriodView } from '../report'
 import { TrendChart } from '../TrendChart'
 import { ColumnChart } from '../ColumnChart'
 import type { TrendPoint } from '../types'
-import { optLimit, type Widget, type WidgetContext } from '../widget'
+import { OPTION_KEY, optChart, optLimit, type Chart, type Widget, type WidgetContext } from '../widget'
+import type { WidgetOptions } from '../validate'
 
 /** The period the route picks, from the report; undefined while it loads. */
 const viewOf = (ctx: WidgetContext) => (ctx.report ? periodView(ctx.report, readChoice(ctx.filter)) : undefined)
@@ -45,8 +46,28 @@ type PeriodKind = { metrics: Metric[]; name: string; color: string; tag: Kind }
 const LLM: PeriodKind = { metrics: ['requests', 'tokens', 'spend'], name: 'Dil modelleri', color: 'var(--series-llm)', tag: 'llm' }
 const BATCH: PeriodKind = { metrics: ['rows'], name: 'Batch modeller', color: 'var(--series-batch)', tag: 'batch' }
 const GPU: PeriodKind = { metrics: ['gpuUtilization', 'gpuAllocation'], name: 'GPU', color: 'var(--series-ml)', tag: 'gpu' }
+/** Spend has its own card (period-spend), so the LLM per-model card leaves it out. */
+const LLM_MODELS: PeriodKind = { ...LLM, metrics: ['requests', 'tokens'] }
 
-function PeriodTrend({ ctx, kind }: { ctx: WidgetContext; kind: PeriodKind }) {
+/** The charts each period card offers, its default (today's look) first. */
+const COUNT_CHARTS: Chart[] = ['columns', 'line']
+const LEVEL_CHARTS: Chart[] = ['line', 'columns']
+const MODEL_CHARTS: Chart[] = ['bars', 'table']
+const METRIC_CHARTS: Chart[] = ['columns', 'line', 'bars', 'table', 'total']
+
+/** One metric as a card's kind: its name, colour and tag. */
+const COLOR: Record<Kind, string> = { llm: 'var(--series-llm)', batch: 'var(--series-batch)', gpu: 'var(--series-ml)', spend: 'var(--series-custom)', platform: 'var(--neutral)' }
+const kindOf = (metric: Metric): PeriodKind => ({ metrics: [metric], name: METRIC_TEXT[metric].label, color: COLOR[METRIC_KIND[metric]], tag: METRIC_KIND[metric] })
+/** Option `measure`: one of the report's metrics, LLM requests by default. */
+const optMeasure = (options: WidgetOptions): Metric => METRICS.find((metric) => metric === options[OPTION_KEY.measure]) ?? 'requests'
+/** The period-metric card's chart: an average (GPU) has no per-model figures, so bars and table fall back to columns. */
+const metricChart = (options: WidgetOptions): Chart => {
+  const chart = optChart(options, METRIC_CHARTS)
+  return (chart === 'bars' || chart === 'table') && isAverage(optMeasure(options)) ? 'columns' : chart
+}
+
+/** A metric over the period: one column (or point) a day; a year is always one column a month. */
+function PeriodTrend({ ctx, kind, chart }: { ctx: WidgetContext; kind: PeriodKind; chart: Chart }) {
   const view = viewOf(ctx)
   const { available, metric, setPicked } = usePicked(view, kind.metrics)
   const text = metric && METRIC_TEXT[metric]
@@ -60,12 +81,12 @@ function PeriodTrend({ ctx, kind }: { ctx: WidgetContext; kind: PeriodKind }) {
         ? <ColumnChart bucket="month" label={text.label} format={text.format} color={kind.color} max={average ? 100 : undefined}
             points={view.months.filter((m) => m.totals[metric] !== undefined).map((m): TrendPoint => [localDay(`${m.month}-01`).getTime() / 1000, m.totals[metric]!])}
             note={(i) => (view.months.filter((m) => m.totals[metric] !== undefined)[i]?.complete ? undefined : 'ay sürüyor')} />
-        : average
-          // a level over time: a line, on a 0-100 axis
-          ? <TrendChart daily height={260} label={text.label} format={text.format} max={100}
+        : chart === 'line'
+          // a level over time (the GPU cards' default): a line, a percentage on a 0-100 axis
+          ? <TrendChart daily height={260} label={text.label} format={text.format} max={average ? 100 : undefined}
               series={[{ key: metric, label: text.short, color: kind.color, points: view.days.filter((d) => d[metric] !== undefined).map((d) => [localDay(d.date).getTime() / 1000, d[metric]!]) }]} />
-          // a count per day: one column a day
-          : <ColumnChart bucket="day" label={text.label} format={text.format} color={kind.color}
+          // a count per day (the default of the others): one column a day
+          : <ColumnChart bucket="day" label={text.label} format={text.format} color={kind.color} max={average ? 100 : undefined}
               points={view.days.filter((d) => d[metric] !== undefined).map((d): TrendPoint => [localDay(d.date).getTime() / 1000, d[metric]!])} />}
   </Panel>
 }
@@ -77,17 +98,29 @@ const barRows = (metric: Metric, list: Named[]): BarRow[] => {
   return list.map((item, i) => ({ key: item.name, label: names[i].sub && twice(names[i].label) ? `${names[i].label} · ${names[i].sub}` : names[i].label, values: { v: item.value } }))
 }
 
-function PeriodModels({ ctx, kind }: { ctx: WidgetContext; kind: PeriodKind }) {
+type ModelRow = { key: string; label: string; value: number; share: number }
+
+/** The top `limit` models of one metric: as bars (the default) or as a table of name, value and share of the total. */
+function PeriodModels({ ctx, kind, chart, limit = Infinity }: { ctx: WidgetContext; kind: PeriodKind; chart: Chart; limit?: number }) {
   const view = viewOf(ctx)
-  const { available, metric, setPicked } = usePicked(view, kind.metrics.filter((m) => m !== 'spend'))
-  const list = (metric && view?.byModel[metric]) || []
+  const { available, metric, setPicked } = usePicked(view, kind.metrics)
+  const all = (metric && view?.byModel[metric]) || []
+  const list = all.slice(0, limit)
   const text = metric && METRIC_TEXT[metric]
+  const sum = all.reduce((total, item) => total + item.value, 0)
   return <Panel title={<><KindTag kind={kind.tag} />{`${kind.name} · model başına${view ? ` · ${view.title.toLocaleLowerCase('tr-TR')}` : ''}`}</>}
-    subtitle={view && metric && text ? `${text.label} · toplam ${text.format(view.current[metric] ?? 0)} · ${list.length} model${platformWide(ctx)}` : 'Model başına'}
+    subtitle={view && metric && text ? `${text.label} · toplam ${text.format(view.current[metric] ?? 0)} · ${list.length < all.length ? `ilk ${list.length} / ${all.length}` : list.length} model${platformWide(ctx)}` : 'Model başına'}
     actions={<MetricPicker metrics={available} value={metric!} onChange={setPicked} />}>
     {!view || !metric || !text ? pending(ctx)
-      : <StackedBars noun="" format={text.format} empty="Bu dönemde model başına veri yok." rows={barRows(metric, list)}
-          series={[{ key: 'v', label: text.short, color: kind.color }]} />}
+      : chart === 'table'
+        ? <DataTable rows={barRows(metric, list).map((r): ModelRow => ({ key: r.key, label: r.label, value: r.values.v, share: sum > 0 ? (r.values.v / sum) * 100 : 0 }))}
+            rowKey={(r) => r.key} pageSize={10} empty="Bu dönemde model başına veri yok." initialSort={{ key: 'value', direction: -1 }} columns={[
+              { key: 'model', header: 'Model', render: (r) => <strong>{r.label}</strong>, sortValue: (r) => r.label },
+              { key: 'value', header: text.short, render: (r) => text.format(r.value), sortValue: (r) => r.value },
+              { key: 'share', header: 'Pay', render: (r) => pct(r.share), sortValue: (r) => r.share },
+            ]} />
+        : <StackedBars noun="" format={text.format} empty="Bu dönemde model başına veri yok." rows={barRows(metric, list)}
+            series={[{ key: 'v', label: text.short, color: kind.color }]} />}
   </Panel>
 }
 
@@ -137,29 +170,45 @@ export const PERIOD: Widget[] = [
     render: (ctx) => { const view = viewOf(ctx); return view ? <PeriodTiles view={view} /> : <div className="panel">{pending(ctx)}</div> },
   },
   {
-    id: 'period-trend', title: 'Dil modelleri · dönem seyri', group: 'Dönem raporu', source: 'report', width: 'half',
+    id: 'period-trend', title: 'Dil modelleri · dönem seyri', group: 'Dönem raporu', source: 'report', width: 'half', options: ['chart'], charts: COUNT_CHARTS,
     description: 'Dil modellerinin istek, token ve LiteLLM harcaması, dönem içinde gün gün; yıllık dönemde ay ay.',
-    render: (ctx) => <PeriodTrend ctx={ctx} kind={LLM} />,
+    render: (ctx, options) => <PeriodTrend ctx={ctx} kind={LLM} chart={optChart(options, COUNT_CHARTS)} />,
   },
   {
-    id: 'period-models', title: 'Dil modelleri · model başına', group: 'Dönem raporu', source: 'report', width: 'half',
+    id: 'period-models', title: 'Dil modelleri · model başına', group: 'Dönem raporu', source: 'report', width: 'half', options: ['chart'], charts: MODEL_CHARTS,
     description: 'Seçilen dönemde her dil modelinin istek ve token sayısı, çubuklarla.',
-    render: (ctx) => <PeriodModels ctx={ctx} kind={LLM} />,
+    render: (ctx, options) => <PeriodModels ctx={ctx} kind={LLM_MODELS} chart={optChart(options, MODEL_CHARTS)} />,
   },
   {
-    id: 'period-batch-trend', title: 'Batch modeller · dönem seyri', group: 'Dönem raporu', source: 'report', width: 'half',
+    id: 'period-batch-trend', title: 'Batch modeller · dönem seyri', group: 'Dönem raporu', source: 'report', width: 'half', options: ['chart'], charts: COUNT_CHARTS,
     description: 'Batch modellerinin tahmin ettiği satır, dönem içinde gün gün; yıllık dönemde ay ay.',
-    render: (ctx) => <PeriodTrend ctx={ctx} kind={BATCH} />,
+    render: (ctx, options) => <PeriodTrend ctx={ctx} kind={BATCH} chart={optChart(options, COUNT_CHARTS)} />,
   },
   {
-    id: 'period-batch-models', title: 'Batch modeller · model başına', group: 'Dönem raporu', source: 'report', width: 'half',
+    id: 'period-batch-models', title: 'Batch modeller · model başına', group: 'Dönem raporu', source: 'report', width: 'half', options: ['chart'], charts: MODEL_CHARTS,
     description: 'Seçilen dönemde her batch modelinin tahmin ettiği satır, çubuklarla.',
-    render: (ctx) => <PeriodModels ctx={ctx} kind={BATCH} />,
+    render: (ctx, options) => <PeriodModels ctx={ctx} kind={BATCH} chart={optChart(options, MODEL_CHARTS)} />,
   },
   {
-    id: 'period-gpu-trend', title: 'GPU · dönem seyri', group: 'Dönem raporu', source: 'report', width: 'half',
+    id: 'period-gpu-trend', title: 'GPU · dönem seyri', group: 'Dönem raporu', source: 'report', width: 'half', options: ['chart'], charts: LEVEL_CHARTS,
     description: 'GPU kullanımı ve ayrılan GPU payı ortalaması, dönem içinde gün gün; yıllık dönemde ay ay.',
-    render: (ctx) => <PeriodTrend ctx={ctx} kind={GPU} />,
+    render: (ctx, options) => <PeriodTrend ctx={ctx} kind={GPU} chart={optChart(options, LEVEL_CHARTS)} />,
+  },
+  {
+    id: 'period-metric', title: 'Dönem metriği', group: 'Dönem raporu', source: 'report', width: 'half', options: ['measure', 'chart', 'limit'], charts: METRIC_CHARTS,
+    description: 'Dönem raporundaki bir ölçüm (satır, istek, token, harcama, geçit, GPU) seçilen grafikle: gün gün sütun ya da çizgi, model başına çubuk ya da tablo, ya da toplam ve önceki döneme göre değişim.',
+    widthFor: (_ctx, options) => (metricChart(options) === 'total' ? 'kpi' : 'half'),
+    render: (ctx, options) => {
+      const measure = optMeasure(options)
+      const chart = metricChart(options)
+      if (chart === 'total') {
+        const view = viewOf(ctx)
+        return view ? <MetricTile metric={measure} view={view} />
+          : <KpiTile label={<><KindTag kind={METRIC_KIND[measure]} />{METRIC_TEXT[measure].label}</>} value={DASH} sub={ctx.report ? 'bu dönem için veri yok' : 'yükleniyor…'} />
+      }
+      return chart === 'bars' || chart === 'table' ? <PeriodModels ctx={ctx} kind={kindOf(measure)} chart={chart} limit={optLimit(options, Infinity)} />
+        : <PeriodTrend ctx={ctx} kind={kindOf(measure)} chart={chart} />
+    },
   },
   {
     id: 'period-spend', title: 'LiteLLM harcaması', group: 'Dönem raporu', source: 'report', width: 'full', options: ['limit'],
