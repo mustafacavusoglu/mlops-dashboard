@@ -6,7 +6,6 @@
 package mail
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -78,7 +77,8 @@ type Section struct {
 	// the same width (layout.go); absent: across the mail.
 	Width string `json:"width,omitempty"`
 	// Environment is the id of the environment whose data the section shows;
-	// absent: the schedule's. internal/pages checks that it is listed.
+	// absent: the schedule's; DefaultEnvironment: the configured default one,
+	// whatever the schedule's (EnvIDs.Of). internal/pages checks that an id is listed.
 	Environment string `json:"environment,omitempty"`
 }
 
@@ -171,8 +171,8 @@ func CheckTemplate(t Template) error {
 		if err := checkWidth(s, t.Layout); err != nil {
 			return fmt.Errorf("section %d: %w", i+1, err)
 		}
-		if s.Environment != "" && !EnvironmentID.MatchString(s.Environment) {
-			return fmt.Errorf("section %d: environment must be an environment id", i+1)
+		if s.Environment != "" && s.Environment != DefaultEnvironment && !EnvironmentID.MatchString(s.Environment) {
+			return fmt.Errorf("section %d: environment must be an environment id or %s", i+1, DefaultEnvironment)
 		}
 		if s.Kind == "metric" {
 			continue // checkView checked its metric and limit
@@ -229,12 +229,34 @@ func checkWidth(s Section, layout string) error {
 	return nil
 }
 
+// DefaultEnvironment is a section's environment that means the configured
+// default (local) environment, not the schedule's: so a template scheduled on
+// Prod can set Prod beside the default one (karsilastirma-batch-litellm). It is
+// no environment id ("@" is outside EnvironmentID), and a schedule may not name it.
+const DefaultEnvironment = "@default"
+
+// EnvIDs are the two environments a section may stand for without naming an
+// id: Schedule, the schedule's (a section naming none), and Default, the
+// configured default (a section naming DefaultEnvironment).
+type EnvIDs struct{ Schedule, Default string }
+
+// Of is the id of the environment whose data section s shows.
+func (e EnvIDs) Of(s Section) string {
+	switch s.Environment {
+	case "":
+		return e.Schedule
+	case DefaultEnvironment:
+		return e.Default
+	}
+	return s.Environment
+}
+
 // Environments are the ids of the environments t's mail shows, each once, in
-// the order its sections name them: a section's own, else def (the schedule's).
-func (t Template) Environments(def string) []string {
+// the order its sections name them, each resolved (EnvIDs.Of).
+func (t Template) Environments(e EnvIDs) []string {
 	var out []string
 	for _, s := range t.Sections {
-		if id := cmp.Or(s.Environment, def); !slices.Contains(out, id) {
+		if id := e.Of(s); !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
@@ -242,13 +264,13 @@ func (t Template) Environments(def string) []string {
 }
 
 // RepeatedKind is the place (from 1) of the first section whose kind, metric
-// aside, is in t already for the environment both resolve to: a section's
-// own, else def (the schedule's); 0 when none. CheckTemplate holds the rule
-// for the ids as written; internal/pages for the environments they resolve to.
-func (t Template) RepeatedKind(def string) int {
+// aside, is in t already for the environment both resolve to (EnvIDs.Of); 0
+// when none. CheckTemplate holds the rule for the ids as written;
+// internal/pages for the environments they resolve to.
+func (t Template) RepeatedKind(e EnvIDs) int {
 	for i, s := range t.Sections {
-		env := cmp.Or(s.Environment, def)
-		if s.Kind != "metric" && slices.ContainsFunc(t.Sections[:i], func(o Section) bool { return o.Kind == s.Kind && cmp.Or(o.Environment, def) == env }) {
+		env := e.Of(s)
+		if s.Kind != "metric" && slices.ContainsFunc(t.Sections[:i], func(o Section) bool { return o.Kind == s.Kind && e.Of(o) == env }) {
 			return i + 1
 		}
 	}

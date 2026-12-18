@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { showEnvironments } from '../lib/environments'
 import { useEnvironment } from '../lib/useEnvironments'
-import { MAX_RECIPIENTS, newId, recipientProblem, scheduleText, schedulePayload, splitRecipients, SUBJECT_MAX, WEEKDAYS, type Frequency, type MailSettings, type Schedule } from './mail'
+import { DEFAULT_ENV, MAX_RECIPIENTS, newId, recipientProblem, repeatedKind, scheduleText, schedulePayload, splitRecipients, SUBJECT_MAX, WEEKDAYS, type Frequency, type MailSettings, type Schedule } from './mail'
 import { mailApi } from './useMail'
 
 /**
@@ -47,7 +47,15 @@ export function ScheduleDialog({ schedule, settings, onDone, onClose }: {
     setTyped('')
   }
   const title = templates.find((t) => t.id === template)?.title ?? template
+  // a kind twice for one environment once each section is resolved: the server refuses it; say why before saving. A
+  // template with sections on the default environment ("@default") compares the schedule's with it: not on the default
+  const chosen = templates.find((t) => t.id === template)
+  const twice = chosen ? repeatedKind(chosen.sections, environment || defaultEnv?.id || '', defaultEnv?.id ?? '') : 0
+  const twiceText = chosen?.sections.some((s) => s.environment === DEFAULT_ENV)
+    ? `Bu şablon gönderimin ortamını varsayılan ortamla (${defaultEnv?.name ?? 'varsayılan'}) yan yana gösterir; varsayılan ortamda iki taraf aynı olur ve gönderim kaydedilemez. Ortam olarak başka bir ortam seçin (ör. Prod).`
+    : 'Şablonda aynı bölüm aynı ortam için iki kez var.'
   const save = async () => {
+    if (twice) return setErrors([twiceText])
     const { body, errors: invalid } = schedulePayload({ template, frequency, weekday, time, recipients, subject, enabled, environment }, allowedDomains, templates.map((t) => t.id))
     if (!body) return setErrors(invalid)
     const id = schedule?.id ?? newId(`${title} ${frequency === 'weekly' ? WEEKDAYS[weekday - 1] : 'gunluk'}`, settings.schedules.map((s) => s.id))
@@ -83,6 +91,7 @@ export function ScheduleDialog({ schedule, settings, onDone, onClose }: {
           {lostEnv ? <option value={lostEnv}>{lostEnv}{environments.length ? ' (bulunamadı)' : ''}</option> : null}
         </select>
       </label> : null}
+      {twice ? <p className="mail-note mail-bad wide" role="status">{twiceText}</p> : null}
       <fieldset className="wide share-pages"><legend>Sıklık</legend>
         <label><input type="radio" name="mail-frequency" checked={frequency === 'daily'} onChange={() => setFrequency('daily')} />Her gün</label>
         <label><input type="radio" name="mail-frequency" checked={frequency === 'weekly'} onChange={() => setFrequency('weekly')} />Her hafta</label>

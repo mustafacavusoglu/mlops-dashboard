@@ -23,14 +23,26 @@ func Sample(days int) Data {
 }
 
 // SampleSources are the sample's two environments for a mail of a template
-// that names them: "prod2", "Prod2 (UAT)", the default (Sample), and "prod",
-// "Prod", busier (other figures, the same names). An id of neither has no
-// data, as an environment the server does not list.
+// that names them: "prod2", "Prod2 (UAT)", the default (Sample) and the
+// schedule's, and "prod", "Prod", busier (other figures, the same names). An
+// id of neither has no data, as an environment the server does not list.
 func SampleSources(days int) Sources {
-	return Sources{Default: "prod2", Envs: map[string]Source{
+	return Sources{Default: "prod2", Local: "prod2", Envs: map[string]Source{
 		"prod2": {Name: "Prod2 (UAT)", Data: Sample(days)},
 		"prod":  {Name: "Prod", Data: busier(Sample(days), 2.6)},
 	}}
+}
+
+// SampleSourcesFor are SampleSources for t's period. A template with a
+// section on DefaultEnvironment is drawn as scheduled on "prod", so it sets
+// Prod beside the default Prod2 (UAT): on the default one its sections would
+// stand twice for one environment, which a schedule may not save.
+func SampleSourcesFor(t Template) Sources {
+	src := SampleSources(Periods[t.Period])
+	if slices.ContainsFunc(t.Sections, func(s Section) bool { return s.Environment == DefaultEnvironment }) {
+		src.Default = "prod"
+	}
+	return src
 }
 
 // busier is d with its counts and sums times f, the GPUs a little busier.
@@ -57,7 +69,8 @@ func busier(d Data, f float64) Data {
 			byModel[k] = append(byModel[k], report.Named{Name: n.Name, Value: n.Value * f})
 		}
 	}
-	w.ByModel, d.Window = byModel, w
+	w.ByModel = byModel // before d.Window = w: in one assignment d.Window took the unscaled lists
+	d.Window = w
 	d.Batch.Jobs, d.Batch.Runs, d.Batch.Succeeded = 41, int(float64(d.Batch.Runs)*f), int(float64(d.Batch.Runs)*f)-1
 	d.Batch.Failed = d.Batch.Failed[:1]
 	d.Inventory = []Count{{Label: "Dil modeli (LLM)", Total: 14, Healthy: 14}, {Label: "Tahmin modeli (ML)", Total: 31, Healthy: 31},

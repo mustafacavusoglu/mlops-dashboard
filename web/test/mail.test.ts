@@ -1,7 +1,7 @@
 // Run: npm test. E-mail reports (0.0.52): recipient check, schedule text, the PUT bodies, reading GET /api/mail.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { canBeHalf, newId, readMail, recipientProblem, schedulePayload, scheduleText, splitRecipients, templatePayload, widthsOf } from '../src/mail/mail.ts'
+import { BUILTIN_TEMPLATES, canBeHalf, DEFAULT_ENV, newId, readMail, recipientProblem, repeatedKind, schedulePayload, scheduleText, splitRecipients, templatePayload, widthsOf, type Section } from '../src/mail/mail.ts'
 import { pageAllowed } from '../src/lib/roles.ts'
 
 const domains = ['sirket.example']
@@ -115,6 +115,26 @@ for (const bad of ['Prod', '../prod', 'prod\r\n', '-prod', 'a'.repeat(21), 3, nu
   assert.deepEqual(schedulePayload({ ...weekly, environment: bad }, domains, templates).errors, ['Ortam geçersiz.'], String(bad))
 }
 
+// "@default" (0.0.55): the default environment whatever the schedule's; kept as written (a pin), unlike the default's id
+assert.equal(DEFAULT_ENV, '@default')
+assert.deepEqual(templatePayload({ title: 'x', period: '7d', sections: [{ kind: 'gpu' }, { kind: 'gpu', environment: '@default' }, { kind: 'summary', environment: 'prod2' }] }, { defaultEnvironment: 'prod2' }).body?.sections,
+  [{ kind: 'gpu' }, { kind: 'gpu', environment: '@default' }, { kind: 'summary' }])
+for (const bad of ['@Default', '@default ', '@prod', '@', '__proto__', '@default\n']) {
+  assert.deepEqual(templatePayload({ title: 'x', period: '7d', sections: [{ kind: 'gpu', environment: bad }] }).errors, ['GPU: ortam geçersiz.'], bad)
+}
+assert.deepEqual(schedulePayload({ ...weekly, environment: '@default' }, domains, templates).errors, ['Ortam geçersiz.'], 'a schedule may not name it')
+assert.deepEqual(readMail({ templates: [{ id: 'k', title: 'K', period: '7d', sections: [{ kind: 'gpu', environment: '@default' }, { kind: 'inventory', environment: '@Default' }] }] }).templates[0].sections,
+  [{ kind: 'gpu', environment: '@default' }, { kind: 'inventory' }])
+// a kind twice once each section is resolved: the comparison on the default environment, not on Prod
+const comparison: Section[] = [{ kind: 'batch-daily', width: 'half' }, { kind: 'batch-daily', width: 'half', environment: '@default' }, { kind: 'metric', metric: 'rows', view: 'total' }, { kind: 'metric', metric: 'rows', view: 'total', environment: '@default' }]
+assert.equal(repeatedKind(comparison, 'prod', 'prod2'), 0)
+assert.equal(repeatedKind(comparison, 'prod2', 'prod2'), 2)
+assert.equal(repeatedKind([{ kind: 'gpu' }, { kind: 'gpu', environment: 'prod' }], 'prod', 'prod2'), 2)
+assert.equal(repeatedKind([{ kind: 'gpu' }, { kind: 'gpu', environment: 'prod' }], 'prod2', 'prod2'), 0)
+// the built-ins are the server's (internal/mail/builtins.go BuiltinIDs), in its order
+const goIDs = /var BuiltinIDs = \[\]string\{([^}]*)\}/.exec(readFileSync(new URL('../../internal/mail/builtins.go', import.meta.url), 'utf8'))?.[1].match(/"[^"]+"/g)?.map((id) => JSON.parse(id))
+assert.deepEqual([...BUILTIN_TEMPLATES], goIDs)
+
 // GET /api/mail, read defensively
 const read = readMail({
   enabled: true, from: 'rapor@sirket.example', allowedDomains: ['sirket.example', 3], timezone: 'Europe/Istanbul',
@@ -168,4 +188,6 @@ assert.deepEqual(templatePayload({ title: 'x', period: '7d', sections: [{ kind: 
 assert.match(source('../src/mail/TemplateDialog.tsx'), /templatePayload\(\{ title, period, layout, sections \}, \{ defaultEnvironment \}\)/, 'the dialog checks with the default environment')
 assert.match(source('../src/mail/ScheduleDialog.tsx'), /const suggest = schedule \? undefined :/, 'only a new schedule takes the suggestion')
 assert.match(source('../src/mail/ScheduleDialog.tsx'), /const next = schedule \? undefined :/, 'picking a template never changes an existing schedule')
+assert.match(source('../src/mail/TemplateDialog.tsx'), /<option value=\{DEFAULT_ENV\}>\{defaultEnvName\(environments\)\}<\/option>/, 'a section may pin the default environment')
+assert.match(source('../src/mail/ScheduleDialog.tsx'), /if \(twice\) return setErrors\(\[twiceText\]\)/, 'a kind twice for one environment is explained before saving')
 console.log('mail ok')

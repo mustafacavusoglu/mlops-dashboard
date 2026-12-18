@@ -162,7 +162,7 @@ func TestComposeCollectsEachEnvironmentOnce(t *testing.T) {
 	}}
 	tpl := Template{Title: "a", Period: "7d", Sections: []Section{{Kind: "summary", Environment: "prod"}, {Kind: "batch-models"},
 		{Kind: "batch-daily", Environment: "prod"}, {Kind: "batch-health"}, {Kind: "inventory", Environment: "prod"}}}
-	msg, err := m.Compose(tpl, "prod2", "", SampleTime(), func(id string) string { return "<" + id + ">" })
+	msg, err := m.Compose(tpl, EnvIDs{Schedule: "prod2"}, "", SampleTime(), func(id string) string { return "<" + id + ">" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestComposeCollectsEachEnvironmentOnce(t *testing.T) {
 		t.Errorf("collected %v", collected)
 	}
 	collected = nil
-	if _, err := m.Compose(Template{Title: "a", Period: "7d", Sections: []Section{{Kind: "gpu", Environment: "prod"}}}, "prod2", "", SampleTime(), func(string) string { return "" }); err != nil || strings.Join(collected, ",") != "prod" {
+	if _, err := m.Compose(Template{Title: "a", Period: "7d", Sections: []Section{{Kind: "gpu", Environment: "prod"}}}, EnvIDs{Schedule: "prod2"}, "", SampleTime(), func(string) string { return "" }); err != nil || strings.Join(collected, ",") != "prod" {
 		t.Errorf("collected %v, %v", collected, err)
 	}
 }

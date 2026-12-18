@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import type { Connect } from 'vite'
-import { ID_PATTERN, MAX_SCHEDULES, MAX_TEMPLATES, schedulePayload, sectionName, templatePayload, VIEWS, type MailTemplate, type Schedule, type TemplateBody } from '../src/mail/mail.ts'
+import { DEFAULT_ENV, ID_PATTERN, MAX_SCHEDULES, MAX_TEMPLATES, repeatedKind, schedulePayload, sectionName, templatePayload, VIEWS, type MailTemplate, type Schedule, type Section, type TemplateBody } from '../src/mail/mail.ts'
 import { demoEnvironments } from '../src/mock/envs.ts'
 import { jsonReply, readBody } from './http.ts'
 
@@ -18,6 +18,8 @@ const MAIL_DOMAINS = ['sirket.example']
 const MONDAY = { frequency: 'weekly' as const, weekday: 1, time: '09:00' }
 const MORNING = { frequency: 'daily' as const, time: '08:30' }
 const total = (metric: string) => ({ kind: 'metric' as const, metric, view: 'total' })
+/** s beside the same section of the default environment, halves of the mail (builtins.go pair). */
+const pair = (s: Section): Section[] => [{ ...s, width: 'half' }, { ...s, width: 'half', environment: DEFAULT_ENV }]
 const MAIL_BUILTINS: MailTemplate[] = [ // as internal/mail's Builtins (builtins.go)
   { id: 'haftalik-batch', title: 'Haftalık Batch Raporu', period: '7d', sections: [{ kind: 'summary' }, { kind: 'batch-daily', width: 'half' }, { kind: 'highlights', width: 'half' },
     { kind: 'batch-models', limit: 8, width: 'half' }, { kind: 'batch-health', limit: 5, width: 'half' }, { kind: 'inventory' }],
@@ -40,6 +42,17 @@ const MAIL_BUILTINS: MailTemplate[] = [ // as internal/mail's Builtins (builtins
   { id: 'gunluk-maliyet-kapasite', title: 'Günlük Maliyet Ve Kapasite', period: '1d', sections: [total('spend'), total('gatewayRequests'),
     { kind: 'metric', metric: 'spend', view: 'models', limit: 6, width: 'half' }, { kind: 'gpu', width: 'half' }],
   description: 'MLOps ekibi için her sabah: dünkü harcama ve GPU kapasitesi.', suggest: MORNING },
+  { id: 'karsilastirma-batch-litellm', title: 'Batch Ve LiteLLM Karşılaştırma', period: '7d', layout: 'wide', sections: [
+    total('rows'), { ...total('rows'), environment: DEFAULT_ENV }, total('spend'), { ...total('spend'), environment: DEFAULT_ENV },
+    ...pair({ kind: 'batch-daily' }), ...pair({ kind: 'batch-models', limit: 5 }), ...pair({ kind: 'metric', metric: 'spend', view: 'daily' }),
+    ...pair({ kind: 'metric', metric: 'spend', view: 'models', limit: 5 })],
+  description: 'Gönderimin ortamı ile varsayılan ortam yan yana; gönderimde ortam: Prod.', suggest: MONDAY },
+  { id: 'haftalik-ekip-ozeti', title: 'Haftalık Ekip Özeti', period: '7d', layout: 'wide', sections: [
+    total('rows'), total('requests'), total('tokens'), total('spend'), total('gpuUtilization'), total('gpuAllocation'),
+    { kind: 'batch-daily', width: 'third' }, { kind: 'llm-daily', width: 'third' }, { kind: 'metric', metric: 'spend', view: 'daily', width: 'third' },
+    { kind: 'batch-health', limit: 5, width: 'third' }, { kind: 'llm-models', limit: 5, width: 'third' }, { kind: 'gpu', width: 'third' },
+    { kind: 'problems', width: 'half' }, { kind: 'llm-latency', limit: 5, width: 'half' }],
+  description: 'MLOps ekibine haftanın özeti: toplamlar, grafikler, sağlık, GPU ve modeller.', suggest: MONDAY },
 ]
 /** The demo's custom templates and schedules by id, in memory, as pages.json holds them. */
 const mailTemplates: Record<string, TemplateBody> = {
@@ -103,7 +116,8 @@ function renderPreview(template: TemplateBody): Promise<string | undefined> {
 export function mountMail(server: { middlewares: Connect.Server }, viewer: boolean, knownEnv: (url?: string) => boolean, envIds: () => string[], previewHeaders: (res: ServerResponse) => void) {
   // the server's rules in short: editor only; writes carry the app's header; built-ins are read-only; a template a schedule
   // uses cannot be deleted (409); "send now" once a minute per schedule; the fake send only records lastSent
-  const sendable = (t: TemplateBody) => t.sections.every((s) => !s.environment || envIds().includes(s.environment))
+  const sendable = (t: TemplateBody) => t.sections.every((s) => !s.environment || s.environment === DEFAULT_ENV || envIds().includes(s.environment))
+  const defaultId = () => demoEnvironments(true).find((env) => env.default)?.id ?? ''
   server.middlewares.use('/api/mail', (req, res) => {
     const reply = jsonReply(res)
     if (!mailOn) return reply(404, { error: 'bulunamadı' })
@@ -159,7 +173,7 @@ export function mountMail(server: { middlewares: Connect.Server }, viewer: boole
         const { body: template, errors } = templatePayload(body ?? {}, { defaultEnvironment: demoEnvironments(true).find((env) => env.default)?.id })
         if (!template) return reply(400, { error: errors[0] })
         // as internal/pages: a section names a listed environment; a schedule of the template may not send an editors-only one
-        const unknown = template.sections.findIndex((s) => s.environment && !demoEnvironments(true).some((env) => env.id === s.environment))
+        const unknown = template.sections.findIndex((s) => s.environment && s.environment !== DEFAULT_ENV && !demoEnvironments(true).some((env) => env.id === s.environment))
         if (unknown >= 0) return reply(400, { error: `Şablon geçersiz: ${unknown + 1}. bölümün ortamı bulunamadı.` })
         if (Object.values(mailSchedules).some((s) => s.template === id) && !sendable(template)) {
           return reply(409, { error: 'Şablonu kullanan bir gönderim var; gönderimler yalnız editörlere açık ya da bulunmayan bir ortamın verisini gönderemez.' })
@@ -173,9 +187,10 @@ export function mountMail(server: { middlewares: Connect.Server }, viewer: boole
       const ids = [...MAIL_BUILTINS.map((t) => t.id), ...Object.keys(mailTemplates)]
       const { body: schedule, errors } = schedulePayload(body ?? {}, MAIL_DOMAINS, ids)
       if (!schedule) return reply(400, { error: errors[0] })
-      // and so does every section of its template
-      const used = Object.hasOwn(mailTemplates, schedule.template) ? mailTemplates[schedule.template] : undefined
+      // and so does every section of its template; no kind twice for one environment once each section is resolved
+      const used = Object.hasOwn(mailTemplates, schedule.template) ? mailTemplates[schedule.template] : MAIL_BUILTINS.find((t) => t.id === schedule.template)
       if (used && !sendable(used)) return reply(400, { error: 'Ortam bulunamadı ya da yalnız editörlere açık.' })
+      if (used && repeatedKind(used.sections, schedule.environment || defaultId(), defaultId())) return reply(400, { error: 'Şablonda aynı bölüm aynı ortam için iki kez var.' })
       const old = Object.hasOwn(mailSchedules, id) ? mailSchedules[id] : undefined
       if (!old && Object.keys(mailSchedules).length >= MAX_SCHEDULES) return reply(409, { error: `En çok ${MAX_SCHEDULES} gönderim olabilir.` })
       mailSchedules[id] = { ...schedule, ...(old?.lastSent ? { lastSent: old.lastSent } : {}), ...(old?.lastError ? { lastError: old.lastError } : {}) }

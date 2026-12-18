@@ -12,12 +12,16 @@ MLOps Monitor, OpenShift üzerindeki yapay zekâ platformunu tek adresten izleye
 - **LLM, batch, GPU ve LiteLLM:** vLLM motor metrikleri, batch metrikleri, GPU ve MIG profilleri, LiteLLM anahtar, takım ve model erişimi: [Özellikler](docs/ozellikler.md).
 - **Ortamlar:** birden çok OpenShift kümesi tek ekrandan, salt okunur izlenir: [Ortamlar](docs/ortamlar.md).
 - **Paylaşım bağlantısı:** bir ya da birden çok yönetici sayfası girişsiz bir bağlantıyla gösterilir ve Power BI panosuna konabilir: [Paylaşım Bağlantısı Ve Power BI](docs/paylasim.md).
-- **Zamanlanmış e-posta raporları:** editör şablon tasarlar, günlük ya da haftalık gönderim kurar (varsayılan kapalı): [E-Posta Raporları](docs/eposta.md). Örnek: [e-posta görseli](docs/img/eposta-genis.png).
+- **Zamanlanmış e-posta raporları:** editör şablon tasarlar, günlük ya da haftalık gönderim kurar (varsayılan kapalı): [E-Posta Raporları](docs/eposta.md). Örnek aşağıda.
 - **PNG ve PDF:** her yönetici sayfası konu konu PDF ya da PNG olarak indirilir: [Sayfayı İndirme](docs/donem-raporu.md#sayfayı-i̇ndirme).
 - **Özel ekranlar:** kart kataloğundan kurulan hazır, ortak (Git’ten) ve kişisel ekranlar: [docs/ekranlar.md](docs/ekranlar.md).
 - **Roller:** editör her şeyi görür ve düzenler; yönetici ve izleyici yalnız Yönetici görünümünü görür. Roller OpenShift gruplarından gelir: [Kim Hangi Ekranı Görür](docs/ozellikler.md#kim-hangi-ekranı-görür).
 
-<a href="docs/img/eposta-genis.png"><img src="docs/img/eposta-genis.png" alt="Haftalık e-posta raporu örneği: dönem özeti, günlük sütun grafiği ve en büyük kalemler (demo verisi)" width="320"></a>
+### Örnek Rapor: Haftalık Ekip Özeti
+
+On hazır şablondan biri: MLOps ekibine pazartesi sabahı giden, geniş (960 px) düzende haftanın özeti. Üstte toplamlar, altında yan yana batch, LLM ve LiteLLM grafikleri, işlerin durumu, en çok kullanılan modeller, GPU, açık sorunlar ve yanıt süreleri. Görseldeki veriler demo verisidir.
+
+<a href="docs/img/eposta-ekip-ozeti.png"><img src="docs/img/eposta-ekip-ozeti.png" alt="Haftalık Ekip Özeti e-postası: dönem toplamları, yan yana günlük batch, LLM ve LiteLLM grafikleri, zamanlanmış işlerin durumu, en çok kullanılan modeller, GPU, açık sorunlar ve yanıt süreleri (demo verisi)" width="720"></a>
 
 ## Güvenlik Ve Salt Okunur Çalışma
 

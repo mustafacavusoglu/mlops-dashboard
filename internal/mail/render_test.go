@@ -57,8 +57,9 @@ func TestGoldenSamples(t *testing.T) {
 	for _, id := range append(slices.Clone(BuiltinIDs), "ornek-metrik", "ornek-genis") {
 		tpl, _ := book.Lookup(id)
 		msg, err := Render(tpl, Sample(Periods[tpl.Period]), "", SampleTime()) // a day for the daily built-ins
-		if id == "ornek-genis" {
-			msg, err = RenderSources(tpl, SampleSources(7), "", SampleTime())
+		// two environments: the comparison as scheduled on Prod (SampleSourcesFor)
+		if id == "ornek-genis" || id == "karsilastirma-batch-litellm" {
+			msg, err = RenderSources(tpl, SampleSourcesFor(tpl), "", SampleTime())
 		}
 		if err != nil {
 			t.Fatal(err)

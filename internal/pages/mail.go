@@ -182,7 +182,9 @@ func (s *Store) writeTemplate(w http.ResponseWriter, r *http.Request, id string,
 		if err == nil {
 			// a section naming the default environment is kept as "" (the
 			// schedule's), as a schedule's is: one kind cannot then stand twice
-			// for the default environment under two spellings
+			// for the default environment under two spellings. "@default"
+			// (mail.DefaultEnvironment) is kept: it pins the default environment
+			// whatever the schedule's, which "" does not
 			for i := range body.Sections {
 				if body.Sections[i].Environment == s.defaultEnv {
 					body.Sections[i].Environment = ""
@@ -196,9 +198,9 @@ func (s *Store) writeTemplate(w http.ResponseWriter, r *http.Request, id string,
 			return
 		}
 		// a section may name only a listed environment (editors may preview one
-		// for editors only; a schedule may not send it)
+		// for editors only; a schedule may not send it), or the default one
 		for i, sec := range t.Sections {
-			if _, ok := s.env(sec.Environment); sec.Environment != "" && !ok {
+			if _, ok := s.env(sec.Environment); sec.Environment != "" && sec.Environment != mail.DefaultEnvironment && !ok {
 				fail(w, http.StatusBadRequest, fmt.Sprintf("Şablon geçersiz: %d. bölümün ortamı bulunamadı.", i+1))
 				return
 			}

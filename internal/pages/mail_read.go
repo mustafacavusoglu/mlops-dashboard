@@ -70,7 +70,7 @@ func (s *Store) preview(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	// the editors' data path: an editors-only environment shows its figures here (MailHandler let only an editor in)
-	msg, err := s.mail.ComposePreview(t, env, time.Now(), s.envName)
+	msg, err := s.mail.ComposePreview(t, mail.EnvIDs{Schedule: env, Default: s.defaultEnv}, time.Now(), s.envName)
 	if err != nil {
 		log.Printf("mail: preview %s: %v", id, err)
 		fail(w, http.StatusInternalServerError, "Önizleme hazırlanamadı.")

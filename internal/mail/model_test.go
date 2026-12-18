@@ -251,7 +251,7 @@ func TestWideAndEnvironmentRules(t *testing.T) {
 		t.Error("a kind twice for one environment: accepted")
 	}
 	tpl := Template{Sections: []Section{{Kind: "summary"}, {Kind: "gpu", Environment: "prod"}, {Kind: "inventory"}, {Kind: "problems", Environment: "uat"}, {Kind: "highlights", Environment: "prod"}}}
-	if got := strings.Join(tpl.Environments("prod2"), ","); got != "prod2,prod,uat" {
+	if got := strings.Join(tpl.Environments(EnvIDs{Schedule: "prod2", Default: "prod2"}), ","); got != "prod2,prod,uat" {
 		t.Errorf("environments %s", got)
 	}
 }
@@ -357,14 +357,56 @@ func TestBookCheck(t *testing.T) {
 	}
 }
 
-// RepeatedKind resolves each section (its own environment, else the
-// schedule's) before comparing; metric sections repeat.
+// RepeatedKind resolves each section (its own environment; "@default", the
+// default one; none, the schedule's) before comparing; metric sections repeat.
 func TestRepeatedKindResolvesEnvironments(t *testing.T) {
 	tpl := Template{Sections: []Section{{Kind: "gpu"}, {Kind: "metric", Metric: "rows", View: "total"}, {Kind: "metric", Metric: "rows", View: "total", Environment: "prod"},
 		{Kind: "gpu", Environment: "prod"}}}
 	for def, want := range map[string]int{"": 0, "prod2": 0, "prod": 4} {
-		if got := tpl.RepeatedKind(def); got != want {
+		if got := tpl.RepeatedKind(EnvIDs{Schedule: def, Default: "prod2"}); got != want {
 			t.Errorf("schedule environment %q: %d, want %d", def, got, want)
 		}
+	}
+	// the comparison built-in: refused only when scheduled on the default environment
+	cmp := Builtins["karsilastirma-batch-litellm"]
+	for env, want := range map[string]int{"prod": 0, "uat": 0, "prod2": 6} {
+		if got := cmp.RepeatedKind(EnvIDs{Schedule: env, Default: "prod2"}); got != want {
+			t.Errorf("comparison on %q: %d, want %d", env, got, want)
+		}
+	}
+}
+
+// "@default" is the configured default environment, whatever the schedule's;
+// it is no environment id, and a schedule may not name it.
+func TestDefaultEnvironment(t *testing.T) {
+	if EnvironmentID.MatchString(DefaultEnvironment) || ID.MatchString(DefaultEnvironment) {
+		t.Fatal("@default is an id")
+	}
+	ids := EnvIDs{Schedule: "prod", Default: "prod2"}
+	for env, want := range map[string]string{"": "prod", DefaultEnvironment: "prod2", "uat": "uat", "prod2": "prod2"} {
+		if got := ids.Of(Section{Kind: "gpu", Environment: env}); got != want {
+			t.Errorf("%q: %s, want %s", env, got, want)
+		}
+	}
+	tpl := Template{Title: "a", Period: "7d", Sections: []Section{{Kind: "gpu"}, {Kind: "gpu", Environment: DefaultEnvironment}, {Kind: "inventory", Environment: DefaultEnvironment}}}
+	if err := CheckTemplate(tpl); err != nil {
+		t.Errorf("two spellings: %v", err)
+	}
+	if got := strings.Join(tpl.Environments(ids), ","); got != "prod,prod2" {
+		t.Errorf("environments %s", got)
+	}
+	tpl.Sections = append(tpl.Sections, Section{Kind: "inventory", Environment: DefaultEnvironment})
+	if err := CheckTemplate(tpl); err == nil {
+		t.Error("a kind twice for @default: accepted")
+	}
+	for _, env := range []string{"@Default", "@default ", "@prod", "@", "__proto__", "@default\n", "＠default"} {
+		if err := CheckTemplate(Template{Title: "a", Period: "7d", Sections: []Section{{Kind: "gpu", Environment: env}}}); err == nil {
+			t.Errorf("section environment %q: accepted", env)
+		}
+	}
+	s := schedule()
+	s.Environment = DefaultEnvironment
+	if err := CheckSchedule(s, domains); err == nil {
+		t.Error("a schedule on @default: accepted")
 	}
 }

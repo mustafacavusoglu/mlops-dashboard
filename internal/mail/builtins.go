@@ -23,6 +23,25 @@ var (
 // total is a metric section of the total view; a run of them is one block.
 func total(metric string) Section { return Section{Kind: "metric", Metric: metric, View: "total"} }
 
+// local is s showing the default environment's data (DefaultEnvironment).
+func local(s Section) Section { s.Environment = DefaultEnvironment; return s }
+
+// pair is s beside the same section of the default environment, halves of the mail.
+func pair(s Section) []Section { s.Width = Half; return []Section{s, local(s)} }
+
+// comparison sets the schedule's environment (left) beside the default one
+// (right): scheduled on Prod, Prod beside Prod2 (UAT). Scheduled on the
+// default environment its kinds stand twice for one environment, which a
+// schedule may not save (internal/pages, kindTwice).
+func comparison() []Section {
+	out := []Section{total("rows"), local(total("rows")), total("spend"), local(total("spend"))}
+	for _, s := range []Section{{Kind: "batch-daily"}, {Kind: "batch-models", Limit: 5}, {Kind: "metric", Metric: "spend", View: "daily"},
+		{Kind: "metric", Metric: "spend", View: "models", Limit: 5}} {
+		out = append(out, pair(s)...)
+	}
+	return out
+}
+
 // Builtins are the ready-made templates; their ids cannot be saved or deleted.
 // The managers' weekly mail shows money and output only; the MLOps team's
 // daily ones cover yesterday, so they show totals, bars and tables, no day charts.
@@ -55,14 +74,23 @@ var Builtins = map[string]Template{
 		total("spend"), total("gatewayRequests"),
 		{Kind: "metric", Metric: "spend", View: "models", Limit: 6, Width: Half}, {Kind: "gpu", Width: Half}},
 		Description: "MLOps ekibi için her sabah: dünkü harcama ve GPU kapasitesi.", Suggest: everyMorning},
+	"karsilastirma-batch-litellm": {Title: "Batch Ve LiteLLM Karşılaştırma", Period: "7d", Layout: Wide, Sections: comparison(),
+		Description: "Gönderimin ortamı ile varsayılan ortam yan yana; gönderimde ortam: Prod.", Suggest: mondayMorning},
+	"haftalik-ekip-ozeti": {Title: "Haftalık Ekip Özeti", Period: "7d", Layout: Wide, Sections: []Section{
+		total("rows"), total("requests"), total("tokens"), total("spend"), total("gpuUtilization"), total("gpuAllocation"),
+		{Kind: "batch-daily", Width: Third}, {Kind: "llm-daily", Width: Third}, {Kind: "metric", Metric: "spend", View: "daily", Width: Third},
+		{Kind: "batch-health", Limit: 5, Width: Third}, {Kind: "llm-models", Limit: 5, Width: Third}, {Kind: "gpu", Width: Third},
+		{Kind: "problems", Width: Half}, {Kind: "llm-latency", Limit: 5, Width: Half}},
+		Description: "MLOps ekibine haftanın özeti: toplamlar, grafikler, sağlık, GPU ve modeller.", Suggest: mondayMorning},
 }
 
 // BuiltinIDs lists the built-ins in a fixed order.
 var BuiltinIDs = []string{"haftalik-batch", "haftalik-llm", "haftalik-litellm",
-	"yonetim-haftalik", "gunluk-platform", "gunluk-batch", "gunluk-llm", "gunluk-maliyet-kapasite"}
+	"yonetim-haftalik", "gunluk-platform", "gunluk-batch", "gunluk-llm", "gunluk-maliyet-kapasite",
+	"karsilastirma-batch-litellm", "haftalik-ekip-ozeti"}
 
 // Unshadow moves each stored template whose id a newer build made a built-in's
-// (0.0.54 added five) to a free id, "<id>-ozel", and points its schedules
+// (0.0.54 added five, 0.0.55 two) to a free id, "<id>-ozel", and points its schedules
 // there, so the upgrade keeps it (Check refuses a stored built-in id, which
 // would set the whole mail.json aside). It says what it moved, for the log.
 func (b *Book) Unshadow() []string {

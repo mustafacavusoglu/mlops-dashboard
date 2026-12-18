@@ -24,7 +24,14 @@ export const SECTIONS = {
 export type SectionKind = keyof typeof SECTIONS
 export const SECTION_KINDS = Object.keys(SECTIONS) as SectionKind[]
 export const isSectionKind = (value: unknown): value is SectionKind => typeof value === 'string' && Object.hasOwn(SECTIONS, value)
-/** `environment`: the id of the environment whose data the section shows; absent: the schedule's. */
+/**
+ * A section's `environment` that means the configured default environment, whatever the schedule's (the server's
+ * mail.DefaultEnvironment): so a template sent for Prod can set Prod beside the default one. It is no environment id.
+ */
+export const DEFAULT_ENV = '@default'
+/** A section's environment as stored: an id, DEFAULT_ENV, or none (empty / absent). */
+const isSectionEnv = (value: string) => value === DEFAULT_ENV || ENV_ID.test(value)
+/** `environment`: the id of the environment whose data the section shows, or DEFAULT_ENV; absent: the schedule's. */
 export type Section = { kind: SectionKind; limit?: number; view?: string; metric?: string; width?: 'half' | 'third'; environment?: string }
 
 /**
@@ -92,7 +99,8 @@ export type MailSettings = {
   enabled: boolean; from: string; allowedDomains: string[]; timezone: string; templates: MailTemplate[]; schedules: Schedule[]; environments: MailEnvironment[]
 }
 
-export const BUILTIN_TEMPLATES = ['haftalik-batch', 'haftalik-llm', 'haftalik-litellm', 'yonetim-haftalik', 'gunluk-platform', 'gunluk-batch', 'gunluk-llm', 'gunluk-maliyet-kapasite'] as const
+export const BUILTIN_TEMPLATES = ['haftalik-batch', 'haftalik-llm', 'haftalik-litellm', 'yonetim-haftalik', 'gunluk-platform', 'gunluk-batch', 'gunluk-llm', 'gunluk-maliyet-kapasite',
+  'karsilastirma-batch-litellm', 'haftalik-ekip-ozeti'] as const
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/
 export const MAX_TEMPLATES = 30
 export const MAX_SECTIONS = 20
@@ -140,7 +148,8 @@ export type TemplateBody = { title: string; period: Period; layout?: 'wide'; sec
 /**
  * The PUT body of a template, or every reason it cannot be saved (the server checks that each environment exists).
  * `defaultEnvironment`: the default environment's id (GET /api/mail marks it); a section naming it is kept as absent (the
- * schedule's), as the server keeps it, so a kind is not twice for one environment under two spellings.
+ * schedule's), as the server keeps it, so a kind is not twice for one environment under two spellings. DEFAULT_ENV is
+ * kept: it pins the default environment whatever the schedule's.
  */
 export function templatePayload(draft: { title?: unknown; period?: unknown; layout?: unknown; sections?: unknown },
   context: { defaultEnvironment?: string } = {}): { body?: TemplateBody; errors: string[] } {
@@ -164,8 +173,8 @@ export function templatePayload(draft: { title?: unknown; period?: unknown; layo
     if (item.width !== undefined && item.width !== 'half' && item.width !== 'third') { errors.push(`${SECTIONS[kind].name}: genişlik Tam, Yarım ya da Üçte bir olmalı.`); continue }
     if (item.width === 'third' && !wide) { errors.push(`${SECTIONS[kind].name}: Üçte bir yalnız Geniş düzende seçilir.`); continue }
     if (item.width !== undefined && !canBeHalf(kind)) { errors.push(`${SECTIONS[kind].name}: e-postanın yarısına sığmaz; genişliği Tam olmalı.`); continue }
-    // an environment id, or empty / absent: the schedule's
-    if (item.environment !== undefined && item.environment !== '' && (typeof item.environment !== 'string' || !ENV_ID.test(item.environment))) { errors.push(`${SECTIONS[kind].name}: ortam geçersiz.`); continue }
+    // an environment id, DEFAULT_ENV, or empty / absent: the schedule's
+    if (item.environment !== undefined && item.environment !== '' && (typeof item.environment !== 'string' || !isSectionEnv(item.environment))) { errors.push(`${SECTIONS[kind].name}: ortam geçersiz.`); continue }
     // the width and the environment, each only when set: a template stays as it was written before they existed
     const environment = item.environment && item.environment !== context.defaultEnvironment ? item.environment as string : undefined
     const width = { ...(item.width === 'half' || item.width === 'third' ? { width: item.width as 'half' | 'third' } : {}), ...(environment ? { environment } : {}) }
@@ -194,6 +203,16 @@ export function templatePayload(draft: { title?: unknown; period?: unknown; layo
     else sections.push({ kind, limit, ...view, ...width })
   }
   return errors.length ? { errors } : { body: { title, period: draft.period as Period, ...(wide ? { layout: 'wide' as const } : {}), sections }, errors }
+}
+
+/**
+ * The place (from 1) of the first section whose kind, metric aside, is in `sections` already for the environment both
+ * resolve to (its own; DEFAULT_ENV: `defaultEnvironment`; none: `scheduleEnvironment`), 0 when none: the server refuses
+ * to save such a schedule ("Şablonda aynı bölüm aynı ortam için iki kez var.").
+ */
+export function repeatedKind(sections: readonly Section[], scheduleEnvironment: string, defaultEnvironment: string): number {
+  const of = (s: Section) => (!s.environment ? scheduleEnvironment : s.environment === DEFAULT_ENV ? defaultEnvironment : s.environment)
+  return sections.findIndex((s, i) => s.kind !== 'metric' && sections.slice(0, i).some((o) => o.kind === s.kind && of(o) === of(s))) + 1
 }
 
 export type ScheduleBody = Pick<Schedule, 'template' | 'frequency' | 'weekday' | 'time' | 'recipients' | 'enabled' | 'subject' | 'environment'>
@@ -254,11 +273,11 @@ const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item):
  * dropped (it would index VIEWS or METRICS with a key such as "__proto__");
  * a metric block without a known metric and view is dropped whole; a width
  * other than half (or third in a wide template), or one on a kind that cannot
- * be narrow, is dropped; so is an environment that is not an id.
+ * be narrow, is dropped; so is an environment that is neither an id nor DEFAULT_ENV.
  */
 function readSection(s: Record<string, unknown> & { kind: SectionKind }, wide: boolean): Section[] {
   const width = (s.width === 'half' || (wide && s.width === 'third')) && canBeHalf(s.kind) ? { width: s.width as 'half' | 'third' } : {}
-  const limit = { ...(typeof s.limit === 'number' ? { limit: s.limit } : {}), ...width, ...(ENV_ID.test(text(s.environment)) ? { environment: text(s.environment) } : {}) }
+  const limit = { ...(typeof s.limit === 'number' ? { limit: s.limit } : {}), ...width, ...(isSectionEnv(text(s.environment)) ? { environment: text(s.environment) } : {}) }
   if (s.kind === 'metric') {
     const { metric, view } = s
     return typeof metric === 'string' && Object.hasOwn(METRICS, metric) && typeof view === 'string' && Object.hasOwn(METRIC_VIEWS, view)

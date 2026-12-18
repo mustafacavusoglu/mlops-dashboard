@@ -320,7 +320,7 @@ Demo sunucusu (`npm run dev`) bağlantıları bellekte tutar, açılışta üç 
 
 **Şimdi gönder**, alıcı sayısını gösteren bir onaydan sonra gönderimi hemen yapar; sunucu bir gönderimi dakikada en çok bir kez gönderir.
 
-Demo sunucusu (`npm run dev`) şablon ve gönderimleri bellekte tutar; açılışta üç hazır şablon, bir özel şablon (Aylık yönetim özeti) ve iki gönderim (pazartesi 09:00 batch, her gün 08:30 LiteLLM) koyar. **Şimdi gönder** e-posta göndermez, yalnız son gönderim zamanını yazar. Hazır şablonların önizlemesi `internal/mail/testdata/<id>.html` dosyalarından gelir; özel şablonunki, Go kuruluysa `go run ./cmd/mailpreview` ile sunucunun kendi kodu ve aynı örnek verilerle üretilir (en çok 10 saniye; olmazsa bölüm adlarını sayan bir yer tutucu gösterilir). `DEMO_MAIL=off` sayfayı kapatır.
+Demo sunucusu (`npm run dev`) şablon ve gönderimleri bellekte tutar; açılışta on hazır şablon, bir özel şablon (Aylık yönetim özeti) ve iki gönderim (pazartesi 09:00 batch, her gün 08:30 LiteLLM) koyar. **Şimdi gönder** e-posta göndermez, yalnız son gönderim zamanını yazar. Hazır şablonların önizlemesi `internal/mail/testdata/<id>.html` dosyalarından gelir; özel şablonunki, Go kuruluysa `go run ./cmd/mailpreview` ile sunucunun kendi kodu ve aynı örnek verilerle üretilir (en çok 10 saniye; olmazsa bölüm adlarını sayan bir yer tutucu gösterilir). `DEMO_MAIL=off` sayfayı kapatır.
 
 ## Kart Kataloğu
 

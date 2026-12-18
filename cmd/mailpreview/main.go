@@ -11,9 +11,11 @@
 // (sections may be "width": "half" or, with "layout": "wide", "third", and
 // name an "environment").
 // The sample has two environments (mail.SampleSources): "prod2", "Prod2 (UAT)",
-// the schedule's, and "prod", "Prod", with other figures; a section naming
-// another id shows no data, as the server shows none of an environment it
-// does not list.
+// the default and the schedule's, and "prod", "Prod", with other figures; a
+// section naming another id shows no data, as the server shows none of an
+// environment it does not list. A template with a section on "@default" (the
+// default environment) is drawn as scheduled on "prod" (mail.SampleSourcesFor),
+// so it shows Prod beside Prod2 (UAT).
 // Output: the mail's HTML on stdout, exit 0. Invalid input: a message on
 // stderr, exit 2; a rendering failure: exit 1.
 package main
@@ -40,7 +42,7 @@ func run(in io.Reader, out, errs io.Writer) int {
 		return 2
 	}
 	// as many days as the template covers
-	msg, err := mail.RenderSources(t, mail.SampleSources(mail.Periods[t.Period]), "", mail.SampleTime())
+	msg, err := mail.RenderSources(t, mail.SampleSourcesFor(t), "", mail.SampleTime())
 	if err == nil {
 		_, err = out.Write(msg.HTML)
 	}

@@ -93,7 +93,7 @@ func (s *Store) deliver(ctx context.Context, id string, sc mail.Schedule, now ti
 	}
 	var msg mail.Message
 	if err == nil {
-		msg, err = s.mail.Compose(t, s.scheduleEnv(sc), sc.Subject, now, s.envName)
+		msg, err = s.mail.Compose(t, s.sectionEnvs(sc), sc.Subject, now, s.envName)
 	}
 	if err == nil {
 		err = s.mail.Send(ctx, sc.Recipients, msg)

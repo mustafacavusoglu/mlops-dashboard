@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { manyEnvironments, useEnvironment } from '../lib/useEnvironments'
 import {
-  canBeHalf, DEFAULT_LIMIT, isAverageMetric, isBuiltin, isModelView, LAYOUTS, LIMIT_MAX, METRIC_VIEWS, METRICS, newId, PERIODS, SECTION_KINDS, SECTION_VIEWS, sectionName,
+  canBeHalf, DEFAULT_ENV, DEFAULT_LIMIT, isAverageMetric, isBuiltin, isModelView, LAYOUTS, LIMIT_MAX, METRIC_VIEWS, METRICS, newId, PERIODS, SECTION_KINDS, SECTION_VIEWS, sectionName,
   SECTIONS, templatePayload, TITLE_MAX, VIEWS, WIDTHS, widthsOf, type Layout, type MailEnvironment, type MailTemplate, type MetricKey, type MetricView, type Period, type Section,
 } from './mail'
 import { mailApi, previewUrl } from './useMail'
@@ -40,17 +40,25 @@ function WidthPick({ section, layout, onChange }: { section: Section; layout: La
   </label>
 }
 
+/** "Varsayılan ortam (Prod2 (UAT))": what DEFAULT_ENV stands for. */
+const defaultEnvName = (environments: MailEnvironment[]) => {
+  const fallback = environments.find((env) => env.default)
+  return fallback ? `Varsayılan ortam (${fallback.name})` : 'Varsayılan ortam'
+}
+
 /**
- * "Ortam" of a section: the schedule's (absent), or a named one; an editors-only one is for the preview only. The default
- * environment is not offered on its own: a section naming it is kept as the schedule's (templatePayload, the server).
+ * "Ortam" of a section: the schedule's (absent), the default one whatever the schedule's (DEFAULT_ENV, "@default"), or a
+ * named one; an editors-only one is for the preview only. The default environment's own id is not offered: a section
+ * naming it is kept as the schedule's (templatePayload, the server); DEFAULT_ENV pins it instead.
  */
 function EnvironmentPick({ section, environments, onChange }: { section: Section; environments: MailEnvironment[]; onChange: (next: Section) => void }) {
-  const lost = section.environment && !environments.some((env) => env.id === section.environment) ? section.environment : ''
+  const lost = section.environment && section.environment !== DEFAULT_ENV && !environments.some((env) => env.id === section.environment) ? section.environment : ''
   const fallback = environments.find((env) => env.default)
   return <label className="mail-limit">Ortam
     <select className="select" value={section.environment === fallback?.id ? '' : section.environment ?? ''} title="Yalnız editörlere açık ortamlar gönderilemez; yalnız önizlemede seçilebilir"
       onChange={(e) => { const { environment: _old, ...rest } = section; onChange(e.target.value ? { ...rest, environment: e.target.value } : rest) }}>
       <option value="">{fallback ? `Gönderimin ortamı (varsayılan: ${fallback.name})` : 'Gönderimin ortamı'}</option>
+      <option value={DEFAULT_ENV}>{defaultEnvName(environments)}</option>
       {environments.filter((env) => !env.default).map((env) => <option key={env.id} value={env.id} disabled={env.editorsOnly && section.environment !== env.id}>{env.name}{env.editorsOnly ? ' (yalnız editörler; gönderilemez)' : ''}</option>)}
       {lost ? <option value={lost}>{lost} (bulunamadı)</option> : null}
     </select>
@@ -121,7 +129,7 @@ export function TemplateDialog({ template, taken, usedBy, environments, onCopy, 
   const unused = SECTION_KINDS.filter((kind) => kind !== 'metric' && !sections.some((s) => s.kind === kind && (!s.environment || s.environment === defaultEnvironment)))
   // the select shows with several environments, or when a section names one (perhaps one no longer listed)
   const pickEnvironment = environments.length > 1 || sections.some((s) => s.environment)
-  const envName = (id: string) => environments.find((env) => env.id === id)?.name ?? id
+  const envName = (id: string) => (id === DEFAULT_ENV ? defaultEnvName(environments) : environments.find((env) => env.id === id)?.name ?? id)
   // back to the standard layout: a third becomes a half
   const changeLayout = (next: Layout) => {
     setLayout(next); setDirty(true); setSaved(false)

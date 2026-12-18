@@ -27,18 +27,24 @@ var errKindTwice = errors.New("a kind is in the mail twice for one environment")
 // scheduleEnv is the environment sc sends: its own, else the default one.
 func (s *Store) scheduleEnv(sc mail.Schedule) string { return cmp.Or(sc.Environment, s.defaultEnv) }
 
+// sectionEnvs resolve the sections of sc's mail: none named, the schedule's
+// environment; mail.DefaultEnvironment, the default one.
+func (s *Store) sectionEnvs(sc mail.Schedule) mail.EnvIDs {
+	return mail.EnvIDs{Schedule: s.scheduleEnv(sc), Default: s.defaultEnv}
+}
+
 // sendable is nil when every environment sc's mail of template t carries may
 // leave the app (shareable), the schedule's own and its sections', else
 // errNoEnv: a viewer's data never comes from an environment for editors only;
 // and when no kind (metric aside) is in it twice for one environment, each
-// section resolved (its own, else the schedule's, else the default), else
-// errKindTwice.
+// section resolved (its own; "@default", the default; none, the schedule's,
+// else the default), else errKindTwice.
 func (s *Store) sendable(t mail.Template, sc mail.Schedule) error {
-	env := s.scheduleEnv(sc)
+	ids := s.sectionEnvs(sc)
 	switch {
-	case !s.shareable(env) || slices.ContainsFunc(t.Environments(env), func(id string) bool { return !s.shareable(id) }):
+	case !s.shareable(ids.Schedule) || slices.ContainsFunc(t.Environments(ids), func(id string) bool { return !s.shareable(id) }):
 		return errNoEnv
-	case t.RepeatedKind(env) != 0:
+	case t.RepeatedKind(ids) != 0:
 		return errKindTwice
 	}
 	return nil

@@ -81,17 +81,17 @@ type Service struct {
 	Send     func(ctx context.Context, to []string, msg Message) error
 }
 
-// Compose renders t as of now: each section with its own environment's data,
-// or env's (the schedule's), each environment collected once; name names an
+// Compose renders t as of now: each section with its environment's data
+// (env.Of), each environment collected once; name names an
 // environment in the titles when the mail shows more than one. The caller
 // has checked that every one of them may be sent. Subject "" takes the default.
-func (m *Service) Compose(t Template, env, subject string, now time.Time, name func(id string) string) (Message, error) {
+func (m *Service) Compose(t Template, env EnvIDs, subject string, now time.Time, name func(id string) string) (Message, error) {
 	return m.compose(m.Collect, t, env, subject, now, name)
 }
 
 // ComposePreview is Compose with the data of Preview: for an editor's
 // preview, never for a mail that is sent.
-func (m *Service) ComposePreview(t Template, env string, now time.Time, name func(id string) string) (Message, error) {
+func (m *Service) ComposePreview(t Template, env EnvIDs, now time.Time, name func(id string) string) (Message, error) {
 	collect := m.Preview
 	if collect == nil {
 		collect = m.Collect
@@ -99,8 +99,8 @@ func (m *Service) ComposePreview(t Template, env string, now time.Time, name fun
 	return m.compose(collect, t, env, "", now, name)
 }
 
-func (m *Service) compose(collect func(string, int, time.Time) Data, t Template, env, subject string, now time.Time, name func(id string) string) (Message, error) {
-	src := Sources{Default: env, Envs: map[string]Source{}}
+func (m *Service) compose(collect func(string, int, time.Time) Data, t Template, env EnvIDs, subject string, now time.Time, name func(id string) string) (Message, error) {
+	src := Sources{Default: env.Schedule, Local: env.Default, Envs: map[string]Source{}}
 	for _, id := range t.Environments(env) {
 		src.Envs[id] = Source{Name: name(id), Data: collect(id, Periods[t.Period], now)}
 	}

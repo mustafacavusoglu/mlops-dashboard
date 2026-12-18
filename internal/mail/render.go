@@ -190,7 +190,7 @@ func Render(t Template, d Data, subject string, generated time.Time) (Message, e
 // RenderSources builds the mail of template t, each section with the data of
 // its environment; subject "" takes the default.
 func RenderSources(t Template, src Sources, subject string, generated time.Time) (Message, error) {
-	envs := t.Environments(src.Default)
+	envs := t.Environments(src.ids())
 	// the dates of the schedule's environment, else the first one shown: all cover the same days
 	head, ok := src.Envs[src.Default]
 	if !ok && len(envs) > 0 {
@@ -240,9 +240,10 @@ func RenderSources(t Template, src Sources, subject string, generated time.Time)
 // (fail closed: never another environment's), only w's days.
 func blocksOf(t Template, src Sources, w report.Window) []block {
 	topics := topicsOf(t.Sections)
+	ids := src.ids()
 	var blocks []block
 	for _, s := range t.Sections {
-		env := cmp.Or(s.Environment, src.Default)
+		env := ids.Of(s)
 		d, ok := src.Envs[env]
 		if !ok {
 			d.Data = Data{Window: report.Window{From: w.From, To: w.To}}
@@ -306,8 +307,12 @@ type Source struct {
 }
 
 // Sources are the environments a mail shows, by id; Default is the one of the
-// sections that name none (the schedule's).
+// sections that name none (the schedule's), Local the configured default
+// environment, of the sections that name DefaultEnvironment.
 type Sources struct {
 	Default string
+	Local   string
 	Envs    map[string]Source
 }
+
+func (s Sources) ids() EnvIDs { return EnvIDs{Schedule: s.Default, Default: s.Local} }
