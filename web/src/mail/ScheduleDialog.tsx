@@ -21,9 +21,19 @@ export function ScheduleDialog({ schedule, settings, onDone, onClose }: {
   const [environment, setEnvironment] = useState(schedule?.environment && schedule.environment !== defaultEnv?.id ? schedule.environment : '')
   const lostEnv = environment && !environments.some((env) => env.id === environment) ? environment : ''
   const [template, setTemplate] = useState(schedule?.template ?? templates[0]?.id ?? '')
-  const [frequency, setFrequency] = useState<Frequency>(schedule?.frequency ?? 'weekly')
-  const [weekday, setWeekday] = useState(schedule?.weekday ?? 1)
-  const [time, setTime] = useState(schedule?.time ?? '09:00')
+  // a new schedule starts with its built-in's suggestion; an existing one keeps its own values
+  const suggest = schedule ? undefined : templates.find((t) => t.id === template)?.suggest
+  const [frequency, setFrequency] = useState<Frequency>(schedule?.frequency ?? suggest?.frequency ?? 'weekly')
+  const [weekday, setWeekday] = useState(schedule?.weekday ?? suggest?.weekday ?? 1)
+  const [time, setTime] = useState(schedule?.time ?? suggest?.time ?? '09:00')
+  const pick = (id: string) => {
+    setTemplate(id)
+    const next = schedule ? undefined : templates.find((t) => t.id === id)?.suggest
+    if (!next) return
+    setFrequency(next.frequency)
+    if (next.weekday) setWeekday(next.weekday)
+    setTime(next.time)
+  }
   const [recipients, setRecipients] = useState<string[]>(schedule?.recipients ?? [])
   const [typed, setTyped] = useState('')
   const [subject, setSubject] = useState(schedule?.subject ?? '')
@@ -62,7 +72,7 @@ export function ScheduleDialog({ schedule, settings, onDone, onClose }: {
     </header>
     <div className="screen-form plain">
       <label className="wide">Şablon
-        <select className="select" value={template} onChange={(e) => setTemplate(e.target.value)}>
+        <select className="select" value={template} onChange={(e) => pick(e.target.value)}>
           {templates.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
         </select>
       </label>

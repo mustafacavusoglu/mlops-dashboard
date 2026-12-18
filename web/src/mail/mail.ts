@@ -76,7 +76,10 @@ export const isPeriod = (value: unknown): value is Period => typeof value === 's
 export const WEEKDAYS = ['pazartesi', 'salı', 'çarşamba', 'perşembe', 'cuma', 'cumartesi', 'pazar'] as const
 export type Frequency = 'daily' | 'weekly'
 
-export type MailTemplate = { id: string; title: string; period: Period; layout?: 'wide'; sections: Section[]; builtin?: boolean }
+/** A built-in's suggested schedule: a new schedule of it starts with these (GET /api/mail, built-ins only). */
+export type Suggest = { frequency: Frequency; weekday?: number; time: string }
+/** `description` and `suggest`: a built-in's one-line purpose and suggested schedule; a custom template has neither. */
+export type MailTemplate = { id: string; title: string; period: Period; layout?: 'wide'; sections: Section[]; builtin?: boolean; description?: string; suggest?: Suggest }
 export type Schedule = {
   id: string; template: string; frequency: Frequency; weekday?: number; time: string; recipients: string[]; enabled: boolean
   subject?: string; lastSent?: string; lastError?: string
@@ -89,7 +92,7 @@ export type MailSettings = {
   enabled: boolean; from: string; allowedDomains: string[]; timezone: string; templates: MailTemplate[]; schedules: Schedule[]; environments: MailEnvironment[]
 }
 
-export const BUILTIN_TEMPLATES = ['haftalik-batch', 'haftalik-llm', 'haftalik-litellm'] as const
+export const BUILTIN_TEMPLATES = ['haftalik-batch', 'haftalik-llm', 'haftalik-litellm', 'yonetim-haftalik', 'gunluk-platform', 'gunluk-batch', 'gunluk-llm', 'gunluk-maliyet-kapasite'] as const
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/
 export const MAX_TEMPLATES = 30
 export const MAX_SECTIONS = 20
@@ -235,6 +238,15 @@ export function schedulePayload(draft: { template?: unknown; frequency?: unknown
 }
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
+
+/** A built-in's suggestion, read defensively: dropped unless the schedule rules accept it. */
+function readSuggest(value: unknown): { suggest?: Suggest } {
+  const s = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  const weekly = s.frequency === 'weekly'
+  if ((s.frequency !== 'daily' && !weekly) || !TIME_PATTERN.test(text(s.time))) return {}
+  if (weekly && !(Number.isInteger(s.weekday) && (s.weekday as number) >= 1 && (s.weekday as number) <= 7)) return {}
+  return { suggest: { frequency: s.frequency as Frequency, ...(weekly ? { weekday: s.weekday as number } : {}), time: text(s.time) } }
+}
 const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
 
 /**
@@ -266,7 +278,7 @@ export function readMail(data: unknown): MailSettings {
       id: t.id as string, title: text(t.title) || (t.id as string), period: isPeriod(t.period) ? t.period : '7d', ...(t.layout === 'wide' ? { layout: 'wide' as const } : {}),
       sections: (Array.isArray(t.sections) ? t.sections : []).filter((s) => isSectionKind(s?.kind))
         .flatMap((s) => readSection(s, t.layout === 'wide')),
-      ...(t.builtin === true ? { builtin: true } : {}),
+      ...(t.builtin === true ? { builtin: true, ...(text(t.description) ? { description: text(t.description).slice(0, 120) } : {}), ...readSuggest(t.suggest) } : {}),
     })),
     schedules: list(raw.schedules).map((s) => ({
       id: s.id as string, template: text(s.template), frequency: s.frequency === 'weekly' ? 'weekly' : 'daily',

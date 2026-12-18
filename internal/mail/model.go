@@ -105,6 +105,10 @@ type Template struct {
 	Layout   string    `json:"layout,omitempty"`
 	Sections []Section `json:"sections"`
 	Builtin  bool      `json:"builtin,omitempty"` // answers only
+	// Description and Suggest: a built-in's purpose and suggested schedule,
+	// in answers only (builtins.go); a stored template carries neither.
+	Description string   `json:"description,omitempty"`
+	Suggest     *Suggest `json:"suggest,omitempty"`
 }
 
 // Schedule sends a template to recipients daily or weekly at a local time.
@@ -133,21 +137,6 @@ type Book struct {
 	Templates map[string]Template `json:"templates"`
 	Schedules map[string]Schedule `json:"schedules"`
 }
-
-// Builtins are the ready-made templates; their ids cannot be saved or deleted.
-var Builtins = map[string]Template{
-	"haftalik-batch": {Title: "Haftalık Batch Raporu", Period: "7d", Sections: []Section{
-		{Kind: "summary"}, {Kind: "batch-daily", Width: Half}, {Kind: "highlights", Width: Half}, {Kind: "batch-models", Limit: 8, Width: Half},
-		{Kind: "batch-health", Limit: 5, Width: Half}, {Kind: "inventory"}}},
-	"haftalik-llm": {Title: "Haftalık LLM Raporu", Period: "7d", Sections: []Section{
-		{Kind: "summary"}, {Kind: "llm-daily", Width: Half}, {Kind: "highlights", Width: Half}, {Kind: "llm-models", Limit: 6, Width: Half},
-		{Kind: "llm-latency", Limit: 6, Width: Half}, {Kind: "gpu"}}},
-	"haftalik-litellm": {Title: "Haftalık LiteLLM Raporu", Period: "7d", Sections: []Section{
-		{Kind: "summary"}, {Kind: "litellm-spend", Limit: 8}, {Kind: "highlights", Width: Half}, {Kind: "llm-models", Limit: 6, Width: Half}}},
-}
-
-// BuiltinIDs lists the built-ins in a fixed order.
-var BuiltinIDs = []string{"haftalik-batch", "haftalik-llm", "haftalik-litellm"}
 
 // Text accepts printable text of min to max characters: no control or
 // format characters, so no CR or LF can reach a header or a log line.
@@ -343,8 +332,8 @@ func (b Book) Check() error {
 		if !ID.MatchString(id) || Builtins[id].Title != "" {
 			return fmt.Errorf("template id %.50q is not allowed", id)
 		}
-		if t.ID != "" || t.Builtin {
-			return fmt.Errorf("template %s: id and builtin are not stored", id)
+		if t.ID != "" || t.Builtin || t.Description != "" || t.Suggest != nil {
+			return fmt.Errorf("template %s: id, builtin, description and suggest are not stored", id)
 		}
 		if err := CheckTemplate(t); err != nil {
 			return fmt.Errorf("template %s: %w", id, err)

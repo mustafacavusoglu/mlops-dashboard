@@ -15,13 +15,31 @@ import { jsonReply, readBody } from './http.ts'
 const DAY = 86_400_000
 const mailOn = process.env.DEMO_MAIL !== 'off'
 const MAIL_DOMAINS = ['sirket.example']
-const MAIL_BUILTINS: MailTemplate[] = [ // as internal/mail's Builtins
+const MONDAY = { frequency: 'weekly' as const, weekday: 1, time: '09:00' }
+const MORNING = { frequency: 'daily' as const, time: '08:30' }
+const total = (metric: string) => ({ kind: 'metric' as const, metric, view: 'total' })
+const MAIL_BUILTINS: MailTemplate[] = [ // as internal/mail's Builtins (builtins.go)
   { id: 'haftalik-batch', title: 'Haftalık Batch Raporu', period: '7d', sections: [{ kind: 'summary' }, { kind: 'batch-daily', width: 'half' }, { kind: 'highlights', width: 'half' },
-    { kind: 'batch-models', limit: 8, width: 'half' }, { kind: 'batch-health', limit: 5, width: 'half' }, { kind: 'inventory' }] },
+    { kind: 'batch-models', limit: 8, width: 'half' }, { kind: 'batch-health', limit: 5, width: 'half' }, { kind: 'inventory' }],
+  description: 'Batch ekibi için haftalık satır, iş ve başarı özeti.', suggest: MONDAY },
   { id: 'haftalik-llm', title: 'Haftalık LLM Raporu', period: '7d', sections: [{ kind: 'summary' }, { kind: 'llm-daily', width: 'half' }, { kind: 'highlights', width: 'half' },
-    { kind: 'llm-models', limit: 6, width: 'half' }, { kind: 'llm-latency', limit: 6, width: 'half' }, { kind: 'gpu' }] },
+    { kind: 'llm-models', limit: 6, width: 'half' }, { kind: 'llm-latency', limit: 6, width: 'half' }, { kind: 'gpu' }],
+  description: 'Haftalık LLM kullanımı, yanıt süreleri ve GPU.', suggest: MONDAY },
   { id: 'haftalik-litellm', title: 'Haftalık LiteLLM Raporu', period: '7d', sections: [{ kind: 'summary' }, { kind: 'litellm-spend', limit: 8 }, { kind: 'highlights', width: 'half' },
-    { kind: 'llm-models', limit: 6, width: 'half' }] },
+    { kind: 'llm-models', limit: 6, width: 'half' }],
+  description: 'Haftalık LiteLLM harcaması ve model grupları.', suggest: MONDAY },
+  { id: 'yonetim-haftalik', title: 'Haftalık Yönetim Özeti', period: '7d', sections: [total('spend'), total('requests'), total('rows'), { kind: 'litellm-spend', limit: 6 }, { kind: 'inventory' }],
+    description: 'Yöneticiler için harcama ve üretim özeti; her cuma, ortam: Prod.', suggest: { frequency: 'weekly', weekday: 5, time: '17:30' } },
+  { id: 'gunluk-platform', title: 'Günlük Platform Durumu', period: '1d', sections: [total('rows'), total('requests'), { kind: 'problems', width: 'half' }, { kind: 'inventory', width: 'half' },
+    { kind: 'batch-health', limit: 5, width: 'half' }, { kind: 'gpu', width: 'half' }],
+  description: 'MLOps ekibi için her sabah: sorunlar, envanter, batch ve GPU.', suggest: MORNING },
+  { id: 'gunluk-batch', title: 'Günlük Batch Raporu', period: '1d', sections: [total('rows'), { kind: 'batch-health', limit: 8, width: 'half' }, { kind: 'batch-models', limit: 5, width: 'half' }],
+    description: 'MLOps ekibi için her sabah: dünkü satırlar, işler ve başarısız çalışmalar.', suggest: MORNING },
+  { id: 'gunluk-llm', title: 'Günlük LLM (vLLM) Raporu', period: '1d', sections: [total('requests'), total('tokens'), { kind: 'llm-models', limit: 6, width: 'half' }, { kind: 'llm-latency', limit: 6, width: 'half' }],
+    description: 'MLOps ekibi için her sabah: dünkü istekler, modeller ve yanıt süreleri.', suggest: MORNING },
+  { id: 'gunluk-maliyet-kapasite', title: 'Günlük Maliyet Ve Kapasite', period: '1d', sections: [total('spend'), total('gatewayRequests'),
+    { kind: 'metric', metric: 'spend', view: 'models', limit: 6, width: 'half' }, { kind: 'gpu', width: 'half' }],
+  description: 'MLOps ekibi için her sabah: dünkü harcama ve GPU kapasitesi.', suggest: MORNING },
 ]
 /** The demo's custom templates and schedules by id, in memory, as pages.json holds them. */
 const mailTemplates: Record<string, TemplateBody> = {
@@ -146,7 +164,7 @@ export function mountMail(server: { middlewares: Connect.Server }, viewer: boole
         if (Object.values(mailSchedules).some((s) => s.template === id) && !sendable(template)) {
           return reply(409, { error: 'Şablonu kullanan bir gönderim var; gönderimler yalnız editörlere açık ya da bulunmayan bir ortamın verisini gönderemez.' })
         }
-        if (!Object.hasOwn(mailTemplates, id) && Object.keys(mailTemplates).length + MAIL_BUILTINS.length >= MAX_TEMPLATES) return reply(409, { error: `En çok ${MAX_TEMPLATES} şablon olabilir.` })
+        if (!Object.hasOwn(mailTemplates, id) && Object.keys(mailTemplates).length >= MAX_TEMPLATES) return reply(409, { error: `En çok ${MAX_TEMPLATES} şablon olabilir.` })
         mailTemplates[id] = template
         return reply(204)
       }

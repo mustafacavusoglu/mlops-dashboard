@@ -14,15 +14,53 @@ func schedule() Schedule {
 	return Schedule{Template: "haftalik-batch", Frequency: "weekly", Weekday: 1, Time: "09:00", Recipients: []string{"ayse@sirket.example"}, Enabled: true}
 }
 
+// Every built-in is valid, has a purpose and a suggested schedule the
+// schedule rules accept; a daily one shows no day chart (one column).
 func TestBuiltinsAreValid(t *testing.T) {
+	if len(BuiltinIDs) != len(Builtins) {
+		t.Fatalf("%d ids, %d built-ins", len(BuiltinIDs), len(Builtins))
+	}
 	for _, id := range BuiltinIDs {
 		tpl, ok := Book{}.Lookup(id)
-		if !ok || !tpl.Builtin || tpl.Period != "7d" {
+		if !ok || !tpl.Builtin || tpl.Description == "" || tpl.Suggest == nil || !Text(tpl.Description, 1, 80) {
 			t.Fatalf("%s: %+v", id, tpl)
 		}
-		tpl.ID, tpl.Builtin = "", false
+		s := tpl.Suggest
+		if err := CheckSchedule(Schedule{Template: id, Frequency: s.Frequency, Weekday: s.Weekday, Time: s.Time, Recipients: []string{"a@sirket.example"}}, nil); err != nil {
+			t.Errorf("%s: suggestion %v", id, err)
+		}
+		tpl.ID, tpl.Builtin, tpl.Description, tpl.Suggest = "", false, "", nil
 		if err := CheckTemplate(tpl); err != nil {
 			t.Errorf("%s: %v", id, err)
+		}
+		for _, sec := range tpl.Sections {
+			if tpl.Period == "1d" && (sec.View == "daily" || sec.Kind == "batch-daily" || sec.Kind == "llm-daily" || sec.Kind == "litellm-spend" || sec.Kind == "summary") {
+				t.Errorf("%s: %+v in a mail of one day", id, sec)
+			}
+		}
+	}
+	if s := Builtins["yonetim-haftalik"].Suggest; s.Frequency != "weekly" || s.Weekday != 5 || s.Time != "17:30" {
+		t.Errorf("managers' suggestion %+v", s)
+	}
+}
+
+// A stored template on an id 0.0.54 made a built-in's moves to a free id with
+// its schedules; a stored description or suggestion is refused.
+func TestUnshadow(t *testing.T) {
+	mine := Template{Title: "Benim", Period: "1d", Sections: []Section{{Kind: "summary"}}}
+	b := Book{Templates: map[string]Template{"gunluk-batch": mine, "gunluk-batch-ozel": mine, "benim": mine},
+		Schedules: map[string]Schedule{"x": {Template: "gunluk-batch"}, "y": {Template: "benim"}}}
+	moved := b.Unshadow()
+	if len(moved) != 1 || b.Templates["gunluk-batch-ozel-2"].Title != "Benim" || len(b.Templates) != 3 ||
+		b.Schedules["x"].Template != "gunluk-batch-ozel-2" || b.Schedules["y"].Template != "benim" {
+		t.Errorf("moved %v, book %+v", moved, b)
+	}
+	if b.Unshadow() != nil {
+		t.Error("moved twice")
+	}
+	for _, tpl := range []Template{{Title: "a", Period: "7d", Sections: mine.Sections, Description: "x"}, {Title: "a", Period: "7d", Sections: mine.Sections, Suggest: everyMorning}} {
+		if (Book{Templates: map[string]Template{"benim": tpl}}).Check() == nil {
+			t.Errorf("stored %+v accepted", tpl)
 		}
 	}
 }

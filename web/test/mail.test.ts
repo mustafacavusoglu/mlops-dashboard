@@ -139,6 +139,14 @@ assert.deepEqual(wideRead.templates, [
   { id: 'dar', title: 'D', period: '7d', sections: [{ kind: 'gpu' }] },
 ])
 assert.deepEqual(wideRead.environments, [{ id: 'prod2', name: 'Prod2 (UAT)', default: true, editorsOnly: false }, { id: 'sandbox', name: 'Sandbox', default: false, editorsOnly: true }])
+// a built-in's purpose and suggestion (0.0.54) are read for built-ins only, a suggestion only when the schedule rules accept it
+const suggested = readMail({ templates: [
+  { id: 'yonetim-haftalik', title: 'Y', period: '7d', builtin: true, sections: [], description: 'Yöneticiler için', suggest: { frequency: 'weekly', weekday: 5, time: '17:30', x: 1 } },
+  { id: 'gunluk-llm', title: 'L', period: '1d', builtin: true, sections: [], suggest: { frequency: 'daily', weekday: 3, time: '08:30' } },
+  { id: 'bozuk', title: 'B', period: '1d', builtin: true, sections: [], description: 3, suggest: { frequency: 'weekly', weekday: 8, time: '08:30' } },
+  { id: 'ozel', title: 'O', period: '1d', sections: [], description: 'x', suggest: { frequency: 'daily', time: '08:30' } }] }).templates
+assert.deepEqual(suggested.map((t) => [t.description, t.suggest]), [['Yöneticiler için', { frequency: 'weekly', weekday: 5, time: '17:30' }],
+  [undefined, { frequency: 'daily', time: '08:30' }], [undefined, undefined], [undefined, undefined]])
 assert.deepEqual(readMail({}).environments, [])
 assert.equal(readMail({ enabled: 'true' }).enabled, false)
 assert.equal(readMail(null).templates.length, 0)
@@ -158,4 +166,6 @@ assert.match(source('../src/mail/useMail.ts'), /apiRequest\('POST', `\$\{path\('
 assert.deepEqual(templatePayload({ title: 'x', period: '7d', sections: [{ kind: 'gpu', environment: 'prod2' }, { kind: 'summary', environment: 'prod' }] }, { defaultEnvironment: 'prod2' }).body?.sections,
   [{ kind: 'gpu' }, { kind: 'summary', environment: 'prod' }])
 assert.match(source('../src/mail/TemplateDialog.tsx'), /templatePayload\(\{ title, period, layout, sections \}, \{ defaultEnvironment \}\)/, 'the dialog checks with the default environment')
+assert.match(source('../src/mail/ScheduleDialog.tsx'), /const suggest = schedule \? undefined :/, 'only a new schedule takes the suggestion')
+assert.match(source('../src/mail/ScheduleDialog.tsx'), /const next = schedule \? undefined :/, 'picking a template never changes an existing schedule')
 console.log('mail ok')

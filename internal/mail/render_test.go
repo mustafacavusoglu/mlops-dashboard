@@ -56,7 +56,7 @@ func TestGoldenSamples(t *testing.T) {
 	book := Book{Templates: map[string]Template{"ornek-metrik": metricSample, "ornek-genis": wideSample}}
 	for _, id := range append(slices.Clone(BuiltinIDs), "ornek-metrik", "ornek-genis") {
 		tpl, _ := book.Lookup(id)
-		msg, err := Render(tpl, Sample(7), "", SampleTime())
+		msg, err := Render(tpl, Sample(Periods[tpl.Period]), "", SampleTime()) // a day for the daily built-ins
 		if id == "ornek-genis" {
 			msg, err = RenderSources(tpl, SampleSources(7), "", SampleTime())
 		}

@@ -27,7 +27,7 @@ export function MailPage({ mail }: { mail: Mail }) {
   const { templates, schedules } = settings
   const titleOf = (id: string) => templates.find((t) => t.id === id)?.title ?? `${id} (bulunamadı)`
   const users = (id: string) => schedules.filter((s) => s.template === id).length
-  const copy = (t: MailTemplate) => setTemplate({ ...t, id: '', builtin: undefined, title: `${t.title} (kopya)` })
+  const copy = (t: MailTemplate) => setTemplate({ ...t, id: '', builtin: undefined, description: undefined, suggest: undefined, title: `${t.title} (kopya)` })
   const done = (text: string, failed?: string) => { setMessage(failed ? '' : text); setFailure(failed ?? ''); void reload() }
 
   const removeTemplate = async (t: MailTemplate) => {
@@ -49,7 +49,10 @@ export function MailPage({ mail }: { mail: Mail }) {
 
   const templateColumns: Column<MailTemplate>[] = [
     { key: 'title', header: 'Şablon', sortValue: (t) => t.title,
-      render: (t) => <button type="button" className="text-button link-cell" onClick={() => setTemplate(t)}>{t.title}</button> },
+      render: (t) => <div className="mail-list-text">
+        <button type="button" className="text-button link-cell" onClick={() => setTemplate(t)}>{t.title}</button>
+        {t.description ? <small className="muted">{t.description}</small> : null}
+      </div> },
     { key: 'kind', header: 'Tür', sortValue: (t) => (isBuiltin(t) ? 0 : 1), render: (t) => (isBuiltin(t) ? 'Hazır' : 'Özel') },
     { key: 'period', header: 'Dönem', render: (t) => PERIODS[t.period] },
     { key: 'sections', header: 'Bölüm', sortValue: (t) => t.sections.length, render: (t) => t.sections.length },

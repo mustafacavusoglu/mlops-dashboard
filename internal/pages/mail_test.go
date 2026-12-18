@@ -243,10 +243,10 @@ func TestMailStoreRoundTrip(t *testing.T) {
 	put("/api/mail/templates/Bad_ID", goodTemplate, http.StatusNotFound)
 
 	got := getMail(t, Open(dir).withMail(s.mail))
-	if !got.Enabled || got.From != "rapor@sirket.example" || got.Timezone != "UTC" || len(got.Templates) != 4 || len(got.Schedules) != 1 {
+	if !got.Enabled || got.From != "rapor@sirket.example" || got.Timezone != "UTC" || len(got.Templates) != len(mail.BuiltinIDs)+1 || len(got.Schedules) != 1 {
 		t.Fatalf("%+v", got)
 	}
-	if !got.Templates[0].Builtin || got.Templates[3].ID != "gunluk" || got.Templates[3].Builtin {
+	if !got.Templates[0].Builtin || got.Templates[len(mail.BuiltinIDs)].ID != "gunluk" || got.Templates[len(mail.BuiltinIDs)].Builtin {
 		t.Errorf("templates %+v", got.Templates)
 	}
 	sc := got.Schedules[0]
@@ -256,7 +256,7 @@ func TestMailStoreRoundTrip(t *testing.T) {
 	del("/api/mail/schedules/sabah", http.StatusNoContent)
 	del("/api/mail/schedules/sabah", http.StatusNotFound)
 	del("/api/mail/templates/gunluk", http.StatusNoContent)
-	if got := getMail(t, Open(dir).withMail(s.mail)); len(got.Templates) != 3 || len(got.Schedules) != 0 {
+	if got := getMail(t, Open(dir).withMail(s.mail)); len(got.Templates) != len(mail.BuiltinIDs) || len(got.Schedules) != 0 {
 		t.Errorf("after delete %+v", got)
 	}
 	// limits
@@ -290,7 +290,7 @@ func TestMailBadFileIsSetAside(t *testing.T) {
 	}
 	var s *Store
 	logs := captureLog(t, func() { s, _ = mailStore(t, dir) })
-	if got := getMail(t, s); len(got.Templates) != 3 || !s.editable || !s.mailEditable {
+	if got := getMail(t, s); len(got.Templates) != len(mail.BuiltinIDs) || !s.editable || !s.mailEditable {
 		t.Errorf("%+v editable %t, mail %t", got, s.editable, s.mailEditable)
 	}
 	if got := setAside(dir, mailFile); len(got) != 1 || !strings.Contains(logs, "mail.json") {
