@@ -24,8 +24,9 @@ function load(t: number) {
   return 0.15 + (weekday ? 0.85 : 0.2) * day
 }
 
-export function createDemoInsight(date: Date, scale = 1): Insight {
-  const { models, cronWorkflows } = createDemoDashboard(date, scale)
+/** The insight of the given demo dashboard (another demo environment passes its own). */
+export function createDemoInsight(date: Date, scale = 1, dashboard = createDemoDashboard(date, scale)): Insight {
+  const { models, cronWorkflows } = dashboard
   const end = Math.floor(date.getTime() / 1000 / HOUR) * HOUR
   const hours = Array.from({ length: 169 }, (_, i) => end - (168 - i) * HOUR)
   const trend = (value: (t: number, i: number) => number): TrendPoint[] => hours.map((t, i) => [t, Math.round(value(t, i) * 10) / 10])

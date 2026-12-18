@@ -82,8 +82,8 @@ type Response struct {
 // build computes the periods, days and months of s as seen at now (in the
 // report's zone). The sources' health is filled in by the caller.
 func build(s *state, now time.Time) Response {
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	date := func(daysBack int) string { return today.AddDate(0, 0, -daysBack).Format(dateLayout) }
+	today := startOfDay(now)
+	date := func(daysBack int) string { return calendarDay(now).AddDate(0, 0, -daysBack).Format(dateLayout) }
 	out := Response{GeneratedAt: now.UTC(), Timezone: now.Location().String(), Currency: "USD", Periods: []Period{}, Days: []Day{}, Months: []Month{}}
 
 	earliest := firstDays(s)
@@ -114,7 +114,7 @@ func build(s *state, now time.Time) Response {
 		out.Days = append(out.Days, Day{Date: day, Totals: totals(s.Days[day])})
 	}
 
-	current := today.Format(monthLayout)
+	current := now.Format(monthLayout)
 	months := map[string]*Month{current: {Month: current}}
 	values := map[string]Values{}
 	for month, record := range s.Months {
@@ -166,6 +166,24 @@ func build(s *state, now time.Time) Response {
 	slices.SortFunc(out.Months, func(a, b Month) int { return cmp.Compare(a.Month, b.Month) })
 	out.Months = out.Months[max(0, len(out.Months)-maxMonths):]
 	return out
+}
+
+// calendarDay is t's local date at noon UTC: whole days are added to it and
+// its date written without meeting a summer-time change.
+func calendarDay(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 12, 0, 0, 0, time.UTC)
+}
+
+// startOfDay is the first instant of t's local day. Where clocks go forward
+// at midnight (America/Havana, America/Santiago, Asia/Beirut) 00:00 does not
+// exist, and time.Date may answer 23:00 of the day before: that day begins
+// at the change, an hour later.
+func startOfDay(t time.Time) time.Time {
+	start := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+	for start.Day() != t.Day() {
+		start = start.Add(time.Hour)
+	}
+	return start
 }
 
 // firstDays is where each metric's data begins, stored days or months.
@@ -222,8 +240,7 @@ func (s *Source) Window(now time.Time, n int) Window {
 
 func window(s *state, now time.Time, n int) Window {
 	n = min(max(n, 1), readDays/2)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	date := func(daysBack int) string { return today.AddDate(0, 0, -daysBack).Format(dateLayout) }
+	date := func(daysBack int) string { return calendarDay(now).AddDate(0, 0, -daysBack).Format(dateLayout) }
 	current := sumDays(s, date(n), date(1))
 	w := Window{From: date(n), To: date(1), Current: totals(current), Previous: Totals{}, ByModel: byModel(current)}
 	earliest := firstDays(s)

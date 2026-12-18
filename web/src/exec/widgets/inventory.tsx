@@ -40,7 +40,7 @@ function Inventory({ ctx, options }: { ctx: WidgetContext; options: WidgetOption
     { key: 'kind', header: 'Tür', sortValue: (item) => item.kind, render: (item) => <span className={`type-tag type-${item.kind}`}>{TYPE_LABELS[item.kind]}</span> },
     ...(teams.length ? [{ key: 'team', header: 'Takım', sortValue: (item: InventoryItem) => item.team ?? '~', render: (item: InventoryItem) => item.team ? <span className="cell-truncate" title={item.team}>{item.team}</span> : <span className="muted">—</span> }] : []),
     { key: 'tone', header: 'Durum', sortValue: (item) => TONES.indexOf(item.tone), render: (item) => <ToneBadge tone={item.tone} label={item.label} /> },
-    ...(environments.length ? [{ key: 'env', header: 'Ortam', secondary: true, render: (item: InventoryItem) => <EnvironmentBadges names={item.environments} /> }] : []),
+    ...(environments.length ? [{ key: 'env', header: 'Dağıtım ortamı', secondary: true, render: (item: InventoryItem) => <EnvironmentBadges names={item.environments} /> }] : []),
   ]
   const counts = countByKind(shown)
   return <Panel title="Model envanteri" subtitle={`${formatNumber(shown.length)} kayıt · ${counts.map((c) => `${TYPE_LABELS[c.kind]} ${formatNumber(c.total)}`).join(' · ')} · satıra tıklayınca ayrıntısı açılır`}
@@ -98,15 +98,15 @@ export const INVENTORY: Widget[] = [
   },
   {
     id: 'inventory', title: 'Model envanteri (liste)', group: 'Envanter', source: 'cluster', width: 'full', options: ['type', 'limit'],
-    description: 'Tüm modeller ve zamanlanmış işler tek listede; tür, takım, proje, durum ve ortama göre süzülür, ada tıklayınca ayrıntısı açılır.',
+    description: 'Tüm modeller ve zamanlanmış işler tek listede; tür, takım, proje, durum ve dağıtım ortamına göre süzülür, ada tıklayınca ayrıntısı açılır.',
     render: (ctx, options) => <Inventory ctx={ctx} options={options} />,
   },
   {
-    id: 'environments', title: 'Ortamlar', group: 'Envanter', source: 'cluster', width: 'half',
-    description: 'Her ortamda (UAT, PROD…) kaç projenin values.yaml dosyası olduğu ve kaç batch tanımı taşıdığı.',
+    id: 'environments', title: 'Dağıtım ortamları', group: 'Envanter', source: 'cluster', width: 'half',
+    description: 'Her dağıtım ortamında (UAT, PROD…) kaç projenin values.yaml dosyası olduğu ve kaç batch tanımı taşıdığı.',
     render: (ctx) => {
       const rows = environmentRows(ctx.projects)
-      return <Panel title="Ortamlar" subtitle="Projelerin hangi ortamda tanımlı olduğu (values.yaml dalları)">
+      return <Panel title="Dağıtım ortamları" subtitle="Projelerin hangi ortamda tanımlı olduğu (values.yaml dalları)">
         {rows.length ? <>
           <StackedBars noun="proje" empty="Proje yok." series={[
             { key: 'present', label: 'Tanımlı', color: 'var(--good)' },
@@ -116,7 +116,7 @@ export const INVENTORY: Widget[] = [
           ]} rows={rows.map((r) => ({ key: r.name, label: r.own ? `${r.name} (bu küme)` : r.name, values: { present: r.present, absent: r.absent, error: r.error, unknown: r.unknown } }))} />
           <ul className="env-list">{rows.map((r) => <li key={r.name}><span className="tag-chip">{r.name}</span>
             {formatNumber(r.present)} projede tanımlı · {formatNumber(r.deploys)} batch tanımı{r.error ? ` · ${formatNumber(r.error)} proje okunamadı` : ''}{r.stale ? ` · ${formatNumber(r.stale)} proje eski okumadan` : ''}</li>)}</ul>
-        </> : <p className="chart-empty">Ortam bilgisi yok: projelerin values.yaml dosyaları okunmuyor.</p>}
+        </> : <p className="chart-empty">Dağıtım ortamı bilgisi yok: projelerin values.yaml dosyaları okunmuyor.</p>}
       </Panel>
     },
   },

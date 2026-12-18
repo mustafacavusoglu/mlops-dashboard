@@ -1,8 +1,6 @@
 package pages
 
 import (
-	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,23 +39,41 @@ func (s *Store) openMail() {
 	if s.dir == "" {
 		return
 	}
+	// a mail.json an older build set aside (an environment, a width or the wide
+	// layout, after a rollback to 0.0.52) comes back when this build reads it (datafile.Restore)
+	restored, err := datafile.Restore(s.dir, mailFile, maxFile, func(data []byte) error {
+		_, err := decodeBook(data)
+		return err
+	})
+	if err != nil {
+		log.Printf("mail: restoring a set-aside %s: %v", mailFile, err)
+	} else if restored {
+		log.Printf("mail: %s was missing; restored its newest set-aside copy, which this build reads", mailFile)
+	}
 	writable, err := datafile.Load(s.dir, mailFile, maxFile, time.Now(), func(data []byte) error {
-		var b mail.Book
-		if err := screens.Strict(data, &b); err != nil {
-			return err
+		b, err := decodeBook(data)
+		if err == nil {
+			s.read.Lock()
+			s.mailBook = b
+			s.read.Unlock()
 		}
-		if err := b.Check(); err != nil {
-			return err
-		}
-		s.read.Lock()
-		s.mailBook = b
-		s.read.Unlock()
-		return nil
+		return err
 	})
 	if err != nil {
 		log.Printf("mail: %v", err)
 	}
 	s.mailEditable = writable
+}
+
+// decodeBook reads mail.json strictly, every rule of mail.Book.Check. A
+// schedule's or a section's environment is checked for its form only: one no
+// longer listed stops the schedules that would show it (deliver), not the file.
+func decodeBook(data []byte) (mail.Book, error) {
+	var b mail.Book
+	if err := screens.Strict(data, &b); err != nil {
+		return b, err
+	}
+	return b, b.Check()
 }
 
 // moveMail moves the "mail" object a build of 0.0.52 before mail.json kept in
@@ -103,7 +119,7 @@ func (s *Store) writeMail(change func(b *mail.Book) error) error {
 	if err := change(&next); err != nil {
 		return err
 	}
-	if err := s.save(mailFile, next); err != nil {
+	if err := s.save(s.dir, mailFile, next); err != nil {
 		return err
 	}
 	s.read.Lock()
@@ -111,22 +127,6 @@ func (s *Store) writeMail(change func(b *mail.Book) error) error {
 	s.read.Unlock()
 	return nil
 }
-
-// attempt is a schedule's current slot as the scheduler saw it: how often it
-// failed and whether it went out (kept in memory as well, so a mail.json that
-// cannot be written does not make a slot go out every minute).
-type attempt struct {
-	slot     time.Time
-	failures int
-	sent     bool
-}
-
-// manualGap is how often one schedule may be sent by hand; maxManual is how
-// many sends by hand all schedules together may make in a manualGap.
-const (
-	manualGap = time.Minute
-	maxManual = 20
-)
 
 // UseMail turns report e-mail on (MAIL_ENABLED) and reads mail.json; call it
 // once, after Open and before serving.
@@ -141,6 +141,7 @@ func (s *Store) UseMail(m *mail.Service) {
 type templateBody struct {
 	Title    string         `json:"title"`
 	Period   string         `json:"period"`
+	Layout   string         `json:"layout"`
 	Sections []mail.Section `json:"sections"`
 }
 
@@ -152,11 +153,18 @@ type scheduleBody struct {
 	Recipients []string `json:"recipients"`
 	Enabled    bool     `json:"enabled"`
 	Subject    string   `json:"subject"`
+	// Environment is the environment whose data goes out; "" the default one.
+	Environment string `json:"environment"`
 }
 
 var (
 	errInUse = errors.New("template in use")
 	errLimit = errors.New("too many")
+	errNoEnv = errors.New("an environment of the schedule's mail is not listed, or is for editors only")
+	// errEnvInUse: a template edit would make a schedule of it send such an environment
+	errEnvInUse = errors.New("a schedule would send an environment not listed or for editors only")
+	// errKindInUse: a template edit would make a schedule of it show a kind twice for one environment
+	errKindInUse = errors.New("a schedule would show a kind twice for one environment")
 )
 
 func (s *Store) book() mail.Book {
@@ -211,7 +219,7 @@ func (s *Store) MailHandler(role func(*http.Request) string) http.Handler {
 			webui.WriteJSON(w, r, s.mailAnswer())
 			return
 		case action == "preview":
-			s.preview(w, id)
+			s.preview(w, r, id)
 			return
 		}
 		if !sameOrigin(r) {
@@ -241,32 +249,6 @@ func (s *Store) MailHandler(role func(*http.Request) string) http.Handler {
 	})
 }
 
-// mailAnswer is GET /api/mail: the settings an editor needs (never the SMTP
-// user or password), the built-in and saved templates and the schedules.
-func (s *Store) mailAnswer() map[string]any {
-	b := s.book()
-	templates := []mail.Template{}
-	for _, id := range mail.BuiltinIDs {
-		t, _ := b.Lookup(id)
-		templates = append(templates, t)
-	}
-	var custom []mail.Template
-	for id := range b.Templates {
-		t, _ := b.Lookup(id)
-		custom = append(custom, t)
-	}
-	slices.SortFunc(custom, func(a, b mail.Template) int { return cmp.Compare(a.ID, b.ID) })
-	schedules := []mail.Schedule{}
-	for id, sc := range b.Schedules {
-		sc.ID = id
-		schedules = append(schedules, sc)
-	}
-	slices.SortFunc(schedules, func(a, b mail.Schedule) int { return cmp.Compare(a.ID, b.ID) })
-	cfg := s.mail.Config
-	return map[string]any{"enabled": true, "editable": s.mailEditable, "from": cfg.From, "allowedDomains": cfg.AllowedDomains,
-		"timezone": s.mail.Location.String(), "templates": append(templates, custom...), "schedules": schedules}
-}
-
 func (s *Store) writeTemplate(w http.ResponseWriter, r *http.Request, id string, data []byte) {
 	if _, builtin := mail.Builtins[id]; builtin {
 		fail(w, http.StatusConflict, "Hazır şablonlar değiştirilemez ya da silinemez; kopyalayıp düzenleyin.")
@@ -277,12 +259,28 @@ func (s *Store) writeTemplate(w http.ResponseWriter, r *http.Request, id string,
 		var body templateBody
 		err := screens.Strict(data, &body)
 		if err == nil {
-			t = &mail.Template{Title: body.Title, Period: body.Period, Sections: body.Sections}
+			// a section naming the default environment is kept as "" (the
+			// schedule's), as a schedule's is: one kind cannot then stand twice
+			// for the default environment under two spellings
+			for i := range body.Sections {
+				if body.Sections[i].Environment == s.defaultEnv {
+					body.Sections[i].Environment = ""
+				}
+			}
+			t = &mail.Template{Title: body.Title, Period: body.Period, Layout: body.Layout, Sections: body.Sections}
 			err = mail.CheckTemplate(*t)
 		}
 		if err != nil {
 			fail(w, http.StatusBadRequest, "Şablon geçersiz: "+err.Error())
 			return
+		}
+		// a section may name only a listed environment (editors may preview one
+		// for editors only; a schedule may not send it)
+		for i, sec := range t.Sections {
+			if _, ok := s.env(sec.Environment); sec.Environment != "" && !ok {
+				fail(w, http.StatusBadRequest, fmt.Sprintf("Şablon geçersiz: %d. bölümün ortamı bulunamadı.", i+1))
+				return
+			}
 		}
 	}
 	err := s.writeMail(func(b *mail.Book) error {
@@ -300,6 +298,17 @@ func (s *Store) writeTemplate(w http.ResponseWriter, r *http.Request, id string,
 		case !exists && len(b.Templates) >= mail.MaxTemplates:
 			return errLimit
 		default:
+			for _, sc := range b.Schedules {
+				if sc.Template != id {
+					continue
+				}
+				switch err := s.sendable(*t, sc); {
+				case errors.Is(err, errKindTwice):
+					return errKindInUse
+				case err != nil:
+					return errEnvInUse
+				}
+			}
 			b.Templates[id] = *t
 		}
 		return nil
@@ -326,15 +335,26 @@ func (s *Store) writeSchedule(w http.ResponseWriter, r *http.Request, id string,
 			}
 			sc = &mail.Schedule{Template: body.Template, Frequency: body.Frequency, Weekday: body.Weekday, Time: body.Time,
 				Recipients: body.Recipients, Enabled: body.Enabled, Subject: strings.TrimSpace(body.Subject), UpdatedAt: &now}
+			if body.Environment != s.defaultEnv {
+				sc.Environment = body.Environment // the default one is kept as "", which 0.0.52 reads
+			}
 			err = mail.CheckSchedule(*sc, s.mail.Config.AllowedDomains)
 		}
+		var t mail.Template
 		if err == nil {
-			if _, ok := s.book().Lookup(sc.Template); !ok {
+			var ok bool
+			if t, ok = s.book().Lookup(sc.Template); !ok {
 				err = errors.New("no such template")
 			}
 		}
 		if err != nil {
 			fail(w, http.StatusBadRequest, "Gönderim geçersiz: "+err.Error())
+			return
+		}
+		// not listed, or for editors only: a mail goes to whoever it is sent to;
+		// or a kind twice for one environment once each section is resolved
+		if err := s.sendable(t, *sc); err != nil {
+			mailSaved(w, "schedule "+id, err)
 			return
 		}
 	}
@@ -348,8 +368,13 @@ func (s *Store) writeSchedule(w http.ResponseWriter, r *http.Request, id string,
 		case !exists && len(b.Schedules) >= mail.MaxSchedules:
 			return errLimit
 		default:
-			if _, ok := b.Lookup(sc.Template); !ok {
+			t, ok := b.Lookup(sc.Template)
+			switch {
+			case !ok:
 				return errNotFound // deleted meanwhile
+			}
+			if err := s.sendable(t, *sc); err != nil {
+				return err // changed meanwhile
 			}
 			sc.LastSent, sc.LastError = old.LastSent, old.LastError
 			b.Schedules[id] = *sc
@@ -366,177 +391,7 @@ func (s *Store) writeSchedule(w http.ResponseWriter, r *http.Request, id string,
 	if sc == nil {
 		log.Printf("mail: audit: user %q deleted schedule %s", access.User(r), id)
 	} else {
-		log.Printf("mail: audit: user %q saved schedule %s (template %s, %s %d %s, %d recipients, enabled %t)",
-			access.User(r), id, sc.Template, sc.Frequency, sc.Weekday, sc.Time, len(sc.Recipients), sc.Enabled)
-	}
-}
-
-func mailSaved(w http.ResponseWriter, what string, err error) bool {
-	switch {
-	case errors.Is(err, errInUse):
-		fail(w, http.StatusConflict, "Şablon bir gönderimde kullanılıyor; önce gönderimi silin ya da değiştirin.")
-	case errors.Is(err, errLimit):
-		fail(w, http.StatusConflict, fmt.Sprintf("En çok %d şablon ve %d gönderim olabilir.", mail.MaxTemplates, mail.MaxSchedules))
-	case errors.Is(err, errNotFound):
-		fail(w, http.StatusNotFound, "Böyle bir şablon ya da gönderim yok.")
-	case errors.Is(err, errTooLarge):
-		fail(w, http.StatusRequestEntityTooLarge, "E-posta ayarları dosyası sınırı aşıyor.")
-	default:
-		return saved(w, what, err)
-	}
-	return false
-}
-
-// previewPolicy: the preview is shown in the app's own sandboxed iframe; it
-// runs nothing and loads nothing.
-const previewPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox"
-
-// preview answers GET /api/mail/templates/<id>/preview: the mail as it would
-// be sent now, as HTML for the editor's iframe.
-func (s *Store) preview(w http.ResponseWriter, id string) {
-	t, ok := s.book().Lookup(id)
-	if !ok {
-		fail(w, http.StatusNotFound, "Böyle bir şablon yok.")
-		return
-	}
-	msg, err := s.mail.Compose(t, "", time.Now())
-	if err != nil {
-		log.Printf("mail: preview %s: %v", id, err)
-		fail(w, http.StatusInternalServerError, "Önizleme hazırlanamadı.")
-		return
-	}
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", previewPolicy)
-	h.Set("X-Frame-Options", "SAMEORIGIN")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "no-store")
-	_, _ = w.Write(msg.HTML)
-}
-
-// sendNow answers POST /api/mail/schedules/<id>/send: the schedule's mail,
-// now, to its recipients; once a minute per schedule, maxManual a minute in all.
-func (s *Store) sendNow(w http.ResponseWriter, r *http.Request, id string) {
-	sc, ok := s.book().Schedules[id]
-	if !ok {
-		fail(w, http.StatusNotFound, "Böyle bir gönderim yok.")
-		return
-	}
-	now := time.Now()
-	s.mailMu.Lock()
-	// the entries older than a minute limit nothing: dropped, so the map stays small
-	for other, at := range s.manual {
-		if now.Sub(at) >= manualGap {
-			delete(s.manual, other)
-		}
-	}
-	_, sent := s.manual[id]
-	if sent || len(s.manual) >= maxManual {
-		s.mailMu.Unlock()
-		w.Header().Set("Retry-After", "60")
-		fail(w, http.StatusTooManyRequests, fmt.Sprintf("Bir gönderim dakikada bir, bütün gönderimler dakikada en çok %d kez elle gönderilebilir.", maxManual))
-		return
-	}
-	s.manual[id] = now
-	s.mailMu.Unlock()
-	// a client that goes away does not cut the conversation (mid DATA); Send
-	// bounds it at 45 seconds
-	if err := s.deliver(context.WithoutCancel(r.Context()), id, sc, now, "by user "+fmt.Sprintf("%q", access.User(r))); err != nil {
-		fail(w, http.StatusBadGateway, mail.Failure)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusAccepted)
-	_, _ = w.Write([]byte(`{"status":"sent"}` + "\n"))
-}
-
-// deliver composes and sends a schedule's mail, records the outcome in
-// mail.json and writes the audit line (recipient count, never an address
-// or the content).
-func (s *Store) deliver(ctx context.Context, id string, sc mail.Schedule, now time.Time, who string) error {
-	t, ok := s.book().Lookup(sc.Template)
-	var err error
-	if !ok {
-		err = errors.New("template gone")
-	}
-	var msg mail.Message
-	if err == nil {
-		msg, err = s.mail.Compose(t, sc.Subject, now)
-	}
-	if err == nil {
-		err = s.mail.Send(ctx, sc.Recipients, msg)
-	}
-	if err != nil {
-		log.Printf("mail: audit: send of schedule %s %s to %d recipients failed: %s", id, who, len(sc.Recipients), mail.Describe(err))
-	} else {
-		log.Printf("mail: audit: sent schedule %s (template %s) %s to %d recipients", id, sc.Template, who, len(sc.Recipients))
-	}
-	if s.mailEditable {
-		writeErr := s.writeMail(func(b *mail.Book) error {
-			cur, ok := b.Schedules[id]
-			if !ok {
-				return errNotFound // deleted meanwhile: nothing to record
-			}
-			if err != nil {
-				cur.LastError = mail.Failure
-			} else {
-				at := now.UTC().Truncate(time.Second)
-				cur.LastSent, cur.LastError = &at, ""
-			}
-			b.Schedules[id] = cur
-			return nil
-		})
-		if writeErr != nil && !errors.Is(writeErr, errNotFound) {
-			log.Printf("mail: recording schedule %s: %v", id, writeErr)
-		}
-	}
-	return err
-}
-
-// RunMail is the scheduler: every minute, in REPORT_TIMEZONE, it sends each
-// schedule that is due (mail.Due), at most once per slot, retrying a failed
-// one at the next minutes up to mail.MaxAttempts times. Off: it returns.
-func (s *Store) RunMail(ctx context.Context) {
-	if s.mail == nil {
-		return
-	}
-	ticker := time.NewTicker(mail.Tick)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-ticker.C:
-			s.tick(ctx, now)
-		}
-	}
-}
-
-// tick sends what is due at now.
-func (s *Store) tick(ctx context.Context, now time.Time) {
-	for id, sc := range s.book().Schedules {
-		slot, due := mail.Due(sc, now, s.mail.Location)
-		if !due {
-			continue
-		}
-		s.mailMu.Lock()
-		a := s.tries[id]
-		if !a.slot.Equal(slot) {
-			a = attempt{slot: slot}
-		}
-		skip := a.sent || a.failures >= mail.MaxAttempts
-		s.mailMu.Unlock()
-		if skip || ctx.Err() != nil {
-			continue
-		}
-		if err := s.deliver(ctx, id, sc, now, "on schedule"); err != nil {
-			a.failures++
-		} else {
-			a.sent = true
-		}
-		s.mailMu.Lock()
-		s.tries[id] = a
-		s.mailMu.Unlock()
+		log.Printf("mail: audit: user %q saved schedule %s (template %s, environment %q, %s %d %s, %d recipients, enabled %t)",
+			access.User(r), id, sc.Template, s.scheduleEnv(*sc), sc.Frequency, sc.Weekday, sc.Time, len(sc.Recipients), sc.Enabled)
 	}
 }

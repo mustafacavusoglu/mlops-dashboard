@@ -10,8 +10,9 @@ const RETRY_MS = 10_000
  * Polls /api/insight (a share page: its own URL and headers) while a manager page is open. `off` means the server has
  * no Thanos (THANOS_URL empty): the pages then show what the cluster alone tells.
  */
-export function useInsight(active: boolean, url = '/api/insight', headers: Record<string, string> = ACCEPT) {
-  const [state, setState] = useState<{ data?: Insight; off?: boolean; error?: string }>({})
+export function useInsight(active: boolean, url: string, headers: Record<string, string> = ACCEPT) {
+  // kept with the URL it came from, so another environment never shows this one's figures
+  const [state, setState] = useState<{ url?: string; data?: Insight; off?: boolean; error?: string }>({})
   useEffect(() => {
     if (!active) return
     const abort = new AbortController()
@@ -24,13 +25,13 @@ export function useInsight(active: boolean, url = '/api/insight', headers: Recor
         // the first load always runs; later ones skip a hidden tab
         if (!loaded || !document.hidden) {
           const response = await fetch(url, { headers, signal: abort.signal })
-          if (response.status === 404) { setState({ off: true }); again = false }
+          if (response.status === 404) { setState({ url, off: true }); again = false }
           else if (!response.ok) throw new Error(`Insight API HTTP ${response.status}`)
-          else { const data = await response.json() as Insight; setState({ data: { ...data, health: readHealth(data?.health) } }); loaded = true }
+          else { const data = await response.json() as Insight; setState({ url, data: { ...data, health: readHealth(data?.health) } }); loaded = true }
         }
       } catch (cause) {
         if (abort.signal.aborted) return
-        setState((current) => ({ ...current, error: cause instanceof Error ? cause.message : 'Metrikler alınamadı.' }))
+        setState((current) => ({ ...(current.url === url ? current : {}), url, error: cause instanceof Error ? cause.message : 'Metrikler alınamadı.' }))
         wait = RETRY_MS
       }
       if (again) timer = window.setTimeout(() => void load(), wait)
@@ -38,5 +39,6 @@ export function useInsight(active: boolean, url = '/api/insight', headers: Recor
     void load()
     return () => { abort.abort(); window.clearTimeout(timer) }
   }, [active, url, headers])
-  return state
+  const none: typeof state = {}
+  return state.url === url ? state : none
 }

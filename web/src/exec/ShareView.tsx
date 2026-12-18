@@ -103,7 +103,8 @@ export function ShareView({ token }: { token: string }) {
           {body(active, true)}
         </div>
       </>}
-    <footer className="share-foot">MLOps Monitoring · paylaşılan görünüm · {formatDateTime(data.generatedAt)}</footer>
+    {/* the environment the link is pinned to, named by the meta only when the server has several */}
+    <footer className="share-foot">{['MLOps Monitoring', 'paylaşılan görünüm', shown.environment?.name, formatDateTime(data.generatedAt)].filter(Boolean).join(' · ')}</footer>
   </div>
 }
 

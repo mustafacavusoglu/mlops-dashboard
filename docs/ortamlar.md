@@ -1,0 +1,49 @@
+# Ortamlar
+
+Uygulama birden çok OpenShift kümesini (ortamı) tek ekrandan, salt okunur izleyebilir. Bir **ortam**, salt okunur görülen bir kümedir. Ortam listesi verilmezse uygulama yalnız kendi kümesini okur ve `0.0.52` ile aynı davranır.
+
+- **Yerel ortam** pod’un çalıştığı kümedir; bugünkü gibi ayarlanır (pod’un ServiceAccount’u, `THANOS_URL`, `LITELLM_URL`, `LITELLM_MASTER_KEY`, `AZURE_VALUES_BRANCH`, `OPENSHIFT_CONSOLE_URL`). Kimliği `ENVIRONMENT_ID` (yoksa `local`, ör. `prod2`), ekrandaki adı `ENVIRONMENT_NAME`’dir (yoksa “Bu küme”, ör. “Prod2 (UAT)”). **Varsayılan** ortamdır: `?env=` vermeyen her istek, eski bağlantılar ve eski arayüz onu görür. Yerel ortamın kimliği hiçbir yere kaydedilmez (varsayılan ortamın paylaşım bağlantıları `pages.json`’da ortamsız durur, e-posta gönderimlerinde varsayılan ortam yazılmaz): `ENVIRONMENT_ID`’yi sonradan değiştirmek zararsızdır.
+- **Uzak ortamlar** `environments.yaml` dosyasında listelenir (ConfigMap `<APP_NAME>-environments`, anahtar `environments.yaml`; pod’a salt okunur ve isteğe bağlı olarak `/etc/mlops/environments/` altına bağlanır). Örnek: [`deploy/environments.example.yaml`](../deploy/environments.example.yaml). En çok 8 ortam.
+
+| Alan | Kural |
+|---|---|
+| `id` | Zorunlu. `a-z`, `0-9`, `-` (ilk karakter `-` olamaz), en çok 20; tekil; `ENVIRONMENT_ID` olamaz. Adreslerde (`?env=prod`), dizin adında ve logda görünür. |
+| `name` | Zorunlu. Ekranda görünen ad, 1–40 yazdırılabilir karakter; başka bir ortamın adı olamaz. |
+| `apiURL` | Zorunlu. Kümenin API adresi: `https://host[:port]`, yol, sorgu ve kullanıcı adı yok (`oc whoami --show-server`). |
+| `thanosURL` | İsteğe bağlı, `https`. Kümenin `thanos-querier` Route’u; boşsa o ortamda yönetici metrikleri, ölçek geçmişi ve raporun Thanos kısmı kapalıdır. |
+| `litellmURL` | İsteğe bağlı, ortam başına; yalnız `https` (`http` kabul edilmez: anahtar ağlar arasında şifresiz giderdi). Yazılırsa `<id>.litellm-key` zorunludur ve o ortamın LiteLLM sayfaları, dönem raporundaki LiteLLM rakamları (harcama, istek, token) ve o ortamı seçen e-postalardaki LiteLLM blokları bu adresten okunur. Boşsa o ortamda LiteLLM sayfaları “Bu ortamda LiteLLM adresi ayarlı değil (environments.yaml: litellmURL).” der, raporda ve e-postalarda LiteLLM rakamı olmaz. Sertifikası imajın sistem kök sertifikalarıyla ya da `<id>.ca.crt` ile doğrulanır (ör. kümenin ingress CA’sı ya da şirket CA’sı). |
+| `consoleURL` | İsteğe bağlı, `https`. O kümenin console’u; boşsa kaynak bağlantıları gösterilmez. |
+| `valuesBranch` | Proje `values.yaml` dosyalarının o ortamdaki dalı (ör. `PROD`); `AZURE_VALUES_REPO_URL_TEMPLATE` doluysa zorunlu. `AZURE_VALUES_OTHER_BRANCHES` bütün ortamlar için aynı kalır. |
+| `editorsOnly` | `true` ya da `false` (varsayılan). `true` ise yöneticiler ve izleyiciler ortamı hiç görmez: listede yoktur, adresleri `404` verir. |
+
+Dosya katı okunur: bilinmeyen alan, `http` adres, kural dışı değer, tekrar eden kimlik ya da başka bir ortamın (yerel `THANOS_URL` dahil) API veya Thanos host’unu kullanan bir `apiURL`/`thanosURL` (kopyalanmış bir satır o ortamın token’ını oraya gönderirdi) açılış hatasıdır; hata ortamın sırasını, kimliğini ve alanın adını yazar, değerini (bir sır olabilir) yazmaz.
+
+**Uzak ortamın kimlik bilgileri** elle oluşturulan tek bir Secret’tadır: `<APP_NAME>-environments` (Template parametresi `ENVIRONMENTS_SECRET_NAME`; pod’a salt okunur ve isteğe bağlı olarak `/etc/mlops/environment-secrets/` altına bağlanır). Anahtarlar ortam başına:
+
+| Anahtar | Gerekli mi | Ne |
+|---|---|---|
+| `<id>.token` | Evet | Uzak kümedeki okuyucu ServiceAccount’un token’ı; hem API sunucusuna hem Thanos’a gönderilir. Listelenen bir ortamın token’ı yoksa ya da boşsa uygulama başlamaz. Çalışırken yeniden okunur: token yenilenince Secret güncellenir, yeniden başlatma gerekmez. |
+| `<id>.ca.crt` | Hayır | PEM sertifika demeti (en çok 1 MiB); o ortamın `apiURL`, `thanosURL` ve `litellmURL` adresleri için sistem kök sertifikalarına **ek olarak** güvenilir. Genellikle kümenin API CA’ları ile ingress CA’sının birleşimidir; gerekip gerekmediği [Adım 8.5](../SETUP.md#adım-8-ortam-ekleme-i̇steğe-bağlı)’te denenir. İçinde sertifika yoksa açılış hatasıdır. Açılışta okunur. |
+| `<id>.litellm-key` | `litellmURL` varsa | O ortamın LiteLLM anahtarı (salt okunur `proxy_admin_viewer` önerilir); yalnız o ortamın `litellmURL`’üne gönderilir. `litellmURL` yoksa kullanılmaz. Açılışta okunur. |
+
+Token, anahtar ve CA hiçbir zaman loglanmaz (uzunlukları da), tarayıcıya ve istemciye dönen hatalara konmaz; yalnız ait olduğu adrese gönderilir: API ve LiteLLM istemcileri başka bir adrese giden her isteği token ya da anahtar çıkmadan reddeder; Thanos ve LiteLLM istemcileri yönlendirme izlemez. TLS 1.2 ve sertifika denetimi her zaman açıktır; kapatan bir ayar yoktur.
+
+**Uzak kümede yetki.** Uzak kümede bir yönetici [`deploy/remote-reader.example.yaml`](../deploy/remote-reader.example.yaml)’ı uygular: `mlops-apps` namespace’inde `mlops-dashboard-reader` ServiceAccount’u, yerel ClusterRole ile **aynı kaynaklarda yalnız `list` ve `watch`** veren bir ClusterRole ve bağlaması, Thanos için OpenShift’in salt okunur `cluster-monitoring-view` rolüne bağlama ve uzun ömürlü token için bir `kubernetes.io/service-account-token` Secret’ı. `deploy/environments_test.go` bu dosyada yalnız okuma fiilleri olduğunu ve kaynakların yerel ClusterRole ile aynı kaldığını denetler.
+
+**Ortak olan ve ortama özgü olan.**
+
+| Ortak (bütün ortamlar) | Ortama özgü |
+|---|---|
+| Azure proje listesi, ortak ekran dosyası (özel metrik sorguları her ortamın Thanos’unda çalışır), Nexus kontrolleri, yetki rolleri (kullanıcı grupları her zaman **yerel** kümeden okunur), yönetici sayfaları, yayınlanan ekranlar, paylaşım bağlantıları deposu, e-posta şablonları ve gönderimleri | Küme ve pod izleyicileri, `values.yaml` dalı, yönetici metrikleri (Thanos), ölçek geçmişi, dönem raporu, LiteLLM sayfaları ve rapor istemcisi, console bağlantıları |
+
+**Ortamın verisi.** Yerel ortamın raporu bugünkü gibi `REPORT_DATA_DIR/report.json`’dadır. Uzak ortamın raporu ve o ortam için oluşturulan paylaşım bağlantıları `REPORT_DATA_DIR/envs/<id>/` dizinindedir (`report.json`, `shares.json`; dizin `0700`, dosyalar `0600`). `pages.json` ve kök `report.json` şeması değişmez: `0.0.52`’ye geri dönülürse yerel ortam aynen çalışır, `envs/` okunmaz ve uzak ortam bağlantıları `404` verir. Listeden çıkarılan bir ortamın dizini diskte kalır; bağlantıları `404` verir.
+
+**Uzak ortamın kimliği saklanır.** Uzak ortamların kimliği, o ortam için oluşturulan paylaşım bağlantılarının dosyasında (`envs/<id>/shares.json`) ve o ortama gönderimlerde (`mail.json`, `"environment"`) durur. Bir kimlik başka bir kümeye çevrilirse (ör. `prod` girdisinin `apiURL`’ü başka bir kümeyi gösterirse) o kimlikle oluşturulmuş eski bağlantılar yeni kümenin izleyici verisini açar ve gönderimler yeni kümenin verisini yollar. Bu yüzden bir uzak ortam kimliğini başka bir küme için yeniden kullanmadan önce bağlantılarını iptal edin (**Paylaşım bağlantıları** sayfası onları **Ortam** sütunuyla, ortam listeden çıkarılmış olsa da gösterir) ve gönderimlerini değiştirin; yeni küme için yeni bir kimlik seçmek daha güvenlidir.
+
+**Okunamayan bağlantı dosyası.** Bir ortamın `envs/<id>/shares.json` dosyası okunamıyorsa (izin, dizin ya da disk hatası; bozuk JSON ise dosya yalnız kendisi kenara alınır ve bu durum oluşmaz) ekranın yayından kaldırılması `409` “Düzenleme kapalı: bu ortamın paylaşım dosyası okunamadı.” ile reddedilir ve ekran yayında kalır: o dosyadaki bağlantılar temizlenemezse aynı kimlikle yeniden yayınlanan bir ekranı açabilirdi. Ortam listeden çıkarılmış olsa da geçerlidir. Çözüm: [Dönem Raporu](donem-raporu.md#dönem-raporu)’ndaki “Kapanmış bir günde fazla sayım” adımlarıyla (uygulamayı durdurma, PVC’yi bağlayan geçici pod) dosyanın izni düzeltilir ya da dosya PVC’den kaldırılır (o ortamın bağlantıları kaybolur, `404` verir); sonra uygulama yeniden başlatılır.
+
+**API.** `GET /api/environments` (oturum açmış her rol): `[{ "id", "name", "default" }]`, yapılandırma sırasıyla, yerel önce; `editorsOnly` ortamlar yalnız editörlere listelenir; adres ve sağlık bilgisi yoktur. Ortama özgü rotalar `env=<id>` alır: `/api/dashboard`, `/api/insight`, `/api/report`, `/api/history`, `/api/litellm`, `/api/mail/templates/<id>/preview`. `env` yoksa varsayılan ortamdır. Bilinmeyen kimlik ya da editör olmayan birinin istediği `editorsOnly` ortam, var olmayan bir adresle aynı `404` gövdesini alır. Bütün mevcut yetki denetimleri aynen geçerlidir; her ortamda yöneticiler ve izleyiciler bugün gördüklerini görür. `/api/dashboard` yanıtı ortamı adlandırır (`"environment": {"id", "name"}`).
+
+**Bellek ve ağ.** Her uzak ortam kendi izleyicilerini, önbelleğini ve sorgularını getirir: kümenin büyüklüğüne göre yaklaşık 128–256 MiB. `MEMORY_LIMIT`’i ortam başına yaklaşık `256Mi` artırın ve `oc adm top pod -n mlops-apps` ile kontrol edin. Pod’un uzak API sunucusuna (genellikle `6443`) ve uzak Thanos/LiteLLM Route’larına (`443`) çıkabilmesi gerekir. Pod’a `HTTPS_PROXY` verilmişse (ör. küme genelindeki proxy ayarıyla) uzak `apiURL`, `thanosURL` ve `litellmURL` host’ları `NO_PROXY`’de olmalıdır: TLS’i açan (araya giren) bir proxy token’ı ve anahtarı görürdü; böyle bir proxy’nin CA’sını `<id>.ca.crt`’ye eklemeyin. Yanıt vermeyen bir uzak küme açılışı bekletmez; o ortamın kaynakları “eşitleniyor” ya da “sorunlu” görünür, diğer ortamlar etkilenmez.
+
+Dosya ve Secret açılışta okunur: değişiklik `oc rollout restart deployment/mlops-dashboard -n mlops-apps` ile geçerli olur (token yenileme hariç). Açılışta her ortam için bir satır loglanır (sır içermez), ör. `environment prod: kubernetes https://api.prod.sirket.example:6443, thanos on, litellm on, values branch PROD`. Kurulum adımları: [Adım 8](../SETUP.md#adım-8-ortam-ekleme-i̇steğe-bağlı).

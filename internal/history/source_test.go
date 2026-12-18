@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"monitor/internal/thanos"
 )
 
 func TestFetchFiltersPairs(t *testing.T) {
@@ -28,7 +30,7 @@ func TestFetchFiltersPairs(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s := NewSource(srv.URL, func() []Workload {
+	s := NewSource(thanos.New(srv.URL, QueryTimeout), func() []Workload {
 		return []Workload{{Namespace: "chat", Deployment: "llama.v1-predictor"}, {Namespace: "other", Deployment: "x"}}
 	})
 	s.refresh(context.Background(), now)
@@ -99,7 +101,7 @@ func TestBackfillKeepsChunksBeforeAFailure(t *testing.T) {
 		fmt.Fprintf(w, `{"data":{"result":[{"metric":{"namespace":"chat","deployment":"llama-predictor"},"values":[[%d,"2"]]}]}}`, start)
 	}))
 	defer srv.Close()
-	s := NewSource(srv.URL, func() []Workload { return []Workload{{Namespace: "chat", Deployment: "llama-predictor"}} })
+	s := NewSource(thanos.New(srv.URL, QueryTimeout), func() []Workload { return []Workload{{Namespace: "chat", Deployment: "llama-predictor"}} })
 
 	s.refresh(context.Background(), now)
 	// 3 days x 2 metrics, then the first query of the failing day

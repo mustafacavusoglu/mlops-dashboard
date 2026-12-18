@@ -18,7 +18,7 @@ import (
 func TestHeaderNameSpellingsAndCarriersOfTheToken(t *testing.T) {
 	s, _ := openShares(t)
 	tok := create(t, s, `{"target":{"kind":"page","id":"exec"}}`).Token
-	handler := s.Public(shared, views)
+	handler := s.Public(shared, only(views))
 	ask := func(mutate func(r *http.Request)) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, "/api/share/meta", nil)
 		mutate(r)

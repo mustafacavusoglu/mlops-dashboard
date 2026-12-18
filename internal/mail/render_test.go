@@ -16,28 +16,50 @@ import (
 )
 
 // metricSample uses a metric section of every view and the table view of
-// every kind that has one (testdata/ornek-metrik.html).
+// every kind that has one, merged totals and half sections side by side
+// (testdata/ornek-metrik.html).
 var metricSample = Template{Title: "Örnek Metrik Raporu", Period: "7d", Sections: []Section{
 	{Kind: "summary"},
 	{Kind: "metric", Metric: "requests", View: "total"}, {Kind: "metric", Metric: "spend", View: "total"},
 	{Kind: "metric", Metric: "gpuUtilization", View: "total"},
-	{Kind: "metric", Metric: "rows", View: "daily"}, {Kind: "metric", Metric: "gpuUtilization", View: "daily"},
+	{Kind: "metric", Metric: "rows", View: "daily", Width: Half}, {Kind: "metric", Metric: "gpuUtilization", View: "daily", Width: Half},
 	{Kind: "metric", Metric: "tokens", View: "daily-table"},
-	{Kind: "metric", Metric: "spend", View: "models"}, {Kind: "metric", Metric: "gatewayRequests", View: "models-table", Limit: 3},
-	{Kind: "batch-daily", View: "table"}, {Kind: "llm-daily", View: "table"}, {Kind: "batch-models", View: "table", Limit: 8},
-	{Kind: "llm-models", View: "table"}, {Kind: "litellm-spend", View: "table"},
+	{Kind: "metric", Metric: "spend", View: "models", Width: Half}, {Kind: "metric", Metric: "gatewayRequests", View: "models-table", Limit: 3, Width: Half},
+	{Kind: "batch-daily", View: "table", Width: Half}, {Kind: "llm-daily", View: "table", Width: Half},
+	{Kind: "batch-models", View: "table", Limit: 8, Width: Half}, {Kind: "llm-models", View: "table", Width: Half},
+	{Kind: "litellm-spend", View: "table"},
+}}
+
+// wideSample is the wide layout with two environments: Prod2 (UAT), the
+// schedule's, and Prod: a row of three, a row of two, merged totals (six a
+// row), two thirds left over as halves (testdata/ornek-genis.html).
+var wideSample = Template{Title: "Örnek Geniş Rapor", Period: "7d", Layout: Wide, Sections: []Section{
+	{Kind: "summary"},
+	{Kind: "metric", Metric: "rows", View: "total", Environment: "prod"}, {Kind: "metric", Metric: "requests", View: "total", Environment: "prod"},
+	{Kind: "metric", Metric: "tokens", View: "total", Environment: "prod"}, {Kind: "metric", Metric: "spend", View: "total", Environment: "prod"},
+	{Kind: "metric", Metric: "gatewayRequests", View: "total", Environment: "prod"}, {Kind: "metric", Metric: "gpuUtilization", View: "total", Environment: "prod"},
+	{Kind: "batch-daily", Width: Third, Environment: "prod"}, {Kind: "batch-health", Width: Third, Environment: "prod"}, {Kind: "inventory", Width: Third, Environment: "prod"},
+	{Kind: "batch-daily", Width: Half}, {Kind: "batch-models", Width: Half},
+	{Kind: "highlights", Width: Third}, {Kind: "llm-models", Width: Third, Environment: "prod"},
+	{Kind: "litellm-spend", Environment: "prod"},
 }}
 
 // The golden samples are the renderer's output for the built-ins, a sample of
-// the views, and the sample data:  UPDATE=1 go test ./internal/mail/  writes them again.
+// the views, a wide sample and the sample data:  UPDATE=1 go test ./internal/mail/  writes them again.
 func TestGoldenSamples(t *testing.T) {
 	dir := "testdata"
-	if err := CheckTemplate(metricSample); err != nil {
-		t.Fatal(err)
+	for _, tpl := range []Template{metricSample, wideSample} {
+		if err := CheckTemplate(tpl); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, id := range append(slices.Clone(BuiltinIDs), "ornek-metrik") {
-		tpl, _ := Book{Templates: map[string]Template{"ornek-metrik": metricSample}}.Lookup(id)
-		msg, err := Render(tpl, Sample(7), Subject(tpl, Sample(7).Window, ""), SampleTime())
+	book := Book{Templates: map[string]Template{"ornek-metrik": metricSample, "ornek-genis": wideSample}}
+	for _, id := range append(slices.Clone(BuiltinIDs), "ornek-metrik", "ornek-genis") {
+		tpl, _ := book.Lookup(id)
+		msg, err := Render(tpl, Sample(7), "", SampleTime())
+		if id == "ornek-genis" {
+			msg, err = RenderSources(tpl, SampleSources(7), "", SampleTime())
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,9 +175,35 @@ func TestRenderEscapesNames(t *testing.T) {
 	}
 }
 
+// A hostile name (bidi override, control characters, markup, one long word)
+// reaches neither part as it is: no bidi or control character, escaped, and
+// clipped so one word cannot widen the mail.
+func TestRenderCleansHostileNames(t *testing.T) {
+	d := Sample(7)
+	long := strings.Repeat("uzunad", 30)
+	d.Window.ByModel[report.Rows] = append([]report.Named{{Name: "kötü ‮gnp.exe‬ <i>&\"'\x00\x1b", Value: 3e6}, {Name: long, Value: 2.5e6}}, d.Window.ByModel[report.Rows]...)
+	d.Latency = append([]Latency{{Model: long, P95: 1, HasP95: true}}, d.Latency...)
+	tpl := Template{Title: "a", Period: "7d", Sections: []Section{{Kind: "highlights", Width: Half}, {Kind: "batch-models", Width: Half}, {Kind: "llm-latency"}}}
+	msg, err := Render(tpl, d, "Konu", SampleTime())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for part, text := range map[string]string{"html": string(msg.HTML), "text": msg.Text} {
+		if strings.ContainsAny(text, "‮‬\x00\x1b") || strings.Contains(text, long) || !strings.Contains(text, strings.Repeat("uzunad", 9)+"uzuna…") {
+			t.Errorf("%s part keeps a hostile name:\n%q", part, text)
+		}
+	}
+	if strings.Contains(string(msg.HTML), "<i>") || !strings.Contains(string(msg.HTML), "kötü gnp.exe &lt;i&gt;&amp;&#34;&#39;") {
+		t.Errorf("not escaped:\n%s", msg.HTML)
+	}
+	if !strings.Contains(msg.Text, "- kötü gnp.exe <i>&\"'  : 3 milyon") {
+		t.Errorf("text part:\n%s", msg.Text)
+	}
+}
+
 func TestTurkishNumbers(t *testing.T) {
 	for got, want := range map[string]string{
-		words(850): "850", words(48_200): "48,2 bin", words(12_400_000): "12,4 milyon", words(1.2e9): "1,2 milyar", words(250_000): "250 bin",
+		words(850): "850", words(48_200): "48,2 bin", words(12_400_000): "12,4 milyon", words(1.2e9): "1,2 milyar", words(250_000): "250 bin", words(999.7): "1 bin", words(999_499): "999 bin", words(999_700): "1 milyon", words(999_700_000): "1 milyar",
 		money(1234.56): "$1.234,56", money(0.5): "$0,50", group(1234567): "1.234.567", percent(4.54): "%4,5", percent(61.4): "%61",
 		seconds(0.82): "820 ms", seconds(6.4): "6,4 sn",
 		span(day("2026-12-07"), day("2026-12-13")): "7–13 Aralık 2026", span(day("2026-11-28"), day("2026-12-04")): "28 Kasım – 4 Aralık 2026",

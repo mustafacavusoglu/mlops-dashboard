@@ -20,7 +20,7 @@ func TestServedResourcesSkipsMissingCRDs(t *testing.T) {
 	llmisvc := schema.GroupVersionResource{Group: "serving.kserve.io", Version: "v1alpha1", Resource: "llminferenceservices"}
 	cron := schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "cronworkflows"}
 
-	served, missing := ServedResources(client, []schema.GroupVersionResource{isvc, runtimes, llmisvc, cron})
+	served, missing := ServedResources("cluster", client, []schema.GroupVersionResource{isvc, runtimes, llmisvc, cron})
 
 	if want := []schema.GroupVersionResource{isvc, runtimes}; !reflect.DeepEqual(served, want) {
 		t.Fatalf("served = %v, want %v", served, want)

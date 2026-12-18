@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Turkish number and date forms, as the web UI writes them (tr-TR).
@@ -58,11 +60,11 @@ func words(n float64) string {
 		return decimal(v, 0)
 	}
 	switch {
-	case n < 1_000:
+	case n < 999.5:
 		return group(int64(math.Round(n)))
-	case n < 999_950:
+	case n < 999_500: // 999,5 bin and up round to 1.000 bin: "1 milyon"
 		return scaled(n/1e3) + " bin"
-	case n < 999_950_000:
+	case n < 999_500_000:
 		return scaled(n/1e6) + " milyon"
 	}
 	return scaled(n/1e9) + " milyar"
@@ -122,3 +124,55 @@ func dayLabel(t time.Time) string {
 
 // stamp: 15 Aralık 2026, 08:30.
 func stamp(t time.Time) string { return longDate(t) + ", " + t.Format("15:04") }
+
+// maxName is how many characters of a model, job or namespace name a mail
+// shows: one long word would widen it past 640 px in a client that cannot
+// break it (the app shows the whole name).
+const maxName = 60
+
+// clip writes s on one line (control characters as spaces, no bidi control:
+// a name cannot open a line of the text part) and shortens it to at most n
+// characters, the last one "…".
+func clip(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return dropUnsafe(r)
+	}, s)
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n-1]) + "…"
+}
+
+// clipNames clips the names in b's tiles, bars and tables' first column, and
+// the lines of cards and share bars, which may name a model, job or kind.
+func clipNames(b *block) {
+	for i := range b.Tiles {
+		b.Tiles[i].Label = clip(b.Tiles[i].Label, maxName)
+	}
+	for i := range b.Bars {
+		b.Bars[i].Name, b.Bars[i].Sub = clip(b.Bars[i].Name, maxName), clip(b.Bars[i].Sub, maxName)
+	}
+	if b.Table != nil {
+		for _, row := range b.Table.Rows {
+			row[0] = clip(row[0], maxName)
+		}
+	}
+	for i := range b.Cards {
+		b.Cards[i].Text = clip(b.Cards[i].Text, maxName+40)
+	}
+	for i := range b.Ratios {
+		b.Ratios[i].Label = clip(b.Ratios[i].Label, maxName+20)
+	}
+}
+
+// dropUnsafe drops control characters but line breaks and tabs, and bidi
+// controls (a right-to-left override shows "gnp.exe" as "exe.png").
+func dropUnsafe(r rune) rune {
+	if r != '\n' && r != '\r' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+		return -1
+	}
+	return r
+}

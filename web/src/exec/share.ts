@@ -6,6 +6,7 @@
  * path or query, so no access log can record it. Pure, so the tests and the
  * demo server use it as is.
  */
+import { ENV_ID } from '../lib/environments.ts'
 import { BUILTIN_SCREENS } from './screens.ts'
 import { MANAGER_PAGES, validateScreen, type ScreenWidget } from './validate.ts'
 import type { MetricDef, MetricView } from './widget.ts'
@@ -37,10 +38,16 @@ export const LAYOUT_OPTIONS: [ShareLayout, string][] = [['tabs', 'Sekmeli (üstt
 export const LAYOUT_LABEL: Record<ShareLayout, string> = { tabs: 'Sekmeli', stacked: 'Alt alta' }
 /** One page of a link. `widgets: null` is a built-in page with its built-in cards. */
 export type SharePage = { title: string; description?: string; widgets: ScreenWidget[] | null; namespaces?: string[]; target?: ShareTarget; metrics: MetricDef[] }
-/** GET /api/share/meta: the pages a link shows, in order, and how. */
-export type ShareMeta = { pages: SharePage[]; layout: ShareLayout; generatedAt?: string }
-/** One link as GET /api/pages/shares lists it (never the token). `showable`: the server can show it again (GET .../<id>/link). */
-export type ShareLink = { id: string; targets: ShareTarget[]; layout: ShareLayout; label?: string; createdBy: string; createdAt: string; expiresAt?: string; showable?: true }
+/**
+ * GET /api/share/meta: the pages a link shows, in order, and how. `environment`: the one the link is pinned to; the
+ * server names it only when it has more than one, so a server with one environment shows no name.
+ */
+export type ShareMeta = { pages: SharePage[]; layout: ShareLayout; generatedAt?: string; environment?: { id: string; name: string } }
+/**
+ * One link as GET /api/pages/shares lists it (never the token). `showable`: the server can show it again (GET .../<id>/link).
+ * `environment`: the id of the environment the link is pinned to; absent means the default environment.
+ */
+export type ShareLink = { id: string; targets: ShareTarget[]; layout: ShareLayout; label?: string; createdBy: string; createdAt: string; expiresAt?: string; showable?: true; environment?: string }
 
 export const LABEL_MAX = 60
 /** The server refuses a link with more pages than this. */
@@ -91,7 +98,8 @@ export function readShares(body: unknown): ShareLink[] {
   return (Array.isArray(body) ? body : []).flatMap((item): ShareLink[] => {
     const targets = isRecord(item) && Array.isArray(item.targets) ? item.targets.slice(0, MAX_TARGETS).flatMap((t) => readTarget(t) ?? []) : []
     if (!isRecord(item) || !targets.length || typeof item.id !== 'string') return []
-    return [{ id: item.id, targets, layout: readLayout(item.layout), label: text(item.label), createdBy: text(item.createdBy) ?? '', createdAt: text(item.createdAt) ?? '', expiresAt: text(item.expiresAt), ...(item.showable === true ? { showable: true as const } : {}) }]
+    return [{ id: item.id, targets, layout: readLayout(item.layout), label: text(item.label), createdBy: text(item.createdBy) ?? '', createdAt: text(item.createdAt) ?? '', expiresAt: text(item.expiresAt), ...(item.showable === true ? { showable: true as const } : {}),
+      ...(typeof item.environment === 'string' && ENV_ID.test(item.environment) ? { environment: item.environment } : {}) }]
   })
 }
 
@@ -107,7 +115,12 @@ export const NOT_SHOWABLE = 'Bu bağlantının anahtarı sunucuda şifreli sakla
 /** Reads GET /api/share/meta: at most MAX_TARGETS pages, each read by readSharePage. */
 export function readShareMeta(body: unknown): ShareMeta {
   const raw = isRecord(body) ? body : {}
-  return { pages: (Array.isArray(raw.pages) ? raw.pages.slice(0, MAX_TARGETS) : []).map(readSharePage), layout: readLayout(raw.layout), generatedAt: text(raw.generatedAt) }
+  const env = isRecord(raw.environment) ? raw.environment : {}
+  const name = text(env.name)?.trim().slice(0, 40)
+  return {
+    pages: (Array.isArray(raw.pages) ? raw.pages.slice(0, MAX_TARGETS) : []).map(readSharePage), layout: readLayout(raw.layout), generatedAt: text(raw.generatedAt),
+    ...(typeof env.id === 'string' && ENV_ID.test(env.id) && name ? { environment: { id: env.id, name } } : {}),
+  }
 }
 
 /**

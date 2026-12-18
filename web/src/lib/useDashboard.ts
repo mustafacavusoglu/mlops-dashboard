@@ -15,12 +15,12 @@ const isSettling = (data: DashboardResponse) =>
   data.cronWorkflows.some((workflow) => workflow.images.some((image) => image.status === 'checking'))
 
 /**
- * Polls /api/dashboard (a share page: its own URL and headers). Polling pauses while the tab is hidden and resumes
- * with an immediate refresh when it becomes visible again.
+ * Polls /api/dashboard (with the selected environment; a share page: its own URL and headers). Polling pauses while
+ * the tab is hidden and resumes with an immediate refresh when it becomes visible again. Another URL starts over.
  */
-export function useDashboard(url = '/api/dashboard', headers?: Record<string, string>) {
-  const [data, setData] = useState<DashboardResponse | null>(null)
-  const [error, setError] = useState('')
+export function useDashboard(url: string, headers?: Record<string, string>) {
+  // kept with the URL it came from: another URL (another environment) shows nothing of the old one, not even for a frame
+  const [state, setState] = useState<{ url: string; data: DashboardResponse | null; error: string }>({ url, data: null, error: '' })
   const [refreshing, setRefreshing] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const controller = useRef<AbortController | null>(null)
@@ -41,13 +41,13 @@ export function useDashboard(url = '/api/dashboard', headers?: Record<string, st
     let next = RETRY_MS
     try {
       const response = await fetchDashboard(current.signal, url, headers)
-      setData(response)
+      setState({ url, data: response, error: '' })
       loaded.current = true
-      setError('')
       next = isSettling(response) ? FAST_REFRESH_MS : Math.max(MIN_REFRESH_S, response.refreshIntervalSeconds || DEFAULT_REFRESH_S) * 1000
     } catch (cause) {
       if (current.signal.aborted) return
-      setError(cause instanceof Error ? cause.message : 'Dashboard verisi alınamadı.')
+      const error = cause instanceof Error ? cause.message : 'Dashboard verisi alınamadı.'
+      setState((old) => ({ url, data: old.url === url ? old.data : null, error }))
     } finally {
       if (controller.current === current) setRefreshing(false)
     }
@@ -55,6 +55,7 @@ export function useDashboard(url = '/api/dashboard', headers?: Record<string, st
   }, [url, headers])
 
   useEffect(() => {
+    loaded.current = false
     void refresh()
     const onVisibility = () => {
       if (!document.hidden && missedWhileHidden.current) {
@@ -70,5 +71,6 @@ export function useDashboard(url = '/api/dashboard', headers?: Record<string, st
     }
   }, [refresh])
 
-  return { data, error, refreshing, refresh }
+  const shown = state.url === url ? state : { data: null, error: '' }
+  return { data: shown.data, error: shown.error, refreshing, refresh }
 }

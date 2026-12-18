@@ -26,7 +26,8 @@ function OptionInputs({ names, charts = [], options, ctx, onChange }: { names: O
   }
   const select = (name: OptionName, label: string, choices: [string, string][], disabled: string[] = []) => <label key={name}>{label}
     {/* a value the list does not have (a default written out, an unknown one) shows as the default */}
-    <select className="select" value={choices.some(([value]) => value === String(options[OPTION_KEY[name]] ?? '')) ? String(options[OPTION_KEY[name]] ?? '') : ''} onChange={(event) => set(name, event.target.value)}>
+    {/* a disabled choice (bars for a GPU average) draws as the default, so it shows as the default */}
+    <select className="select" value={choices.some(([value]) => value === String(options[OPTION_KEY[name]] ?? '') && !disabled.includes(value)) ? String(options[OPTION_KEY[name]] ?? '') : ''} onChange={(event) => set(name, event.target.value)}>
       {choices.map(([value, text]) => <option key={value} value={value} disabled={disabled.includes(value)}>{text}</option>)}
     </select>
   </label>

@@ -1,0 +1,46 @@
+# MLOps Monitor: diğer ortamlar (isteğe bağlı). Uygulama kendi çalıştığı kümeyi her zaman okur
+# (ENVIRONMENT_ID / ENVIRONMENT_NAME); bu dosya salt okunur izlenecek diğer OpenShift kümelerini listeler.
+# Ayrıntılar: docs/ortamlar.md ve SETUP.md, "Adım 8: Ortam Ekleme (İsteğe Bağlı)".
+#
+# Kullanım (uygulamanın kümesinde, uygulamanın namespace'inde, ör. mlops-apps):
+#   cp deploy/environments.example.yaml deploy/environments.prod.yaml   # adresleri doldurun
+#   oc create configmap mlops-dashboard-environments -n mlops-apps \
+#     --from-file=environments.yaml=deploy/environments.prod.yaml --dry-run=client -o yaml | oc apply -f -
+#   oc rollout restart deployment/mlops-dashboard -n mlops-apps
+#
+# Her ortamın token'ı bu dosyada DEĞİL, mlops-dashboard-environments Secret'ındadır: <id>.token (zorunlu),
+# <id>.ca.crt (isteğe bağlı), <id>.litellm-key (yalnız litellmURL yazılan ortamda, o zaman zorunlu).
+# Kurallar: en çok 8 ortam; bilinmeyen alan, http adresi ya da hatalı değer açılış hatasıdır (log alanın adını yazar).
+# Aşağıdaki adresler uydurmadır: her birini o kümede SETUP.md Adım 8'deki komutlarla bulun.
+environments:
+  # Tam ortam: Kubernetes, Thanos, LiteLLM, console.
+  - id: prod                      # ^[a-z0-9][a-z0-9-]{0,19}$, tekil, ENVIRONMENT_ID olamaz
+    name: Prod                    # ekranda görünen ad, 1-40 karakter, tekil
+    apiURL: https://api.prod.sirket.example:6443          # zorunlu, https, yol yok (oc whoami --show-server)
+    thanosURL: https://thanos-querier-openshift-monitoring.apps.prod.sirket.example   # isteğe bağlı, https
+    litellmURL: https://litellm.apps.prod.sirket.example  # isteğe bağlı, https; yazılırsa prod.litellm-key zorunlu
+    consoleURL: https://console-openshift-console.apps.prod.sirket.example            # isteğe bağlı
+    valuesBranch: PROD            # AZURE_VALUES_REPO_URL_TEMPLATE doluysa zorunlu
+    editorsOnly: false            # true: yalnız editörler görür
+  # LiteLLM'siz ortam: litellmURL yok, LiteLLM sayfaları ve rakamları bu ortamda görünmez.
+  - id: prod3
+    name: Prod3
+    apiURL: https://api.prod3.sirket.example:6443
+    thanosURL: https://thanos-querier-openshift-monitoring.apps.prod3.sirket.example
+    consoleURL: https://console-openshift-console.apps.prod3.sirket.example
+    valuesBranch: PROD3
+  # Yalnız editörlerin gördüğü ortam: yöneticiler ve izleyiciler listede görmez, adresleri 404 verir.
+  - id: sandbox
+    name: Sandbox
+    apiURL: https://api.sandbox.sirket.example:6443
+    thanosURL: https://thanos-querier-openshift-monitoring.apps.sandbox.sirket.example
+    valuesBranch: SANDBOX
+    editorsOnly: true
+  # Felaket kurtarma kümesi, kendi LiteLLM'iyle.
+  - id: dr
+    name: DR
+    apiURL: https://api.dr.sirket.example:6443
+    thanosURL: https://thanos-querier-openshift-monitoring.apps.dr.sirket.example
+    litellmURL: https://litellm.apps.dr.sirket.example
+    consoleURL: https://console-openshift-console.apps.dr.sirket.example
+    valuesBranch: DR

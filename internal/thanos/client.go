@@ -31,10 +31,14 @@ const (
 )
 
 type Client struct {
-	url  string
-	http *http.Client
+	name      string // of its log lines and errors: "thanos", or "<env> thanos" (Named)
+	url       string
+	tokenFile string // its token is read for every request; a missing file sends none
+	http      *http.Client
 }
 
+// New is the local cluster's client: the pod's ServiceAccount token, and
+// OpenShift's service CA trusted beside the system roots.
 func New(baseURL string, timeout time.Duration) *Client {
 	roots, _ := x509.SystemCertPool()
 	if roots == nil {
@@ -43,11 +47,25 @@ func New(baseURL string, timeout time.Duration) *Client {
 	if pem, err := os.ReadFile(serviceCAFile); err == nil {
 		roots.AppendCertsFromPEM(pem)
 	}
+	return NewWith(baseURL, timeout, tokenFile, roots)
+}
+
+// NewWith is a client that sends the token in tokenFile and trusts roots:
+// another environment's Thanos (internal/environments). TLS 1.2 or later,
+// certificates always checked.
+func NewWith(baseURL string, timeout time.Duration, tokenFile string, roots *x509.CertPool) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	return &Client{url: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: timeout, Transport: readonly.Transport(transport),
+	return &Client{name: "thanos", url: strings.TrimRight(baseURL, "/"), tokenFile: tokenFile, http: &http.Client{Timeout: timeout, Transport: readonly.Transport(transport),
 		// the query API answers directly; the service account token is not sent anywhere a redirect points
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// Named makes the client's log lines and errors begin "<env> thanos", so a
+// pod that reads several clusters says which one failed.
+func (c *Client) Named(env string) *Client {
+	c.name = env + " thanos"
+	return c
 }
 
 // Point is one sample: unix seconds and a finite value.
@@ -85,26 +103,27 @@ func (c *Client) get(ctx context.Context, path string, params url.Values) ([]Ser
 	if err != nil {
 		return nil, err
 	}
-	if token, err := os.ReadFile(tokenFile); err == nil {
+	if token, err := os.ReadFile(c.tokenFile); err == nil {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// the transport error names the address and the whole query: log it, do not return it
-		log.Printf("thanos %s: %v", path, err)
-		return nil, fmt.Errorf("thanos %s: connection failed", path)
+		log.Printf("%s %s: %v", c.name, path, err)
+		return nil, fmt.Errorf("%s %s: connection failed", c.name, path)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, fmt.Errorf("thanos read: %w", err)
+		return nil, fmt.Errorf("%s read: %w", c.name, err)
 	}
 	if len(body) > maxBody {
-		return nil, fmt.Errorf("thanos response is larger than %d MiB", maxBody>>20)
+		return nil, fmt.Errorf("%s response is larger than %d MiB", c.name, maxBody>>20)
 	}
 	if resp.StatusCode != http.StatusOK {
-		log.Printf("thanos %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body[:min(len(body), 200)])))
-		return nil, fmt.Errorf("thanos %s: HTTP %d", path, resp.StatusCode)
+		// the status only: a proxy's error body may quote the request headers, the token among them
+		log.Printf("%s %s: HTTP %d", c.name, path, resp.StatusCode)
+		return nil, fmt.Errorf("%s %s: HTTP %d", c.name, path, resp.StatusCode)
 	}
 	var parsed struct {
 		Data struct {
@@ -116,7 +135,7 @@ func (c *Client) get(ctx context.Context, path string, params url.Values) ([]Ser
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("thanos parse: %w", err)
+		return nil, fmt.Errorf("%s parse: %w", c.name, err)
 	}
 	out := make([]Series, 0, len(parsed.Data.Result))
 	for _, r := range parsed.Data.Result {

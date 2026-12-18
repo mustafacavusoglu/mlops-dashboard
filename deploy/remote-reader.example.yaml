@@ -1,0 +1,87 @@
+# MLOps Monitor: başka bir kümeyi (ortamı) salt okunur izlemek için okuyucu hesap.
+# Bu dosya İZLENECEK UZAK KÜMEDE, bir küme yöneticisi tarafından uygulanır (uygulamanın kurulu
+# olduğu kümede değil). Uygulama o kümeye yalnızca bu hesabın token'ıyla ve yalnızca okumak için bağlanır.
+# Ayrıntılar: docs/ortamlar.md ve SETUP.md, "Adım 8: Ortam Ekleme (İsteğe Bağlı)".
+#
+# Kullanım:
+#   1. Uzak kümeye girin:          oc login https://api.prod.sirket.example:6443
+#      Namespace yoksa:            oc create namespace mlops-apps
+#   2. Uygulayın:                  oc apply -f deploy/remote-reader.example.yaml
+#   3. Token'ı ve CA'yı uygulamanın kümesindeki Secret'a taşıyın (token ekrana ve kabuk geçmişine düşmez;
+#      <id> environments.yaml'daki id'dir, ör. prod):
+#        umask 077
+#        oc get secret mlops-dashboard-reader-token -n mlops-apps -o jsonpath='{.data.token}' | base64 -d > /tmp/prod.token
+#        oc get secret mlops-dashboard-reader-token -n mlops-apps -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/prod.ca.crt
+#        oc login <uygulamanın kümesi>
+#        oc create secret generic mlops-dashboard-environments -n mlops-apps \
+#          --from-file=prod.token=/tmp/prod.token --from-file=prod.ca.crt=/tmp/prod.ca.crt
+#        rm -f /tmp/prod.token /tmp/prod.ca.crt
+#
+# İzinler: uygulamanın kendi kümesindeki ClusterRole ile aynı kaynaklar, yalnız list ve watch
+# (deploy/openshift.yaml; deploy/install_test.go ikisinin aynı kaldığını denetler), ve metrikler için
+# OpenShift'in salt okunur cluster-monitoring-view rolü. create, update, patch, delete yoktur.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlops-dashboard-reader
+  namespace: mlops-apps
+automountServiceAccountToken: false
+---
+# list and watch only, on exactly the resources of the local ClusterRole: the
+# app reads through informers and never gets one object.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mlops-dashboard-reader-mlops-apps-remote
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [cronworkflows, workflows]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [pods, namespaces]
+    verbs: [list, watch]
+  - apiGroups: [serving.kserve.io]
+    resources: [inferenceservices, servingruntimes, llminferenceservices]
+    verbs: [list, watch]
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mlops-dashboard-reader-mlops-apps-remote
+subjects:
+  - kind: ServiceAccount
+    name: mlops-dashboard-reader
+    namespace: mlops-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mlops-dashboard-reader-mlops-apps-remote
+---
+# Read-only metrics through thanos-querier; OpenShift's own role.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mlops-dashboard-reader-mlops-apps-monitoring-view
+subjects:
+  - kind: ServiceAccount
+    name: mlops-dashboard-reader
+    namespace: mlops-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-monitoring-view
+---
+# A long-lived token of the ServiceAccount above (OpenShift fills in token and
+# ca.crt). To rotate it: delete this Secret, apply this file again, and copy
+# the new token (step 3 above); the app reads the new token without a restart.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mlops-dashboard-reader-token
+  namespace: mlops-apps
+  annotations:
+    kubernetes.io/service-account.name: mlops-dashboard-reader
+type: kubernetes.io/service-account-token

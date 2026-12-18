@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { readPageSettings, WRITE_HEADERS, type PageSettings, type PublishedScreen } from './pageSettings'
 import type { ManagerPage, ScreenWidget } from './validate'
+import { withEnv } from '../lib/environments'
 import { readRevealed, readShares, TOKEN_PATTERN, type ShareLink, type sharePayload } from './share'
 
 /** A request to an /api URL with the app's headers: the answer's JSON (if any), or why it failed, in Turkish. */
@@ -31,9 +32,12 @@ export const shares = {
     const { data, error } = await request('GET', 'shares')
     return error ? { error } : { links: readShares(data) }
   },
-  /** The new link's token, only when it has the exact token shape; the dialog builds the link from it. */
-  create: async (body: NonNullable<ReturnType<typeof sharePayload>['body']>): Promise<{ token?: string; error?: string }> => {
-    const { data, error } = await request('POST', 'shares', body)
+  /**
+   * The new link's token, only when it has the exact token shape; the dialog builds the link from it.
+   * The link is pinned to `env` (empty: the default environment), which the server checks.
+   */
+  create: async (body: NonNullable<ReturnType<typeof sharePayload>['body']>, env = ''): Promise<{ token?: string; error?: string }> => {
+    const { data, error } = await request('POST', withEnv('shares', env), body)
     const token = typeof data === 'object' && data !== null ? (data as { token?: unknown }).token : undefined
     return error ? { error } : typeof token === 'string' && TOKEN_PATTERN.test(token) ? { token } : { error: 'sunucu bağlantıyı vermedi' }
   },

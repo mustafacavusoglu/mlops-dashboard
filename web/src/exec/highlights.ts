@@ -28,9 +28,9 @@ const scaled = (v: number) => formatNumber(v < 100 ? Math.round(v * 10) / 10 : M
 
 /** A count in words: "850", "48,2 bin", "12,4 milyon", "1,2 milyar". */
 export function words(n: number) {
-  if (n < 1_000) return formatNumber(Math.round(n))
-  if (n < 999_950) return `${scaled(n / 1e3)} bin`
-  if (n < 999_950_000) return `${scaled(n / 1e6)} milyon`
+  if (n < 999.5) return formatNumber(Math.round(n)) // 999,7 rounds to 1.000: say "1 bin"
+  if (n < 999_500) return `${scaled(n / 1e3)} bin`
+  if (n < 999_500_000) return `${scaled(n / 1e6)} milyon`
   return `${scaled(n / 1e9)} milyar`
 }
 

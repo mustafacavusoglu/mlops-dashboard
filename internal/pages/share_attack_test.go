@@ -150,10 +150,10 @@ func TestExpiryBoundaryWithAControlledClock(t *testing.T) {
 		exp.Add(time.Nanosecond):       false,
 		exp.Add(24 * time.Hour):        false,
 	} {
-		if _, _, found := s.lookup(dated.Token, now, shared()); found != alive {
+		if _, _, _, found := s.lookup(dated.Token, now, shared()); found != alive {
 			t.Errorf("at %s: alive %v, want %v", now.Format(time.RFC3339Nano), found, alive)
 		}
-		if _, _, found := s.lookup(forever.Token, now.AddDate(100, 0, 0), shared()); !found {
+		if _, _, _, found := s.lookup(forever.Token, now.AddDate(100, 0, 0), shared()); !found {
 			t.Errorf("a link without expiry ended at %s", now.AddDate(100, 0, 0))
 		}
 	}
@@ -162,10 +162,10 @@ func TestExpiryBoundaryWithAControlledClock(t *testing.T) {
 	for _, days := range []int{7, 30, 90} {
 		at := now.Add(time.Duration(days) * 24 * time.Hour).Truncate(time.Second)
 		link := create(t, s, `{"target":{"kind":"page","id":"exec"},"expiresAt":"`+at.Format(time.RFC3339)+`"}`)
-		if _, _, found := s.lookup(link.Token, at.Add(-time.Second), shared()); !found {
+		if _, _, _, found := s.lookup(link.Token, at.Add(-time.Second), shared()); !found {
 			t.Errorf("%d days: dead a second early", days)
 		}
-		if _, _, found := s.lookup(link.Token, at, shared()); found {
+		if _, _, _, found := s.lookup(link.Token, at, shared()); found {
 			t.Errorf("%d days: alive at expiry", days)
 		}
 	}

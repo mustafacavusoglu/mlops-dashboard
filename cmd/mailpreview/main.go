@@ -7,7 +7,13 @@
 //	go run ./cmd/mailpreview < template.json > mail.html
 //
 // Input: one template JSON on stdin, at most 64 KiB, decoded strictly (an
-// unknown field is refused) and checked as the server checks a saved one.
+// unknown field is refused) and checked as the server checks a saved one
+// (sections may be "width": "half" or, with "layout": "wide", "third", and
+// name an "environment").
+// The sample has two environments (mail.SampleSources): "prod2", "Prod2 (UAT)",
+// the schedule's, and "prod", "Prod", with other figures; a section naming
+// another id shows no data, as the server shows none of an environment it
+// does not list.
 // Output: the mail's HTML on stdout, exit 0. Invalid input: a message on
 // stderr, exit 2; a rendering failure: exit 1.
 package main
@@ -33,8 +39,8 @@ func run(in io.Reader, out, errs io.Writer) int {
 		fmt.Fprintln(errs, "mailpreview: invalid template:", err)
 		return 2
 	}
-	d := mail.Sample(mail.Periods[t.Period]) // as many days as the template covers
-	msg, err := mail.Render(t, d, mail.Subject(t, d.Window, ""), mail.SampleTime())
+	// as many days as the template covers
+	msg, err := mail.RenderSources(t, mail.SampleSources(mail.Periods[t.Period]), "", mail.SampleTime())
 	if err == nil {
 		_, err = out.Write(msg.HTML)
 	}

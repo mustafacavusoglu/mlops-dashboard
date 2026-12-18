@@ -89,6 +89,10 @@ func metricBlock(s Section, period string, d Data) (block, bool) {
 			break
 		}
 		b.Tiles = []tile{figureTile(m.name, s.Metric, v, w.Previous, periodWords[period].against, m.color)}
+		b.total = sumTotal
+		if average {
+			b.Tiles[0].Label, b.total = m.name+" ort.", meanTotal
+		}
 	}
 	return b, true
 }

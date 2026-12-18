@@ -114,7 +114,7 @@ func (s *state) rollUp(keepFrom, firstMonth string) {
 // windows gives, for a local date, the first day whose figures are kept as
 // days and the first month kept at all.
 func windows(today time.Time) (keepFrom, firstMonth string) {
-	first := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, today.Location())
+	first := time.Date(today.Year(), today.Month(), 1, 12, 0, 0, 0, time.UTC) // a calendar date (calendarDay)
 	return first.AddDate(0, -(keptMonthsOfDays - 1), 0).Format(dateLayout), first.AddDate(0, -(maxMonths - 1), 0).Format(monthLayout)
 }
 

@@ -2,6 +2,8 @@ package litellm
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,17 +20,59 @@ import (
 
 // Client talks to the LiteLLM proxy with the master key. It only sends GET.
 type Client struct {
+	env  string // "" or "<env> ": the start of its log lines and errors (Named)
 	base string
 	key  string
 	http *http.Client
 }
 
 // NewClient is the one LiteLLM client of the app: the /api/litellm pages and
-// the period report both read through it.
+// the period report both read through it. It is the local environment's,
+// on the default transport.
 func NewClient(baseURL, masterKey string, timeout time.Duration) *Client {
-	return &Client{base: strings.TrimRight(baseURL, "/"), key: masterKey, http: &http.Client{Timeout: timeout, Transport: readonly.Transport(nil),
+	return newClient(baseURL, masterKey, timeout, http.DefaultTransport)
+}
+
+// NewRemoteClient is another environment's LiteLLM client: it trusts roots
+// (nil: the system's roots only), which are <id>.ca.crt's as well, and
+// speaks TLS 1.2 or later.
+func NewRemoteClient(baseURL, masterKey string, timeout time.Duration, roots *x509.CertPool) *Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return newClient(baseURL, masterKey, timeout, transport)
+}
+
+func newClient(baseURL, masterKey string, timeout time.Duration, next http.RoundTripper) *Client {
+	base := strings.TrimRight(baseURL, "/")
+	pin := pinned{next: next}
+	// an address that does not parse pins nothing: every request is refused
+	if target, err := url.Parse(base); err == nil && target.Host != "" {
+		pin.scheme, pin.host = target.Scheme, target.Host
+	}
+	return &Client{base: base, key: masterKey, http: &http.Client{Timeout: timeout, Transport: readonly.Transport(pin),
 		// the master key is not sent anywhere a redirect points
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// pinned sends requests to the scheme and host of the client's address only
+// and refuses every other before it leaves: the master key goes nowhere else.
+type pinned struct {
+	next         http.RoundTripper
+	scheme, host string
+}
+
+func (p pinned) RoundTrip(req *http.Request) (*http.Response, error) {
+	if p.host == "" || !strings.EqualFold(req.URL.Scheme, p.scheme) || !strings.EqualFold(req.URL.Host, p.host) {
+		return nil, fmt.Errorf("litellm: request to another host refused: the key is sent to its own LiteLLM only")
+	}
+	return p.next.RoundTrip(req)
+}
+
+// Named makes the client's log lines and errors begin with env, so a pod
+// that reads several clusters says which one failed.
+func (c *Client) Named(env string) *Client {
+	c.env = env + " "
+	return c
 }
 
 // Get sends one GET and returns the body, at most maxBody bytes. A non-2xx
@@ -46,16 +90,16 @@ func (c *Client) Get(ctx context.Context, path string, query url.Values) ([]byte
 	res, err := c.http.Do(req)
 	if err != nil {
 		// the transport error names the internal address and the query: log it, do not return it
-		log.Printf("litellm %s: %v", path, err)
-		return nil, fmt.Errorf("LiteLLM %s: connection failed", path)
+		log.Printf("%slitellm %s: %v", c.env, path, err)
+		return nil, fmt.Errorf("%sLiteLLM %s: connection failed", c.env, path)
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
 	if err != nil {
-		return nil, fmt.Errorf("LiteLLM %s: read: %w", path, err)
+		return nil, fmt.Errorf("%sLiteLLM %s: read: %w", c.env, path, err)
 	}
 	if res.StatusCode >= 300 {
-		return nil, &httpError{path: path, status: res.StatusCode}
+		return nil, &httpError{env: c.env, path: path, status: res.StatusCode}
 	}
 	return body, nil
 }
@@ -63,12 +107,13 @@ func (c *Client) Get(ctx context.Context, path string, query url.Values) ([]byte
 // httpError says which list failed and how. LiteLLM's error text is left out:
 // a 401 body quotes parts of the key that was sent.
 type httpError struct {
+	env    string
 	path   string
 	status int
 }
 
 func (e *httpError) Error() string {
-	return fmt.Sprintf("LiteLLM %s: HTTP %d", e.path, e.status)
+	return fmt.Sprintf("%sLiteLLM %s: HTTP %d", e.env, e.path, e.status)
 }
 
 // IsNotFound reports whether LiteLLM answered 404: this version has no such endpoint.
@@ -115,7 +160,7 @@ func (c *Client) items(ctx context.Context, l list) ([]json.RawMessage, error) {
 			}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("LiteLLM %s: unexpected response", l.path)
+			return nil, fmt.Errorf("%sLiteLLM %s: unexpected response", c.env, l.path)
 		}
 		all = append(all, items...)
 		if l.sizeParam == "" || page >= totalPages || len(items) == 0 {

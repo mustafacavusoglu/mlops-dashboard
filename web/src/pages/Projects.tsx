@@ -28,9 +28,9 @@ const envDiffers = (p: Project) => {
 /** The page's filters (multi-select, kept in the route); `kinds` says which types a namespace holds. */
 const projectFilters = (kinds: (namespace: string) => string[]): FilterDef<Project>[] => [
   { key: 'team', label: 'Takım', values: (p) => (p.team ? [p.team] : []) },
-  { key: 'env', label: 'Ortam', values: (p) => (p.environments ?? []).map((e) => `${e.name}:${e.state === 'present' ? 'var' : 'yok'}`),
+  { key: 'env', label: 'Dağıtım ortamı', values: (p) => (p.environments ?? []).map((e) => `${e.name}:${e.state === 'present' ? 'var' : 'yok'}`),
     optionLabel: (v) => { const [name, state] = v.split(/:(?=[^:]*$)/); return `${name}: ${state === 'var' ? 'tanımlı' : 'tanımlı değil'}` } },
-  { key: 'envdiff', label: 'Ortam farkı', values: (p) => (envDiffers(p) ? ['yes'] : []), optionLabel: () => 'Ortamlar arasında farkı olan' },
+  { key: 'envdiff', label: 'Dağıtım ortamı farkı', values: (p) => (envDiffers(p) ? ['yes'] : []), optionLabel: () => 'Dağıtım ortamları arasında farkı olan' },
   { key: 'tur', label: 'İçerdiği tür', values: (p) => kinds(p.namespace), optionLabel: (v) => TYPE_LABELS[v as 'llm'] ?? v, order: ['llm', 'ml', 'custom', 'batch'] },
   { key: 'eksik', label: 'Eksik', values: (p) => [...(projectGap(p) ? ['gap'] : []), ...(p.namespaceExists ? [] : ['nons'])],
     optionLabel: (v) => (v === 'nons' ? 'Namespace’i olmayan' : 'Kaynağı eksik') },
@@ -67,9 +67,9 @@ const columns: Column<Project>[] = [
       : <span className="badge tone-good"><span aria-hidden="true">✓</span>Kaynaklar bulundu</span>,
   },
   {
-    key: 'env', header: 'Ortamlar (batch tanımı)', sortValue: (p) => Number(envDiffers(p)),
+    key: 'env', header: 'Dağıtım ortamları (batch tanımı)', sortValue: (p) => Number(envDiffers(p)),
     render: (p) => p.environments ? <div className="stack"><span className="chip-list wrap">{p.environments.map((e) => <EnvBadge key={e.name} env={e} />)}</span>
-      {envDiffers(p) ? <small className="issue">ortamlar arasında fark var</small> : null}</div> : <span className="muted">—</span>,
+      {envDiffers(p) ? <small className="issue">dağıtım ortamları arasında fark var</small> : null}</div> : <span className="muted">—</span>,
   },
   { key: 'cron', header: 'CronWorkflow', render: (p) => count(p.cronWorkflows), sortValue: (p) => p.cronWorkflows },
   { key: 'isvc', header: 'InferenceService', render: (p) => count(p.inferenceServices), sortValue: (p) => p.inferenceServices },
@@ -85,8 +85,8 @@ function EnvironmentCompare({ environments }: { environments: ProjectEnvironment
   const own = ownEnvironment(environments)
   const read = environments.filter((e) => e.deploys)
   const size = Math.max(0, ...read.map((e) => e.deploys!.length))
-  if (!read.length) return <p className="muted">Ortamların batch tanımları okunmadı.</p>
-  if (!size) return <p className="muted">Hiçbir ortamda batch tanımı (batchDeploys) yok.</p>
+  if (!read.length) return <p className="muted">Dağıtım ortamlarının batch tanımları okunmadı.</p>
+  if (!size) return <p className="muted">Hiçbir dağıtım ortamında batch tanımı (batchDeploys) yok.</p>
   return <>{Array.from({ length: size }, (_, i) => <div key={i} className="table-scroll"><table className="mini-table env-compare">
     <caption>Batch tanımı {i + 1}</caption>
     <thead><tr><th scope="col">Alan</th>{environments.map((e) => <th key={e.name} scope="col">{e.name}{e.own ? ' (bu küme)' : ''}</th>)}</tr></thead>
@@ -118,13 +118,13 @@ export function ProjectDetail({ project }: { project: Project }) {
         ['Takım', project.team],
         ['Açıklama', project.description],
         ['Namespace', <code>{project.namespace}</code>],
-        ['Ortamlar', project.environments && <span className="chip-list wrap">{project.environments.map((e) => <EnvBadge key={e.name} env={e} />)}</span>],
+        ['Dağıtım ortamları', project.environments && <span className="chip-list wrap">{project.environments.map((e) => <EnvBadge key={e.name} env={e} />)}</span>],
         ['Güncellik', project.environments?.some((e) => e.stale) && <span className="issue">{project.environments.filter((e) => e.stale).map((e) => e.name).join(', ')} şu an okunamıyor; son okunabilen değerler gösteriliyor</span>],
       ]} />
     </section>
     <section>
-      <h3>Ortamlara göre batch tanımları</h3>
-      {project.environments ? <EnvironmentCompare environments={project.environments} /> : <p className="muted">values.yaml okunmuyor; ortam bilgisi yok.</p>}
+      <h3>Dağıtım ortamlarına göre batch tanımları</h3>
+      {project.environments ? <EnvironmentCompare environments={project.environments} /> : <p className="muted">values.yaml okunmuyor; dağıtım ortamı bilgisi yok.</p>}
     </section>
   </div>
 }
@@ -157,7 +157,7 @@ export function Projects({ projects, models, cronWorkflows, namespace, filter, n
     { key: 'cron', label: 'Batch işi olan', value: count('cron') },
     { key: 'isvc', label: 'Modeli olan', value: count('isvc') },
     { key: 'gap', label: 'Kaynağı eksik', value: count('gap'), sub: 'Namespace veya kaynak yok', tone: 'critical' as const },
-    ...(projects.some((p) => p.environments) ? [{ key: 'envdiff', label: 'Ortam farkı olan', value: count('envdiff'), sub: 'Batch tanımı ortamlar arasında farklı', tone: 'warning' as const }] : []),
+    ...(projects.some((p) => p.environments) ? [{ key: 'envdiff', label: 'Dağıtım ortamı farkı olan', value: count('envdiff'), sub: 'Batch tanımı dağıtım ortamları arasında farklı', tone: 'warning' as const }] : []),
   ]
   const visible = applyFilters(projects, defs, sel).filter((p) => matchesQuery(query, p.key, p.namespace, p.team, p.name))
   const shown = useMemo(() => columns.filter((c) => (c.key !== 'env' || projects.some((p) => p.environments))), [projects])
@@ -165,7 +165,7 @@ export function Projects({ projects, models, cronWorkflows, namespace, filter, n
   return <div className="page">
     <KpiRow items={kpis} active={activeKey} onSelect={(key) => pick(quick(key))} />
     {((rows) =>
-      <Panel title="Proje kapsamı" subtitle="Proje JSON’undaki her proje, namespace’inde bulunanlar ve values.yaml’ın ortamları · * bu kümenin ortamı, sayı batch tanımı · satırı açınca ortamlar karşılaştırılır"
+      <Panel title="Proje kapsamı" subtitle="Proje JSON’undaki her proje, namespace’inde bulunanlar ve values.yaml’ın dağıtım ortamları · * bu kümenin dağıtım ortamı, sayı batch tanımı · satırı açınca dağıtım ortamları karşılaştırılır"
         actions={<SearchInput value={query} onChange={setQuery} placeholder="Proje, namespace veya takım ara" />}>
         <MultiFilter views={views} selection={sel} onChange={pick} shown={rows.length} total={projects.length} noun="proje" />
         <FilterBar namespace={namespace} filter="all" shown={rows.length} total={projects.length} navigate={navigate} />

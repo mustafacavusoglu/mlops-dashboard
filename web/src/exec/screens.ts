@@ -44,7 +44,7 @@ export const BUILTIN_SCREENS: Screen[] = [
     ],
   },
   {
-    id: 'exec-inventory', title: 'Envanter', description: 'Tüm modeller ve zamanlanmış işler: türü, takımı, durumu ve ortamı', audience: 'manager',
+    id: 'exec-inventory', title: 'Envanter', description: 'Tüm modeller ve zamanlanmış işler: türü, takımı, durumu ve dağıtım ortamı', audience: 'manager',
     widgets: [{ widget: 'inventory' }],
   },
   {

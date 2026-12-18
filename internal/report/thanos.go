@@ -88,7 +88,7 @@ func cluster(labels map[string]string) (string, bool) { return meanKey, len(labe
 // counts the queries that failed; a day without a point is not in the answer,
 // so the stored figures stay.
 func readThanos(ctx context.Context, client *thanos.Client, rules config.ServingRules, now time.Time) (days map[string]Values, failed, total int) {
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	midnight := startOfDay(now)
 	start := midnight.AddDate(0, 0, -(readDays - 2))
 	end := midnight.Add(time.Hour)
 	// the last point of the fixed 24 h grid: today's level window starts there,

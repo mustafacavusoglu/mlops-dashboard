@@ -61,7 +61,7 @@ const header = `# MLOps Monitor: tek dosyayla kurulum (örnek değerlerle).
 # aynı komutu yeniden çalıştırın; pod yeniden başlamadan bir iki dakikada geçerli olur.
 #
 # Farklı bir namespace ya da uygulama adı için "mlops-apps" ve "mlops-dashboard" adlarını dosyanın
-# tamamında değiştirin, ya da parametreli kurulumu kullanın (README, "Parametreli Kurulum").
+# tamamında değiştirin, ya da parametreli kurulumu kullanın (SETUP.md, "Parametreli Kurulum").
 #
 # Bu dosya deploy/openshift.yaml Template'inden üretilir (deploy/install_test.go); elle düzenlemeyin,
 # kopyasını düzenleyin. Doldurulmuş kopya sır içerir: Git'e eklemeyin (*.prod.yaml .gitignore'dadır).
@@ -453,12 +453,12 @@ func TestTheAppOnlyReads(t *testing.T) {
 	// files are written here and nowhere else; PUT and DELETE are accepted
 	// (never sent: internal/pages makes no client) there and nowhere else
 	allowed := map[string]*regexp.Regexp{
-		"../internal/datafile/datafile.go": regexp.MustCompile(`^os\.(CreateTemp|Rename|Remove)\($`),
+		"../internal/datafile/datafile.go": regexp.MustCompile(`^os\.(CreateTemp|Rename|Remove|Mkdir)\($`),
 		"../internal/pages/pages.go":       regexp.MustCompile(`^http\.Method(Put|Delete|Post)$`),
 		"../internal/pages/mail.go":        regexp.MustCompile(`^http\.Method(Put|Delete|Post)$`),
 	}
 	allowedUsed := map[string]int{}
-	// the files internal/datafile is handed: these three and no other
+	// the files internal/datafile is handed: these four and no other (shares.json in envs/<id> only)
 	var dataFiles []string
 	// whoever makes a client makes it on the read-only transport
 	makesClient := regexp.MustCompile(`http\.Client\{|rest\.InClusterConfig\(|rest\.TransportFor\(|http\.DefaultClient|http\.Get\(|http\.Head\(`)
@@ -499,8 +499,8 @@ func TestTheAppOnlyReads(t *testing.T) {
 	}
 	slices.Sort(dataFiles)
 	dataFiles = slices.Compact(dataFiles)
-	if !slices.Equal(dataFiles, []string{"mail.json", "pages.json", "report.json"}) {
-		t.Errorf("the app writes %q: report.json, pages.json and mail.json only", dataFiles)
+	if !slices.Equal(dataFiles, []string{"mail.json", "pages.json", "report.json", "shares.json"}) {
+		t.Errorf("the app writes %q: report.json, pages.json, mail.json and shares.json only", dataFiles)
 	}
 	for path := range allowed {
 		if allowedUsed[path] == 0 {

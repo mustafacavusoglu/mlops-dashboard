@@ -38,7 +38,7 @@ export function rowDefs(keys: readonly string[], problems: boolean, wholeName = 
     { key: 'team', label: 'Takım', values: (r) => (r.team ? [r.team] : []) },
     { key: 'ns', label: 'Proje', values: (r) => [r.namespace] },
     { key: 'tone', label: 'Durum', values: (r) => [r.tone], optionLabel: (v) => TONE_LABEL[v as Tone] ?? v, order: ['critical', 'neutral', 'info', 'good'] },
-    { key: 'env', label: 'Ortam', values: (r) => r.environments ?? [] },
+    { key: 'env', label: 'Dağıtım ortamı', values: (r) => r.environments ?? [] },
     { key: 'gpu', label: 'GPU kullanımı', values: (r) => (r.kind === 'batch' ? [] : [r.gpuTypes.length ? 'yes' : 'no']), optionLabel: (v) => (v === 'yes' ? 'GPU kullanan' : 'GPU kullanmayan') },
     { key: 'gputype', label: 'GPU türü', values: (r) => r.gpuTypes, optionLabel: (v) => (v === wholeName ? `${v} GPU (tam)` : `${v} GPU (MIG dilimi)`) },
     ...(problems ? [{ key: 'failed', label: 'Son çalışma', values: (r: PageRow) => (r.failed ? ['yes'] : []), optionLabel: () => 'Yalnızca son çalışması sorunlu olanlar' }] : []),

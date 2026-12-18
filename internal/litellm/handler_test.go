@@ -1,6 +1,7 @@
 package litellm
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -113,5 +114,18 @@ func TestNotConfigured(t *testing.T) {
 	NewHandler("", "", time.Second).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/litellm", nil))
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "LITELLM_URL") {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// A named client (another environment's LiteLLM) says which environment
+// failed, and still never passes LiteLLM's text on.
+func TestNamedClientSaysWhichEnvironmentFailed(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "bad key sk-gizli", http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	_, err := NewClient(server.URL, "sk-gizli", time.Second).Named("prod").Get(context.Background(), "/key/list", nil)
+	if err == nil || err.Error() != "prod LiteLLM /key/list: HTTP 401" {
+		t.Fatalf("error = %v", err)
 	}
 }

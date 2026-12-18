@@ -6,6 +6,7 @@
 package mail
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -66,20 +67,42 @@ var averages = []string{report.GPUUtilization, report.GPUAllocation}
 // modelViews are a metric section's views by model, which take a limit.
 var modelViews = []string{"models", "models-table"}
 
-// Section is one block of a template. View and Metric are left out when
-// empty, so a template stored before they existed is written back the same.
+// Section is one block of a template. View, Metric, Width and Environment are
+// left out when empty, so a template stored before they existed is written back the same.
 type Section struct {
 	Kind   string `json:"kind"`
 	Limit  int    `json:"limit,omitempty"`
 	View   string `json:"view,omitempty"`
 	Metric string `json:"metric,omitempty"`
+	// Width "half" or (wide layout only) "third": beside the next sections of
+	// the same width (layout.go); absent: across the mail.
+	Width string `json:"width,omitempty"`
+	// Environment is the id of the environment whose data the section shows;
+	// absent: the schedule's. internal/pages checks that it is listed.
+	Environment string `json:"environment,omitempty"`
 }
+
+// The widths a section may name; absent is the full width.
+const (
+	Half  = "half"
+	Third = "third" // the wide layout only
+)
+
+// Wide is the one layout a template may name: a mail 960 px wide; absent is
+// the standard 640 px.
+const Wide = "wide"
+
+// fullOnly are the kinds that never fit half the mail: litellm-spend shows a
+// day chart with four figures beside it and a table of five columns.
+var fullOnly = []string{"litellm-spend"}
 
 // Template is what a mail shows: a title, a period and its sections.
 type Template struct {
-	ID       string    `json:"id,omitempty"` // filled in answers only, never stored
-	Title    string    `json:"title"`
-	Period   string    `json:"period"`
+	ID     string `json:"id,omitempty"` // filled in answers only, never stored
+	Title  string `json:"title"`
+	Period string `json:"period"`
+	// Layout "wide": 960 px, thirds allowed; absent: 640 px.
+	Layout   string    `json:"layout,omitempty"`
 	Sections []Section `json:"sections"`
 	Builtin  bool      `json:"builtin,omitempty"` // answers only
 }
@@ -87,16 +110,19 @@ type Template struct {
 // Schedule sends a template to recipients daily or weekly at a local time.
 // LastSent, LastError and UpdatedAt are kept by the server; a body's are ignored.
 type Schedule struct {
-	ID         string     `json:"id,omitempty"` // answers only
-	Template   string     `json:"template"`
-	Frequency  string     `json:"frequency"`         // daily, weekly
-	Weekday    int        `json:"weekday,omitempty"` // 1 (Monday) to 7, weekly only
-	Time       string     `json:"time"`              // HH:MM, REPORT_TIMEZONE
-	Recipients []string   `json:"recipients"`
-	Enabled    bool       `json:"enabled"`
-	Subject    string     `json:"subject,omitempty"`
-	LastSent   *time.Time `json:"lastSent,omitempty"`
-	LastError  string     `json:"lastError,omitempty"`
+	ID         string   `json:"id,omitempty"` // answers only
+	Template   string   `json:"template"`
+	Frequency  string   `json:"frequency"`         // daily, weekly
+	Weekday    int      `json:"weekday,omitempty"` // 1 (Monday) to 7, weekly only
+	Time       string   `json:"time"`              // HH:MM, REPORT_TIMEZONE
+	Recipients []string `json:"recipients"`
+	Enabled    bool     `json:"enabled"`
+	Subject    string   `json:"subject,omitempty"`
+	// Environment is the id of the environment (cluster) whose data it sends;
+	// absent: the default environment. internal/pages checks that it exists.
+	Environment string     `json:"environment,omitempty"`
+	LastSent    *time.Time `json:"lastSent,omitempty"`
+	LastError   string     `json:"lastError,omitempty"`
 	// UpdatedAt is when an editor last saved it: a slot before it is not sent,
 	// so a schedule saved at 15:00 for 09:00 does not go out at once.
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
@@ -111,13 +137,13 @@ type Book struct {
 // Builtins are the ready-made templates; their ids cannot be saved or deleted.
 var Builtins = map[string]Template{
 	"haftalik-batch": {Title: "Haftalık Batch Raporu", Period: "7d", Sections: []Section{
-		{Kind: "summary"}, {Kind: "batch-daily"}, {Kind: "highlights"}, {Kind: "batch-models", Limit: 8},
-		{Kind: "batch-health", Limit: 5}, {Kind: "inventory"}}},
+		{Kind: "summary"}, {Kind: "batch-daily", Width: Half}, {Kind: "highlights", Width: Half}, {Kind: "batch-models", Limit: 8, Width: Half},
+		{Kind: "batch-health", Limit: 5, Width: Half}, {Kind: "inventory"}}},
 	"haftalik-llm": {Title: "Haftalık LLM Raporu", Period: "7d", Sections: []Section{
-		{Kind: "summary"}, {Kind: "llm-daily"}, {Kind: "highlights"}, {Kind: "llm-models", Limit: 6},
-		{Kind: "llm-latency", Limit: 6}, {Kind: "gpu"}}},
+		{Kind: "summary"}, {Kind: "llm-daily", Width: Half}, {Kind: "highlights", Width: Half}, {Kind: "llm-models", Limit: 6, Width: Half},
+		{Kind: "llm-latency", Limit: 6, Width: Half}, {Kind: "gpu"}}},
 	"haftalik-litellm": {Title: "Haftalık LiteLLM Raporu", Period: "7d", Sections: []Section{
-		{Kind: "summary"}, {Kind: "litellm-spend", Limit: 8}, {Kind: "highlights"}, {Kind: "llm-models", Limit: 6}}},
+		{Kind: "summary"}, {Kind: "litellm-spend", Limit: 8}, {Kind: "highlights", Width: Half}, {Kind: "llm-models", Limit: 6, Width: Half}}},
 }
 
 // BuiltinIDs lists the built-ins in a fixed order.
@@ -133,13 +159,16 @@ func Text(s string, min, max int) bool {
 }
 
 // CheckTemplate applies the template rules. Every kind but metric is in a
-// template once at most (the editor offers each once); metric sections repeat.
+// template once at most per environment (so Prod's batch can stand above
+// UAT's); metric sections repeat.
 func CheckTemplate(t Template) error {
 	switch {
 	case !Text(t.Title, 1, MaxTitle) || len(t.Title) > MaxTextBytes:
 		return fmt.Errorf("title must be 1 to %d characters and at most %d bytes, without control characters", MaxTitle, MaxTextBytes)
 	case Periods[t.Period] == 0:
 		return errors.New("period must be 1d, 7d, 14d or 30d")
+	case t.Layout != "" && t.Layout != Wide:
+		return errors.New("layout must be wide or left out")
 	case len(t.Sections) == 0 || len(t.Sections) > MaxSections:
 		return fmt.Errorf("a template has 1 to %d sections", MaxSections)
 	}
@@ -150,11 +179,17 @@ func CheckTemplate(t Template) error {
 		if err := checkView(s); err != nil {
 			return fmt.Errorf("section %d: %w", i+1, err)
 		}
+		if err := checkWidth(s, t.Layout); err != nil {
+			return fmt.Errorf("section %d: %w", i+1, err)
+		}
+		if s.Environment != "" && !EnvironmentID.MatchString(s.Environment) {
+			return fmt.Errorf("section %d: environment must be an environment id", i+1)
+		}
 		if s.Kind == "metric" {
 			continue // checkView checked its metric and limit
 		}
-		if slices.ContainsFunc(t.Sections[:i], func(o Section) bool { return o.Kind == s.Kind }) {
-			return fmt.Errorf("section %d: its kind is in the template already; only metric sections repeat", i+1)
+		if slices.ContainsFunc(t.Sections[:i], func(o Section) bool { return o.Kind == s.Kind && o.Environment == s.Environment }) {
+			return fmt.Errorf("section %d: its kind is in the template already for this environment; only metric sections repeat", i+1)
 		}
 		if s.Limit != 0 && (!slices.Contains(limited, s.Kind) || s.Limit < 1 || s.Limit > MaxLimit) {
 			return fmt.Errorf("section %d: a limit (1 to %d) applies to %s only", i+1, MaxLimit, strings.Join(limited, ", "))
@@ -188,6 +223,53 @@ func checkView(s Section) error {
 	return nil
 }
 
+// checkWidth: absent, or half (or, in the wide layout, third) on a kind that
+// fits half a standard mail; a third of the wide one is as wide. A day chart
+// of more than 7 days is drawn wider all the same (layout.go).
+func checkWidth(s Section, layout string) error {
+	switch {
+	case s.Width == "":
+		return nil
+	case s.Width != Half && s.Width != Third:
+		return errors.New("width must be half, third or left out")
+	case s.Width == Third && layout != Wide:
+		return errors.New("a third of the mail needs the wide layout")
+	case slices.Contains(fullOnly, s.Kind):
+		return fmt.Errorf("%s is too wide for half the mail", s.Kind)
+	}
+	return nil
+}
+
+// Environments are the ids of the environments t's mail shows, each once, in
+// the order its sections name them: a section's own, else def (the schedule's).
+func (t Template) Environments(def string) []string {
+	var out []string
+	for _, s := range t.Sections {
+		if id := cmp.Or(s.Environment, def); !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// RepeatedKind is the place (from 1) of the first section whose kind, metric
+// aside, is in t already for the environment both resolve to: a section's
+// own, else def (the schedule's); 0 when none. CheckTemplate holds the rule
+// for the ids as written; internal/pages for the environments they resolve to.
+func (t Template) RepeatedKind(def string) int {
+	for i, s := range t.Sections {
+		env := cmp.Or(s.Environment, def)
+		if s.Kind != "metric" && slices.ContainsFunc(t.Sections[:i], func(o Section) bool { return o.Kind == s.Kind && cmp.Or(o.Environment, def) == env }) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// EnvironmentID is the form of an environment id (internal/environments
+// lists the ones that exist).
+var EnvironmentID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,19}$`)
+
 // clock is HH:MM, 00:00 to 23:59.
 var clock = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 
@@ -209,6 +291,8 @@ func CheckSchedule(s Schedule, domains []string) error {
 		return fmt.Errorf("subject must be at most %d characters and %d bytes, without line breaks or control characters", MaxSubject, MaxTextBytes)
 	case !ID.MatchString(s.Template):
 		return errors.New("template must be a template id")
+	case s.Environment != "" && !EnvironmentID.MatchString(s.Environment):
+		return errors.New("environment must be an environment id")
 	}
 	for i, r := range s.Recipients {
 		if err := CheckRecipient(r, domains); err != nil {

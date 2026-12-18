@@ -61,7 +61,7 @@ func TestAttackTamperedFileRecipientsRechecked(t *testing.T) {
 	cfg := config.Mail{Enabled: true, Host: "127.0.0.1", Port: n, TLS: config.MailSTARTTLS, From: "rapor@sirket.example", AllowedDomains: []string{"sirket.example"}}
 	s := Open(dir)
 	s.UseMail(&mail.Service{Config: cfg, Location: time.UTC, Send: mail.NewSender(cfg).Send,
-		Collect: func(int, time.Time) mail.Data {
+		Collect: func(string, int, time.Time) mail.Data {
 			return mail.Data{Window: report.Window{From: "2026-12-07", To: "2026-12-13"}}
 		}})
 	logs := captureLog(t, func() {
@@ -221,7 +221,7 @@ func TestAttackCredentialsNeverLeave(t *testing.T) {
 	s.UseMail(&mail.Service{
 		Config:   config.Mail{Enabled: true, Host: "smtp.sirket.example", From: "rapor@sirket.example", AllowedDomains: []string{"sirket.example"}, Username: "rapor-kullanici", Password: "cok-gizli-parola"},
 		Location: time.UTC, Send: f.send,
-		Collect: func(int, time.Time) mail.Data {
+		Collect: func(string, int, time.Time) mail.Data {
 			return mail.Data{Window: report.Window{From: "2026-12-07", To: "2026-12-13", Current: report.Totals{report.Rows: 10}}}
 		},
 	})

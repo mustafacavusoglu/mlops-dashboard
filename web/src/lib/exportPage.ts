@@ -21,6 +21,8 @@ export type ExportInfo = {
   period?: string
   /** The page id, for file names. */
   page: string
+  /** The environment, when the app has several: its name goes in the header, its id in the file names. */
+  environment?: { id: string; name: string }
   /** Elements with this class (buttons, switches) are left out of the picture. */
   skip: string
 }
@@ -28,9 +30,11 @@ export type ExportInfo = {
 const stamp = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'long', timeStyle: 'short' })
 const isoDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
-/** `mlops-rapor-<page>-<YYYY-MM-DD>.<ext>`, the page id reduced to safe characters. */
-export const fileName = (page: string, ext: 'png' | 'pdf', date = new Date()) =>
-  `mlops-rapor-${page.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'sayfa'}-${isoDay(date)}.${ext}`
+const safe = (text: string) => text.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')
+
+/** `mlops-rapor-[<env>-]<page>-<YYYY-MM-DD>.<ext>`, the environment and page ids reduced to safe characters. */
+export const fileName = (page: string, ext: 'png' | 'pdf', date = new Date(), env = '') =>
+  `mlops-rapor-${safe(env) ? `${safe(env)}-` : ''}${safe(page) || 'sayfa'}-${isoDay(date)}.${ext}`
 
 /** The cards of the page that have something drawn, with their topic. */
 const slots = (page: HTMLElement) => [...page.querySelectorAll<HTMLElement>('[data-widget]')]
@@ -137,7 +141,7 @@ function header(ctx: CanvasRenderingContext2D, width: number, info: ExportInfo, 
   ctx.textBaseline = 'alphabetic'
   ctx.fillStyle = '#101828'
   ctx.font = `600 18px ${FONT}`
-  ctx.fillText(['MLOps Monitoring', topic, info.period].filter(Boolean).join(' · '), MARGIN, 38)
+  ctx.fillText(['MLOps Monitoring', info.environment?.name, topic, info.period].filter(Boolean).join(' · '), MARGIN, 38)
   ctx.fillStyle = '#5d6b82'
   ctx.font = `12.5px ${FONT}`
   ctx.fillText(`${info.title} sayfasından · oluşturulma: ${stamp.format(now)}`, MARGIN, 58)
@@ -210,7 +214,7 @@ export async function exportTopics(page: HTMLElement, topics: TopicId[], format:
       ctx.drawImage(d.body, MARGIN * RATIO, (y + HEADER) * RATIO)
       y += HEADER + d.height + MARGIN
     }
-    return [fileOf(await blobOf(out, 'image/png'), fileName(info.page, 'png', now))]
+    return [fileOf(await blobOf(out, 'image/png'), fileName(info.page, 'png', now, info.environment?.id))]
   }
   const files: ExportFile[] = []
   if (format === 'png') {
@@ -219,16 +223,16 @@ export async function exportTopics(page: HTMLElement, topics: TopicId[], format:
       const ctx = out.getContext('2d')!
       header(ctx, d.width + 2 * MARGIN, info, d.title, now)
       ctx.drawImage(d.body, MARGIN * RATIO, HEADER * RATIO)
-      files.push(fileOf(await blobOf(out, 'image/png'), fileName(`${info.page}-${d.topic}`, 'png', now)))
+      files.push(fileOf(await blobOf(out, 'image/png'), fileName(`${info.page}-${d.topic}`, 'png', now, info.environment?.id)))
     }
     return files
   }
 
   if (format === 'pdf-each') {
-    for (const d of drawn) files.push(fileOf(await pdfOf([d], info, now), fileName(`${info.page}-${d.topic}`, 'pdf', now)))
+    for (const d of drawn) files.push(fileOf(await pdfOf([d], info, now), fileName(`${info.page}-${d.topic}`, 'pdf', now, info.environment?.id)))
     return files
   }
-  return [fileOf(await pdfOf(drawn, info, now), fileName(info.page, 'pdf', now))]
+  return [fileOf(await pdfOf(drawn, info, now), fileName(info.page, 'pdf', now, info.environment?.id))]
 }
 
 /** The topics as one PDF: every topic from a new page, as many rows of cards on a page as fit under the header. */

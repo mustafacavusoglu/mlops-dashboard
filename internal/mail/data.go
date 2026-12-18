@@ -111,7 +111,7 @@ func Collect(w report.Window, snap *insight.Snapshot, dash *model.DashboardRespo
 			d.Inventory = append(d.Inventory, *c)
 		}
 	}
-	from, to := localDay(w.From, loc), localDay(w.To, loc).AddDate(0, 0, 1)
+	from, to := localDay(w.From, 0, loc), localDay(w.To, 1, loc)
 	jobs := Count{Label: jobsLabel}
 	type failure struct {
 		name string
@@ -170,8 +170,16 @@ func Collect(w report.Window, snap *insight.Snapshot, dash *model.DashboardRespo
 // jobsLabel names the batch jobs in the inventory.
 const jobsLabel = "Zamanlanmış batch işi"
 
-// localDay is midnight of a report date in loc.
-func localDay(date string, loc *time.Location) time.Time {
-	t := day(date)
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+// localDay is the first instant of the report date plus add days, in loc:
+// midnight, or where clocks go forward at midnight (America/Havana,
+// America/Santiago, Asia/Beirut) and 00:00 does not exist, the change an hour
+// later; time.Date alone would answer 23:00 of the day before. As
+// internal/report's startOfDay.
+func localDay(date string, add int, loc *time.Location) time.Time {
+	t := day(date).AddDate(0, 0, add) // a date in UTC: no summer-time change
+	start := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc)
+	for start.Day() != t.Day() {
+		start = start.Add(time.Hour)
+	}
+	return start
 }

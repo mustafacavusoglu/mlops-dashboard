@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { environmentName, routeEnvOf } from '../lib/environments'
 import { formatDateTime } from '../lib/format'
+import { manyEnvironments, useEnvironment } from '../lib/useEnvironments'
 import { dayInput, EXPIRY_OPTIONS, iframeSnippet, LABEL_MAX, LAYOUT_LABEL, LAYOUT_OPTIONS, MAX_EXPIRY_DAYS, sameTarget, shareLink, shareOptions, sharePayload, shareTitle, type Expiry, type ShareLayout, type ShareLink, type ShareTarget } from './share'
 import { CopyField, ShowLinkAction, ShowLinkDialog } from './ShareLinkDialog'
 import { shares } from './usePages'
@@ -10,6 +12,7 @@ import { shares } from './usePages'
  * an end date. This page is ticked first. The links that show this page are
  * listed below: shown again (when the server keeps them sealed) or revoked.
  * Without SHARE_LINK_KEY (`showable` unset) a new link is shown once.
+ * A link is pinned to the selected environment: its holder sees that environment's data only and cannot switch.
  */
 export function ShareDialog({ target, title, published, showable, onClose }: {
   target: ShareTarget; title: string; onClose: () => void
@@ -32,6 +35,10 @@ export function ShareDialog({ target, title, published, showable, onClose }: {
   const [listError, setListError] = useState('')
   const [shown, setShown] = useState<ShareLink>()
   useEffect(() => { dialog.current?.showModal() }, [])
+  const environments = useEnvironment()
+  const many = manyEnvironments(environments)
+  // the default environment goes without `env`, as every link before 0.0.53; without a list the server checks the id
+  const pinned = environments.current ? routeEnvOf(environments.current) : environments.id
 
   const load = async () => {
     const answer = await shares.list()
@@ -46,7 +53,7 @@ export function ShareDialog({ target, title, published, showable, onClose }: {
     const { body, error: invalid } = sharePayload(targets, label, expiry, date, Date.now(), layout)
     if (!body) return setError(invalid ?? '')
     setBusy(true)
-    const answer = await shares.create(body)
+    const answer = await shares.create(body, pinned)
     setBusy(false)
     setError(answer.error ?? '')
     if (answer.token) { setLink(shareLink(window.location.origin, answer.token)); void load() }
@@ -65,6 +72,7 @@ export function ShareDialog({ target, title, published, showable, onClose }: {
     <header className="dialog-header">
       <div><h2 id="share-title">Paylaş</h2>
         <p className="muted">Seçilen sayfaları giriş yapmadan açan bir bağlantı. Bağlantıyı açan herkes sayfaları bir izleyicinin gördüğü gibi görür; Power BI gibi bir sayfaya tek bir iframe ile gömülebilir.</p>
+        {many && environments.current ? <p className="share-env"><strong>{environments.current.name} ortamı için.</strong> Bağlantı yalnız bu ortamın verilerini gösterir; açan kişi ortamı değiştiremez.</p> : null}
       </div>
       <button type="button" className="text-button" onClick={onClose}>Kapat</button>
     </header>
@@ -106,9 +114,10 @@ export function ShareDialog({ target, title, published, showable, onClose }: {
     {listError ? <div className="notice" role="alert">{listError}</div> : null}
     {!links ? (listError ? null : <p className="muted">Yükleniyor…</p>) : !links.length ? <p className="muted">Bu sayfa için bağlantı yok.</p>
       : <table className="mini-table">
-        <thead><tr><th scope="col">Etiket</th><th scope="col">Sayfalar</th><th scope="col">Oluşturan</th><th scope="col">Oluşturulma</th><th scope="col">Bitiş</th><th scope="col" aria-label="İşlem" /></tr></thead>
+        <thead><tr><th scope="col">Etiket</th>{many ? <th scope="col">Ortam</th> : null}<th scope="col">Sayfalar</th><th scope="col">Oluşturan</th><th scope="col">Oluşturulma</th><th scope="col">Bitiş</th><th scope="col" aria-label="İşlem" /></tr></thead>
         <tbody>{links.map((item) => <tr key={item.id}>
           <td>{item.label || <span className="muted">Etiketsiz</span>}</td>
+          {many ? <td>{environmentName(item.environment, environments.list)}</td> : null}
           <td className="wrap">{item.targets.map((t) => shareTitle(t, published) ?? t.id).join(', ')}{item.targets.length > 1 ? <span className="muted"> · {LAYOUT_LABEL[item.layout]}</span> : null}</td>
           <td>{item.createdBy}</td>
           <td>{formatDateTime(item.createdAt)}</td>

@@ -29,9 +29,10 @@ const (
 	// chunk is the longest range of one query: a slow Thanos has to answer a
 	// day, not a week, and a failed day is asked for again without the others.
 	chunk = 24 * time.Hour
-	// queryTimeout bounds one query. It is not UPSTREAM_TIMEOUT: a day of every
-	// workload takes longer than the registry and LiteLLM calls that one is set for.
-	queryTimeout = 30 * time.Second
+	// QueryTimeout bounds one query (the timeout of the client NewSource is
+	// given). It is not UPSTREAM_TIMEOUT: a day of every workload takes longer
+	// than the registry and LiteLLM calls that one is set for.
+	QueryTimeout = 30 * time.Second
 )
 
 // Workload is a Deployment KEDA scales.
@@ -58,9 +59,10 @@ type Source struct {
 	health  model.SourceHealth
 }
 
-func NewSource(thanosURL string, workloads func() []Workload) *Source {
+// NewSource reads through client, which should time out after QueryTimeout.
+func NewSource(client *thanos.Client, workloads func() []Workload) *Source {
 	return &Source{
-		thanos:    thanos.New(thanosURL, queryTimeout),
+		thanos:    client,
 		workloads: workloads,
 		entries:   make(map[string]*entry),
 		health:    model.SourceHealth{State: model.StateSyncing},

@@ -51,7 +51,7 @@ func mailStore(t *testing.T, dir string) (*Store, *fakeSend) {
 	s.UseMail(&mail.Service{
 		Config:   config.Mail{Enabled: true, From: "rapor@sirket.example", AllowedDomains: []string{"sirket.example"}},
 		Location: time.UTC, Send: f.send,
-		Collect: func(days int, now time.Time) mail.Data {
+		Collect: func(env string, days int, now time.Time) mail.Data {
 			return mail.Data{Window: report.Window{From: "2026-12-07", To: "2026-12-13", Current: report.Totals{report.Rows: 1000}}}
 		},
 	})

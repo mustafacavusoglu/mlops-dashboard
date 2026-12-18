@@ -135,6 +135,9 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .topbar-title h1 { font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
 .topbar-title p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
+.topbar-env { color: var(--muted); font-weight: 500; }
+.env-select { display: flex; align-items: center; gap: 8px; }
+.env-select .select { max-width: 200px; }
 .updated { color: var(--muted); font-size: 12px; white-space: nowrap; margin: 0 4px; }
 .icon-button { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 8px;
   background: var(--surface); color: var(--text-2); }
@@ -358,6 +361,9 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
   .updated { display: none; }
   /* the namespace picker takes its own line under the buttons on a phone */
   .topbar-actions .ns-select { flex: 1 1 100%; order: 5; }
+  /* so does the environment select, above it; a long name is cut, never pushes the page wider */
+  .topbar-actions .env-select { flex: 1 1 100%; order: 4; min-width: 0; }
+  .env-select .select { flex: 1; min-width: 0; max-width: none; }
   .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .donut { grid-template-columns: 1fr; justify-items: center; }
   .donut-legend { width: 100%; }
@@ -823,6 +829,7 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .share-page { display: flex; flex-direction: column; gap: 16px; max-width: 1600px; margin: 0 auto; padding: 20px 28px 24px; }
 .share-head h1 { font-size: 19px; font-weight: 650; letter-spacing: -.02em; }
 .share-head p { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.share-env { margin: 6px 0 0; font-size: 13px; }
 .share-foot { padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 @media (max-width: 720px) { .share-page { padding: 14px 14px 18px; } }
 .share-dialog { width: min(720px, calc(100vw - 32px)); }

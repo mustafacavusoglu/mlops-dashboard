@@ -1,17 +1,16 @@
-import { spawn } from 'node:child_process'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import type { ServerResponse } from 'node:http'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { createDemoDashboard, createDemoHistory, forViewer } from './src/mock/demo.ts'
-import { createDemoInsight, createDemoScreens } from './src/mock/exec.ts'
-import { createDemoLitellm } from './src/mock/litellm.ts'
+import { jsonReply, readBody } from './demo/http.ts'
+import { mountMail } from './demo/mail.ts'
+import { forViewer } from './src/mock/demo.ts'
+import { demoEnvironments, demoEnvOf, envDashboard, envHistory, envInsight, envLitellm, envReport } from './src/mock/envs.ts'
+import { createDemoScreens } from './src/mock/exec.ts'
 import { MAX_PUBLISHED, pagePayload, PAGE_ROLES, publishedVisible, publishPayload, rolesOf, type PageSetting, type PublishedScreen } from './src/exec/pageSettings.ts'
 import { MANAGER_PAGES } from './src/exec/validate.ts'
-import { createDemoReport } from './src/mock/report.ts'
 import { BUILTIN_SCREENS } from './src/exec/screens.ts'
 import { LABEL_MAX, MAX_EXPIRY_DAYS, MAX_TARGETS, TOKEN_PATTERN, type ShareLayout, type ShareTarget } from './src/exec/share.ts'
-import { ID_PATTERN, MAX_SCHEDULES, MAX_TEMPLATES, schedulePayload, sectionName, templatePayload, VIEWS, type MailTemplate, type Schedule, type TemplateBody } from './src/mail/mail.ts'
 
 /**
  * `DEMO_THANOS=off npm run dev` shows the app as it is without THANOS_URL: no scaling history, no /api/insight, no /api/report.
@@ -28,9 +27,10 @@ import { ID_PATTERN, MAX_SCHEDULES, MAX_TEMPLATES, schedulePayload, sectionName,
  * X-Share-Token) are kept in memory too; `DEMO_SHARE=off` turns them off. /share/<anything> is a 404, as on the server.
  * New links are sealed (AES-256-GCM, a random key per run) and can be shown again, as with SHARE_LINK_KEY;
  * `DEMO_SHARE_KEY=off` runs without the key (a link is shown once). The seeded links are never showable.
- * /api/mail (e-mail reports) keeps templates and schedules in memory; "send" only records lastSent; previews of the built-ins
- * come from the server's golden files, internal/mail/testdata/<id>.html (not shipped in the image); a custom template's preview is rendered
- * by `go run ./cmd/mailpreview` with the golden files' sample data (a placeholder when Go or the tool is missing). `DEMO_MAIL=off` answers 404, as MAIL_ENABLED=off.
+ * /api/mail (e-mail reports, demo/mail.ts) keeps templates and schedules in memory; `DEMO_MAIL=off` answers 404, as MAIL_ENABLED=off.
+ * Three environments (src/mock/envs.ts): "Prod2 (UAT)" (default), "Prod" (bigger, other names and figures) and "Sandbox"
+ * (small, editors only); every environment-scoped route takes `?env=<id>` and answers 404 for an unknown one, as the server.
+ * A share link is pinned to the environment it was made in. `DEMO_ENVS=off` gives one environment.
  */
 process.env.DEMO_SHAPE ??= 'teams=50,projects=190,llm=20,ml=60,custom=30,batch=80'
 const thanosOff = process.env.DEMO_THANOS === 'off'
@@ -51,9 +51,9 @@ const published: Record<string, PublishedScreen> = {
     widgets: [{ widget: 'gpu-profiles' }, { widget: 'gpu-profile-namespaces' }],
   },
 }
-const PAGE_BODY_LIMIT = 64 * 1024
 const shareOn = process.env.DEMO_SHARE !== 'off'
-type Share = { targets: ShareTarget[]; layout: ShareLayout; label?: string; createdBy: string; createdAt: string; expiresAt?: string; sealed?: string }
+/** `environment`: the id of the environment the link is pinned to (absent: the default one). */
+type Share = { targets: ShareTarget[]; layout: ShareLayout; label?: string; createdBy: string; createdAt: string; expiresAt?: string; sealed?: string; environment?: string }
 /** The demo's share links by the hex SHA-256 of their token, as pages.json holds them; the token is kept only sealed. */
 const shares = new Map<string, Share>()
 const MAX_SHARES = 100
@@ -79,74 +79,34 @@ function unseal(hash: string, sealed?: string): string | undefined {
 }
 // seed links (their tokens are thrown away, so they only fill the editor's list); one has ended
 const DAY = 86_400_000
-for (const [targets, label, createdBy, ago, ends] of [
+for (const [targets, label, createdBy, ago, ends, environment] of [
   [[{ kind: 'page', id: 'exec' }, { kind: 'page', id: 'exec-usage' }], 'Power BI yönetim raporu', 'mlops', 12, undefined],
   [[{ kind: 'screen', id: 'yonetim-ozeti' }], 'Haftalık toplantı', 'ayse', 5, 25],
   [[{ kind: 'page', id: 'exec-capacity' }], 'Geçici denetim erişimi', 'mlops', 40, -10],
-] as [ShareTarget[], string, string, number, number | undefined][]) {
-  shares.set(sha256(randomBytes(32).toString('base64url')), { targets, layout: 'tabs', label, createdBy, createdAt: new Date(Date.now() - ago * DAY).toISOString(), ...(ends !== undefined ? { expiresAt: new Date(Date.now() + ends * DAY).toISOString() } : {}) })
+  [[{ kind: 'page', id: 'exec' }], 'Prod yönetim özeti', 'ayse', 3, undefined, 'prod'],
+] as [ShareTarget[], string, string, number, number | undefined, string?][]) {
+  if (environment && !demoEnvironments(true).some((env) => env.id === environment)) continue
+  shares.set(sha256(randomBytes(32).toString('base64url')), { targets, layout: 'tabs', label, createdBy, createdAt: new Date(Date.now() - ago * DAY).toISOString(), ...(ends !== undefined ? { expiresAt: new Date(Date.now() + ends * DAY).toISOString() } : {}), ...(environment ? { environment } : {}) })
 }
 const scale = process.env.DEMO_SCALE === 'large' ? 10 : 1
-
-const mailOn = process.env.DEMO_MAIL !== 'off'
-const MAIL_DOMAINS = ['sirket.example']
-const MAIL_BUILTINS: MailTemplate[] = [
-  { id: 'haftalik-batch', title: 'Haftalık batch raporu', period: '7d', sections: [{ kind: 'summary' }, { kind: 'highlights' }, { kind: 'batch-daily' }, { kind: 'batch-models', limit: 5 }, { kind: 'batch-health', limit: 5 }] },
-  { id: 'haftalik-llm', title: 'Haftalık LLM (vLLM) raporu', period: '7d', sections: [{ kind: 'summary' }, { kind: 'highlights' }, { kind: 'llm-daily' }, { kind: 'llm-models', limit: 5 }, { kind: 'llm-latency', limit: 5 }, { kind: 'gpu' }] },
-  { id: 'haftalik-litellm', title: 'Haftalık LiteLLM raporu', period: '7d', sections: [{ kind: 'summary' }, { kind: 'highlights' }, { kind: 'litellm-spend', limit: 8 }, { kind: 'llm-models', limit: 5 }] },
-]
-/** The demo's custom templates and schedules by id, in memory, as pages.json holds them. */
-const mailTemplates: Record<string, TemplateBody> = {
-  'aylik-yonetim-ozeti': { title: 'Aylık yönetim özeti', period: '30d', sections: [{ kind: 'summary' }, { kind: 'highlights' }, { kind: 'inventory' }, { kind: 'gpu' }, { kind: 'problems' }] },
-}
-const lastMonday = new Date(Date.now() - ((new Date().getDay() + 6) % 7) * DAY)
-lastMonday.setHours(9, 0, 12, 0)
-const mailSchedules: Record<string, Omit<Schedule, 'id'>> = {
-  'haftalik-batch-pazartesi': { template: 'haftalik-batch', frequency: 'weekly', weekday: 1, time: '09:00', recipients: ['ayse.yilmaz@sirket.example', 'batch-ekibi@sirket.example'], enabled: true, lastSent: lastMonday.toISOString() },
-  'haftalik-litellm-gunluk': { template: 'haftalik-litellm', frequency: 'daily', time: '08:30', recipients: ['finans-raporlari@sirket.example'], enabled: true,
-    lastSent: new Date(Date.now() - DAY).toISOString(), lastError: 'SMTP sunucusuna bağlanılamadı.' },
-}
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-/** A preview until the backend's golden sample exists, and for custom templates: the title and the section names. */
-const mailPlaceholder = (t: MailTemplate) => `<!doctype html><html lang="tr"><meta charset="utf-8"><body style="margin:0;padding:24px;background:#f4f6f8;font-family:Segoe UI,Arial,sans-serif;color:#1f2933">
-<table width="640" align="center" bgcolor="#ffffff" style="width:640px;margin:0 auto;background:#ffffff;border-collapse:collapse"><tr><td style="padding:20px 24px">
-<p style="margin:0;color:#6b7785;font-size:12px">MLOps Monitoring · demo önizlemesi</p><h1 style="margin:6px 0 12px;font-size:20px">${escapeHtml(t.title)}</h1>
-<ol style="margin:0;padding-left:20px;font-size:14px;line-height:1.7">${t.sections.map((s) => `<li>${escapeHtml(sectionName(s))}${s.kind !== 'metric' && s.view ? ` · ${escapeHtml(VIEWS[s.view as keyof typeof VIEWS] ?? s.view)}` : ''}${s.limit ? ` (ilk ${s.limit})` : ''}</li>`).join('')}</ol>
-<p style="margin:16px 0 0;color:#6b7785;font-size:12px">Gerçek e-posta sunucudaki verilerle bu bölümlerden oluşturulur.</p></td></tr></table></body></html>`
-
-/** Rendered previews by the template's JSON, so the same template is rendered once (until the dev server restarts). */
-const previewCache = new Map<string, string>()
-/**
- * A custom template rendered by the server's own code with the sample data: `go run ./cmd/mailpreview` in the repository root,
- * no shell, the template JSON on stdin, the HTML on stdout. Undefined when Go or the tool is missing, it fails or takes over 10 s.
- */
-function renderPreview(template: TemplateBody): Promise<string | undefined> {
-  const json = JSON.stringify(template)
-  if (previewCache.has(json)) return Promise.resolve(previewCache.get(json))
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = []
-    let done = false
-    const finish = (html?: string) => { if (done) return; done = true; clearTimeout(timer); resolve(html) }
-    const child = spawn('go', ['run', './cmd/mailpreview'], { cwd: new URL('..', import.meta.url), stdio: ['pipe', 'pipe', 'ignore'] })
-    const timer = setTimeout(() => { child.kill(); finish() }, 10_000)
-    child.on('error', () => finish())
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
-    child.on('close', (code) => {
-      // joined before decoding, so a Turkish letter split between two chunks stays whole
-      const html = code === 0 ? Buffer.concat(chunks).toString('utf8') : ''
-      if (html) previewCache.set(json, html)
-      finish(html || undefined)
-    })
-    child.stdin.on('error', () => finish())
-    child.stdin.end(json)
-  })
-}
+const editor = role === 'editor'
+/** The environment a request names, or undefined (then 404, the same body as an unknown route). */
+const envOf = (url?: string) => demoEnvOf(url, editor)
+const NOT_FOUND = { error: 'bulunamadı' }
 
 /** The Go server's Content-Security-Policy (internal/webui/server.go), sent by `vite preview` so the built app is tried under it. */
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
+/** The server's headers of a mail preview (internal/pages): HTML drawn in a sandboxed frame, no script, never cached. */
+function mailPreviewHeaders(res: ServerResponse) {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox")
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Cache-Control', 'no-store')
+}
+
 /**
- * Serves dummy data at /api/me, /api/dashboard, /api/history, /api/insight, /api/report, /api/screens and /api/litellm
+ * Serves dummy data at /api/me, /api/environments, /api/dashboard, /api/history, /api/insight, /api/report, /api/screens and /api/litellm
  * during `npm run dev` and `npm run build && npx vite preview` (the latter under the production CSP); never in the build.
  */
 const demoApi = (): Plugin => ({
@@ -161,6 +121,7 @@ function mount(server: { middlewares: Connect.Server }) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.end(JSON.stringify({ user: role === 'editor' ? 'mlops' : role === 'manager' ? 'yonetici' : 'izleyici', role }))
   })
+  server.middlewares.use('/api/environments', (_req, res) => jsonReply(res)(200, role ? demoEnvironments(editor) : []))
   // the server's rules in short: the editor lists, creates and revokes links (same write guards as pages);
   // the token is returned once and only its hash is kept; a link opens a manager page or a published manager screen
   server.middlewares.use('/api/pages/shares', (req, res) => {
@@ -168,7 +129,7 @@ function mount(server: { middlewares: Connect.Server }) {
     if (!shareOn) return reply(404, { error: 'paylaşım bağlantıları kapalı' })
     if (viewer) return reply(403, { error: 'Bağlantıları yalnız editörler yönetir.' })
     const id = (req.url ?? '/').split('?')[0].replace(/^\//, '')
-    const listed = [...shares.entries()].map(([hash, { sealed, ...share }]) => ({ id: hash.slice(0, 12), ...share, showable: unseal(hash, sealed) !== undefined }))
+    const listed = [...shares.entries()].map(([hash, { sealed, ...share }]) => ({ id: hash.slice(0, 12), ...share, environment: share.environment ?? demoEnvironments(true)[0].id, showable: unseal(hash, sealed) !== undefined }))
     if (req.method === 'GET' && !id) return reply(200, listed)
     if (req.headers['x-mlops-monitor'] !== '1') return reply(403, { error: 'X-MLOps-Monitor başlığı eksik' })
     // a sealed link again: GET <id>/link, with the write guards; unknown, expired or unsealed: one 404
@@ -188,6 +149,12 @@ function mount(server: { middlewares: Connect.Server }) {
       return reply(204)
     }
     if (req.method !== 'POST' || id) return reply(405, { error: 'yalnız GET, POST ve DELETE' })
+    // a link is pinned to the environment it is made in (`?env=`); the default one is stored without it, as before 0.0.53
+    const env = envOf(req.url)
+    if (!env) return reply(404, NOT_FOUND)
+    // as internal/pages: a link shows its data to whoever holds it, so an editors-only environment gets none
+    if (env.editorsOnly) return reply(400, { error: 'Bu ortam yalnızca editörlere açık; paylaşım bağlantısı oluşturulamaz.' })
+    const pinned = env.id === demoEnvironments(true)[0].id ? undefined : env.id
     if (!String(req.headers['content-type']).startsWith('application/json')) return reply(415, { error: 'Content-Type application/json olmalı' })
     readBody(req, reply, (body: { targets?: ShareTarget[]; target?: ShareTarget; layout?: unknown; label?: unknown; expiresAt?: unknown }) => {
       // targets (1 to 10, none twice), or the one target of a 0.0.48 client
@@ -204,7 +171,7 @@ function mount(server: { middlewares: Connect.Server }) {
       const token = randomBytes(32).toString('base64url')
       const hash = sha256(token)
       const sealed = seal(hash, token)
-      shares.set(hash, { ...(sealed ? { sealed } : {}), targets: targets.map((t) => ({ kind: t.kind, id: t.id })), layout, ...(body.label ? { label: body.label as string } : {}), createdBy: 'mlops', createdAt: new Date().toISOString(), ...(expires !== undefined ? { expiresAt: new Date(expires).toISOString() } : {}) })
+      shares.set(hash, { ...(sealed ? { sealed } : {}), targets: targets.map((t) => ({ kind: t.kind, id: t.id })), layout, ...(body.label ? { label: body.label as string } : {}), createdBy: 'mlops', createdAt: new Date().toISOString(), ...(expires !== undefined ? { expiresAt: new Date(expires).toISOString() } : {}), ...(pinned ? { environment: pinned } : {}) })
       reply(201, { id: hash.slice(0, 12), token, url: `/share#${token}` })
     })
   })
@@ -236,13 +203,18 @@ function mount(server: { middlewares: Connect.Server }) {
     const pages = live ? share.targets.flatMap((target) => { const screen = shareTarget(target); return screen ? [{ target, screen }] : [] }) : []
     if (!pages.length || !['meta', 'dashboard', 'insight', 'report'].includes(part)) return reply(404, { error: 'bulunamadı' })
     if (req.method !== 'GET') return reply(405, { error: 'yalnız GET' })
+    // the link's own environment, never one from the request; a link whose environment is gone is a 404 like any other miss
+    const env = demoEnvOf(share!.environment ? `/?env=${share!.environment}` : '/', false)
+    if (!env) return reply(404, { error: 'bulunamadı' })
     const now = new Date()
-    if (part === 'dashboard') return reply(200, forViewer(createDemoDashboard(now, scale)))
-    if (part === 'insight') return thanosOff ? reply(404, { error: 'Thanos kapalı' }) : reply(200, createDemoInsight(now, scale))
-    if (part === 'report') return thanosOff ? reply(404, { error: 'Dönem raporu kapalı' }) : reply(200, createDemoReport(now, scale))
+    if (part === 'dashboard') return reply(200, forViewer(envDashboard(env, now, scale)))
+    if (part === 'insight') return thanosOff ? reply(404, { error: 'Thanos kapalı' }) : reply(200, envInsight(env, now, scale))
+    if (part === 'report') return thanosOff ? reply(404, { error: 'Dönem raporu kapalı' }) : reply(200, envReport(env, now, scale))
     reply(200, {
       pages: pages.map(({ target, screen }) => ({ target, title: screen.title, ...(screen.description ? { description: screen.description } : {}), widgets: screen.widgets, ...(screen.namespaces?.length ? { namespaces: screen.namespaces } : {}), metrics: [] })),
       layout: share!.layout, generatedAt: now.toISOString(),
+      // as internal/pages: the link's environment is named only when there are several
+      ...(demoEnvironments(true).length > 1 ? { environment: { id: env.id, name: env.name } } : {}),
     })
   })
   // the server's rules in short: an editor gets every page with its roles, others the pages for their role;
@@ -302,110 +274,36 @@ function mount(server: { middlewares: Connect.Server }) {
       })
     }
   })
-  // the server's rules in short: editor only; writes carry the app's header; built-ins are read-only; a template a schedule
-  // uses cannot be deleted (409); "send now" once a minute per schedule; the fake send only records lastSent
-  server.middlewares.use('/api/mail', (req, res) => {
-    const reply = jsonReply(res)
-    if (!mailOn) return reply(404, { error: 'bulunamadı' })
-    if (viewer) return reply(403, { error: 'E-posta raporlarını yalnız editörler yönetir.' })
-    const path = (req.url ?? '/').split('?')[0]
-    const route = /^\/(templates|schedules)\/([^/]+)(\/preview|\/send)?$/.exec(path)
-    if (path === '/') {
-      if (req.method !== 'GET') return reply(405, { error: 'yalnız GET' })
-      return reply(200, {
-        enabled: true, from: 'mlops-rapor@sirket.example', allowedDomains: MAIL_DOMAINS, timezone: 'Europe/Istanbul',
-        templates: [...MAIL_BUILTINS.map((t) => ({ ...t, builtin: true })), ...Object.entries(mailTemplates).map(([id, t]) => ({ id, ...t }))],
-        schedules: Object.entries(mailSchedules).map(([id, s]) => ({ id, ...s })),
-      })
-    }
-    if (!route) return reply(404, { error: 'bulunamadı' })
-    const [, kind, id, action] = route
-    const builtin = MAIL_BUILTINS.find((t) => t.id === id)
-    if (!ID_PATTERN.test(id)) return reply(404, { error: 'bulunamadı' })
-    if (action === '/preview') {
-      const template = builtin ?? (Object.hasOwn(mailTemplates, id) ? { id, ...mailTemplates[id] } : undefined)
-      if (kind !== 'templates' || req.method !== 'GET' || !template) return reply(404, { error: 'bulunamadı' })
-      res.setHeader('Content-Type', 'text/html; charset=utf-8')
-      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox")
-      res.setHeader('X-Content-Type-Options', 'nosniff')
-      res.setHeader('Cache-Control', 'no-store')
-      if (builtin) return res.end(existsSync(new URL(`../internal/mail/testdata/${id}.html`, import.meta.url)) ? readFileSync(new URL(`../internal/mail/testdata/${id}.html`, import.meta.url)) : mailPlaceholder(template))
-      return void renderPreview(mailTemplates[id]).then((html) => res.end(html ?? mailPlaceholder(template)))
-    }
-    if (req.headers['x-mlops-monitor'] !== '1') return reply(403, { error: 'X-MLOps-Monitor başlığı eksik' })
-    if (action === '/send') {
-      const schedule = kind === 'schedules' && Object.hasOwn(mailSchedules, id) ? mailSchedules[id] : undefined
-      if (req.method !== 'POST' || !schedule) return reply(404, { error: 'bulunamadı' })
-      const last = Date.parse(schedule.lastSent ?? '') || 0
-      if (Date.now() - last < 60_000) return reply(429, { error: 'Bu gönderim az önce yapıldı; bir dakika sonra yeniden deneyin.' })
-      schedule.lastSent = new Date().toISOString()
-      delete schedule.lastError
-      return reply(202)
-    }
-    if (req.method !== 'PUT' && req.method !== 'DELETE') return reply(405, { error: 'yalnız PUT ve DELETE' })
-    if (kind === 'templates' && builtin) return reply(403, { error: 'Hazır şablonlar değiştirilemez ve silinemez.' })
-    if (req.method === 'DELETE') {
-      const store = kind === 'templates' ? mailTemplates : mailSchedules
-      if (!Object.hasOwn(store, id)) return reply(404, { error: 'bulunamadı' })
-      const users = Object.values(mailSchedules).filter((s) => s.template === id).length
-      if (kind === 'templates' && users) return reply(409, { error: `Bu şablonu ${users} gönderim kullanıyor; önce o gönderimleri silin ya da başka şablona geçirin.` })
-      delete store[id]
-      return reply(204)
-    }
-    if (!String(req.headers['content-type']).startsWith('application/json')) return reply(415, { error: 'Content-Type application/json olmalı' })
-    readBody(req, reply, (body: Record<string, unknown>) => {
-      if (kind === 'templates') {
-        const { body: template, errors } = templatePayload(body ?? {})
-        if (!template) return reply(400, { error: errors[0] })
-        if (!Object.hasOwn(mailTemplates, id) && Object.keys(mailTemplates).length + MAIL_BUILTINS.length >= MAX_TEMPLATES) return reply(409, { error: `En çok ${MAX_TEMPLATES} şablon olabilir.` })
-        mailTemplates[id] = template
-        return reply(204)
-      }
-      const ids = [...MAIL_BUILTINS.map((t) => t.id), ...Object.keys(mailTemplates)]
-      const { body: schedule, errors } = schedulePayload(body ?? {}, MAIL_DOMAINS, ids)
-      if (!schedule) return reply(400, { error: errors[0] })
-      const old = Object.hasOwn(mailSchedules, id) ? mailSchedules[id] : undefined
-      if (!old && Object.keys(mailSchedules).length >= MAX_SCHEDULES) return reply(409, { error: `En çok ${MAX_SCHEDULES} gönderim olabilir.` })
-      mailSchedules[id] = { ...schedule, ...(old?.lastSent ? { lastSent: old.lastSent } : {}), ...(old?.lastError ? { lastError: old.lastError } : {}) }
-      reply(204)
+  // a schedule may name only an environment a link could show (not an editors-only one), as internal/pages
+  mountMail(server, viewer, (url) => envOf(url) !== undefined, () => demoEnvironments(false).map((env) => env.id), mailPreviewHeaders)
+  // the environment-scoped routes: `?env=<id>` (absent: the default); an unknown one, or Sandbox for a non-editor, is a 404
+  const scoped = (path: string, answer: (env: NonNullable<ReturnType<typeof envOf>>, req: Connect.IncomingMessage) => [number, unknown]) =>
+    server.middlewares.use(path, (req, res) => {
+      const env = envOf(req.url)
+      const [status, body] = env ? answer(env, req) : [404, NOT_FOUND]
+      jsonReply(res)(status, body)
     })
-  })
-  server.middlewares.use('/api/dashboard', (_req, res) => {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    const dashboard = createDemoDashboard(new Date(), scale)
+  scoped('/api/dashboard', (env) => {
+    const dashboard = envDashboard(env, new Date(), scale)
     if (process.env.DEMO_PROBLEMS === 'off') dashboard.managerProblems = false
     if (thanosOff) {
       delete dashboard.sources.history
       for (const model of dashboard.models) delete model.history
     }
-    res.end(JSON.stringify(viewer ? forViewer(dashboard) : dashboard))
+    return [200, viewer ? forViewer(dashboard) : dashboard]
   })
-  server.middlewares.use('/api/history', (req, res) => {
+  scoped('/api/history', (env, req) => {
     const query = new URL(req.url ?? '', 'http://demo').searchParams
-    const detail = createDemoHistory(new Date(), query.get('namespace') ?? '', query.get('deployment') ?? '')
-    res.statusCode = detail ? 200 : 404
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.end(JSON.stringify(detail ?? { error: 'geçmiş yok' }))
+    const detail = envHistory(env, new Date(), query.get('namespace') ?? '', query.get('deployment') ?? '')
+    return detail ? [200, detail] : [404, { error: 'geçmiş yok' }]
   })
-  server.middlewares.use('/api/insight', (_req, res) => {
-    res.statusCode = thanosOff ? 404 : 200
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.end(JSON.stringify(thanosOff ? { error: 'Thanos kapalı' } : createDemoInsight(new Date(), scale)))
-  })
-  server.middlewares.use('/api/report', (_req, res) => {
-    res.statusCode = thanosOff ? 404 : 200
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.end(JSON.stringify(thanosOff ? { error: 'Dönem raporu kapalı' } : createDemoReport(new Date(), scale)))
-  })
+  scoped('/api/insight', (env) => (thanosOff ? [404, { error: 'Thanos kapalı' }] : [200, envInsight(env, new Date(), scale)]))
+  scoped('/api/report', (env) => (thanosOff ? [404, { error: 'Dönem raporu kapalı' }] : [200, envReport(env, new Date(), scale)]))
   server.middlewares.use('/api/screens', (_req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.end(JSON.stringify(process.env.DEMO_SCREENS !== 'on' ? { enabled: false, health: { state: 'ready' }, screens: [], metrics: [] } : createDemoScreens(new Date())))
   })
-  server.middlewares.use('/api/litellm', (_req, res) => {
-    res.statusCode = viewer ? 403 : 200
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.end(JSON.stringify(viewer ? { error: 'Bu sayfa yalnızca editör yetkisi olanlara açıktır.' } : createDemoLitellm(new Date())))
-  })
+  scoped('/api/litellm', (env) => (viewer ? [403, { error: 'Bu sayfa yalnızca editör yetkisi olanlara açıktır.' }] : [200, envLitellm(env, new Date())]))
 }
 
 /** What a share link shows: a manager page (saved cards, else null: the built-in ones) or a published manager screen. */
@@ -416,25 +314,6 @@ function shareTarget(target: ShareTarget): { title: string; description?: string
   }
   const screen = target.kind === 'screen' && Object.hasOwn(published, target.id) ? published[target.id] : undefined
   return screen?.audience === 'manager' ? screen : undefined
-}
-
-const jsonReply = (res: import('node:http').ServerResponse) => (status: number, body?: unknown) => {
-  res.statusCode = status
-  if (body !== undefined) res.setHeader('Content-Type', 'application/json; charset=utf-8')
-  res.end(body === undefined ? undefined : JSON.stringify(body))
-}
-
-/** A JSON body of at most 64 KiB, or the error reply. */
-function readBody(req: Connect.IncomingMessage, reply: ReturnType<typeof jsonReply>, then: (body: never) => void) {
-  let body = ''
-  let tooLarge = false
-  req.on('data', (chunk: Buffer) => { body += chunk; if (body.length > PAGE_BODY_LIMIT) tooLarge = true })
-  req.on('end', () => {
-    if (tooLarge) return reply(413, { error: 'gövde 64 KiB’tan büyük' })
-    let parsed: unknown
-    try { parsed = JSON.parse(body) } catch { return reply(400, { error: 'gövde JSON değil' }) }
-    then(parsed as never)
-  })
 }
 
 export default defineConfig({

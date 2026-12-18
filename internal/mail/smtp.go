@@ -154,7 +154,10 @@ func (s *Sender) Send(ctx context.Context, to []string, msg Message) error {
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return client.Quit()
+	// the server took the mail with its reply to the DATA's end: a QUIT that
+	// fails after it is no failed send, which a retry would send again
+	_ = client.Quit()
+	return nil
 }
 
 // login is SMTP AUTH PLAIN (when offered) or LOGIN (Exchange and Microsoft

@@ -5,6 +5,9 @@ import { Topbar, type Theme } from './components/Topbar'
 import { batchIssues, modelIssues, projectGap } from './lib/status'
 import type { ModelType, Sources } from './types'
 import { ConsoleContext } from './lib/console'
+import { apiUrls, requestEnv, resolveEnvironment, routeEnvOf, type Environment } from './lib/environments'
+import { EnvironmentContext, useEnvironments } from './lib/useEnvironments'
+import { mayLeave } from './lib/unsaved'
 import { useDashboard } from './lib/useDashboard'
 import { isManagerScreen, pageAllowed, screensFor } from './lib/roles'
 import { isDetailPage } from './lib/pages'
@@ -68,6 +71,8 @@ function initialTheme(): Theme {
 /** Asks who is signed in first: a user in neither access group gets a plain page and no data is requested. */
 export default function App() {
   const me = useMe()
+  // the environments are known before any data is asked for, so no request goes to an environment the link did not mean
+  const environments = useEnvironments(me.loaded ? me.role : 'none')
   if (!me.loaded) return <div className="loading">Yükleniyor…</div>
   if (me.role === 'none') return <main className="no-access" role="alert">
     {me.retry ? <>
@@ -82,13 +87,21 @@ export default function App() {
       <p>OpenShift hesabınız{me.user ? ` (${me.user})` : ''} izin verilen gruplardan birinde değil. Erişim için MLOps ekibine başvurun.</p>
     </>}
   </main>
-  return <Shell role={me.role} signin={me.signin} />
+  if (!environments.loaded) return <div className="loading">Yükleniyor…</div>
+  return <Shell role={me.role} signin={me.signin} environments={environments.list} />
 }
 
-function Shell({ role, signin }: { role: Role; signin: boolean }) {
+function Shell({ role, signin, environments }: { role: Role; signin: boolean; environments: Environment[] }) {
   const editor = role === 'editor'
-  const { data, error, refreshing, refresh } = useDashboard()
-  const [{ page, namespace: routeNamespace, filter, screen, item }, navigate] = useRoute()
+  const [{ page, namespace: routeNamespace, filter, screen, item, env: routeEnv }, navigate] = useRoute()
+  // the route's environment is text anyone can put in a link: only one the server listed for this user is used
+  const currentEnv = resolveEnvironment(routeEnv, environments)
+  const envId = requestEnv(routeEnv, environments)
+  const urls = useMemo(() => apiUrls(envId), [envId])
+  const envState = useMemo(() => ({ list: environments, current: currentEnv, id: envId }), [environments, currentEnv, envId])
+  // an unknown environment (or the default one named) leaves the hash, so the route always holds one the user may see
+  useEffect(() => { if (environments.length && routeEnv !== routeEnvOf(currentEnv)) navigate({ env: routeEnvOf(currentEnv) }, true) }, [environments.length, routeEnv, currentEnv, navigate])
+  const { data, error, refreshing, refresh } = useDashboard(urls.dashboard)
   // the route's namespace is text anyone can put in a link: only one the data has is used (and shown)
   const namespace = knownNamespace(routeNamespace, data?.namespaces)
   const detail = isDetailPage(page)
@@ -117,16 +130,16 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
   // a page the role may not open (typed or followed as a link) leads to the first page listed for it
   const allowed = pageAllowed(editor, page, screen, !!current, screensLoaded, visible)
   const home = visible[0]
-  useEffect(() => { if (!allowed && home) navigate({ page: home }) }, [allowed, home, navigate])
+  useEffect(() => { if (!allowed && home) navigate({ page: home }, true) }, [allowed, home, navigate])
   // shared screens that still replace a page dropped in 0.0.45 are ignored; the editors are told
   const retired = editor ? screens.shared.screens.filter((item) => item.replaces && !isManagerScreen(item.replaces)) : []
   const usesLite = !!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'litellm'))
-  const lite = useLitellm(editor && (litellmPage || usesLite))
+  const lite = useLitellm(editor && (litellmPage || usesLite), urls.litellm)
   // the manager screens and detail pages, the LLM page (engine figures) and the batch page (batch metrics) read Thanos
   const usesInsight = !!current || detail || page === 'llm' || page === 'ml' || page === 'custom' || page === 'batch'
-  const insight = useInsight(usesInsight)
+  const insight = useInsight(usesInsight, urls.insight)
   // the period report: on screens with a report card and on the MLOps overview
-  const report = useReport(page === 'overview' || (!!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'report'))))
+  const report = useReport(page === 'overview' || (!!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'report'))), urls.report)
   const fixedNamespaces = !!current?.screen.namespaces?.length
 
   useEffect(() => { if (editor) rememberMode(mode) }, [editor, mode])
@@ -198,14 +211,14 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
   const text = current ? { title: current.screen.title, subtitle: current.screen.description ?? '' } : newScreen ? NEW_SCREEN
     : detail ? detailText(page, item, data ?? undefined) : PAGE_TEXT[page] ?? MISSING_SCREEN
 
-  return <ConsoleContext.Provider value={data?.console ?? { url: '', refs: {} }}><div className="layout">
+  return <EnvironmentContext.Provider value={envState}><ConsoleContext.Provider value={data?.console ?? { url: '', refs: {} }}><div className="layout">
     <Sidebar items={navItems} page={page} screen={screen} sources={data?.sources} insight={usesInsight ? insight.data?.health : undefined} open={menuOpen} onNavigate={goTo} onClose={() => setMenuOpen(false)} />
     <div className="main">
-      <Topbar {...text} alert={execMode && data && managerProblemsOn(data) ? <ProblemsAlert models={data.models} cronWorkflows={data.cronWorkflows} navigate={navigate} /> : undefined} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || page === 'shares' || page === 'mail' || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
+      <Topbar {...text} environments={{ list: environments, current: currentEnv, onChange: (next) => { if (mayLeave()) navigate({ env: routeEnvOf(next) }) } }} alert={execMode && data && managerProblemsOn(data) ? <ProblemsAlert models={data.models} cronWorkflows={data.cronWorkflows} navigate={navigate} /> : undefined} mode={mode} onMode={editor ? (next) => next !== mode && navigate({ page: MODE_HOME[next] }) : undefined} namespaces={litellmPage || page === 'shares' || page === 'mail' || fixedNamespaces || detail || page === 'screen' && !current ? null : data?.namespaces ?? []} namespace={namespace} onNamespace={(value) => navigate({ namespace: value })}
         generatedAt={litellmPage ? lite.data?.generatedAt : data?.generatedAt} refreshing={litellmPage ? lite.loading : refreshing}
         onRefresh={() => void (litellmPage ? lite.refresh() : refresh())}
         theme={theme} onTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')} onMenu={() => setMenuOpen(true)} />
-      <main className="content"><ErrorBoundary key={`${page}/${screen}/${item}`} label="Sayfa">
+      <main className="content"><ErrorBoundary key={`${envId}/${page}/${screen}/${item}`} label="Sayfa">
         {signin ? <div className="notice notice-warning" role="status">OpenShift oturum bilginiz okunamadı ya da süresi doldu; şu an yalnızca herkese açık görünümü görüyorsunuz. <a href={SIGN_OUT}>Yeniden giriş yapın</a>.</div> : null}
         {!allowed ? (home ? <div className="loading">Yükleniyor…</div>
           : <div className="notice notice-warning" role="status">Size açılmış bir yönetici sayfası yok. Erişim için MLOps ekibine başvurun.</div>) : litellmPage ? <>
@@ -229,7 +242,7 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
           : newScreen ? <NewScreen audience={execMode ? 'manager' : 'mlops'} screens={screens} navigate={navigate} />
           : page === 'screen' && !screensLoaded ? <div className="loading">Ekran yükleniyor…</div>
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>
-          : page === 'shares' ? <Shares published={publishedScreens} navigate={navigate} />
+          : page === 'shares' ? <Shares published={publishedScreens} navigate={navigate} environments={environments} />
           : page === 'mail' ? <MailPage mail={mail} />
           : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} filter={filter} report={report} />
           : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} insight={insight.data} item={item} />
@@ -239,5 +252,5 @@ function Shell({ role, signin }: { role: Role; signin: boolean }) {
         </>}
       </ErrorBoundary></main>
     </div>
-  </div></ConsoleContext.Provider>
+  </div></ConsoleContext.Provider></EnvironmentContext.Provider>
 }

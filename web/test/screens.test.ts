@@ -170,7 +170,7 @@ bad({ ...base, title: 'iki\nsatır' }, 'title')
   const { nextRoute, parseHash, routeHash } = await import('../src/lib/useRoute.ts')
   const home = () => 'exec' as const
   const detail = parseHash('#/exec-model?id=rag-platform%2Fllama-3-1-70b-instruct', home)
-  assert.deepEqual(detail, { page: 'exec-model', namespace: 'all', filter: 'all', screen: '', item: 'rag-platform/llama-3-1-70b-instruct' })
+  assert.deepEqual(detail, { page: 'exec-model', namespace: 'all', filter: 'all', screen: '', item: 'rag-platform/llama-3-1-70b-instruct', env: '' })
   assert.deepEqual(parseHash(`#${routeHash(detail)}`, home), detail, 'the hash reads back unchanged')
   assert.equal(parseHash('#/exec-batch?id=a%2Fb', home).item, 'a/b')
   assert.equal(parseHash('#/exec?id=a%2Fb', home).item, '', 'only a detail page has an item')

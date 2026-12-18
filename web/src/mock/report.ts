@@ -44,9 +44,10 @@ function sum(days: DayValues[]): { totals: Totals; byModel: ByModel } {
   return { totals, byModel }
 }
 
-export function createDemoReport(date: Date, scale = 1): ReportResponse {
-  const { cronWorkflows } = createDemoDashboard(date, scale)
-  const usage = createDemoInsight(date, scale).usage
+/** The report of the given demo dashboard (another demo environment passes its own). */
+export function createDemoReport(date: Date, scale = 1, dashboard = createDemoDashboard(date, scale)): ReportResponse {
+  const { cronWorkflows } = dashboard
+  const usage = createDemoInsight(date, scale, dashboard).usage
   const batchKeys = [...new Set(cronWorkflows.map((w) => w.namespace))]
   // today's level matches the usage page's last 24 hours
   const llm = usage.map((u) => ({ key: `${u.namespace}/${u.workload ?? u.model}/${u.model}`, group: u.model, base: u.requests24h ?? 0, perRequest: u.requests24h ? (u.tokens24h ?? 0) / u.requests24h : 0 }))

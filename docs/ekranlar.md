@@ -31,7 +31,7 @@ Yönetici görünümünün beş sayfası vardır; her biri tek bir soruyu yanıt
 | **Özet** | `exec` | Nasıl gidiyoruz? | Dönem bölümü (dönem seçici, dönem özeti rakamları, öne çıkanlar); Genel Durum bölümü (envanter özeti, takımlara göre modeller, ilk 6 takım). |
 | **Kullanım** | `exec-usage` | Ne kadar kullanılıyor, ne kadara? | Dönem seçici; LLM günlük seyri ve model başına; Batch günlük seyri ve model başına; LiteLLM harcaması. |
 | **Kapasite** | `exec-capacity` | GPU yetiyor mu? | GPU türlerine göre doluluk; GPU dönem seyri; GPU’ları tutan projeler. |
-| **Envanter** | `exec-inventory` | Neler var? | Tüm modeller ve zamanlanmış işler tek listede (tür, takım, proje, durum, ortam ve GPU kullanımına göre süzülür). Satıra tıklayınca ayrıntı sayfası açılır. |
+| **Envanter** | `exec-inventory` | Neler var? | Tüm modeller ve zamanlanmış işler tek listede (tür, takım, proje, durum, dağıtım ortamı ve GPU kullanımına göre süzülür). Satıra tıklayınca ayrıntı sayfası açılır. |
 | **Takımlar** | `exec-teams` | Kim neyi işletiyor? | Takım analizi: takım başına projeler, türlerine göre modeller, sorunlu olanlar ve tutulan GPU. |
 
 0.0.45 ile **Güvenilirlik** (`exec-reliability`) sayfası kaldırıldı; erişilebilirlik, batch takvimi ve motor ayrıntıları MLOps görünümündedir, kartları katalogda durur. Ortak dosyada bu sayfanın yerini alan eski bir ekran yüklenmeye devam eder ama gösterilmez; editörler yönetici sayfalarında bunu söyleyen bir uyarı görür.
@@ -59,8 +59,8 @@ Seçim adreste durur (`?f=team=Risk&team=Analitik&ns=kredi-skor`); bağlantı pa
 |---|---|
 | MLOps · Batch | Son çalışma, Sağlık, Image (Mevcut / Bulunamadı / Hata / kontrol yok), Zamanlama (önümüzdeki 24 saatte çalışacak / askıda), Takım, Proje, Girdi ve Çıktı veritabanı ve tablosu, Sunucu, Tablo bilgisi belirsiz |
 | MLOps · LLM, ML, Custom Serve | Durum, Sağlık, Takım, Proje, GPU türü (tam GPU’nun adı, her MIG profili, GPU’suz), Runtime, Ölçekleme (KEDA planı var / yok / plana uymuyor), sorunlu pod |
-| MLOps · Projeler | Takım, Ortam (her ortamda tanımlı / tanımlı değil), Ortam farkı, İçerdiği tür, Eksik (kaynağı eksik, namespace’i olmayan) |
-| Yönetici sayfaları | Sayfanın üstünde tek bir çubuk; sayfadaki kartların anladığı filtreler: Tür, Takım, Proje, Durum, Ortam, GPU kullanımı (Envanter), Takımın GPU’su (Takımlar; tür seçimleri ayrıca kalır), GPU türü (Kapasite), Model (Kullanım), Son çalışması sorunlu olanlar (Çalışma takvimi; sorunlar gizliyse yok). |
+| MLOps · Projeler | Takım, Dağıtım ortamı (her dağıtım ortamında tanımlı / tanımlı değil), Dağıtım ortamı farkı, İçerdiği tür, Eksik (kaynağı eksik, namespace’i olmayan) |
+| Yönetici sayfaları | Sayfanın üstünde tek bir çubuk; sayfadaki kartların anladığı filtreler: Tür, Takım, Proje, Durum, Dağıtım ortamı, GPU kullanımı (Envanter), Takımın GPU’su (Takımlar; tür seçimleri ayrıca kalır), GPU türü (Kapasite), Model (Kullanım), Son çalışması sorunlu olanlar (Çalışma takvimi; sorunlar gizliyse yok). |
 
 Yönetici sayfasında çubuk sayfanın bütün verisini daraltır; bir filtreyi anlamayan kartta o filtrenin etkisi yalnızca verinin daralmasıdır. Kullanım satırları takım taşımaz; takım, namespace üzerinden projeden ve modellerden eşlenir. Veritabanı, tablo ve sunucu filtreleri yalnızca MLOps görünümündedir.
 
@@ -117,15 +117,28 @@ Batch metrikleri her yerde aynı biçimde gösterilir: “Batch metrikleri · pr
 | Bu çalışmada | Tahmin üretilen satır (“1,6 Mn tahmin”) | Okunan satır ve fark varsa tahminsiz kalan satır (“1,7 Mn satır okundu · 50 B tahminsiz”) | `mlops_batch_total_predicted_rows`, `mlops_batch_current_processed` |
 | Toplam tahmin | Tüm çalışmalarda üretilen tahmin | tüm çalışmalar | `mlops_batch_cumulative_predicted_rows_total` |
 
-## Ortamlar Ve Takımlar
+## Ortamlar
+
+Uygulama birden çok OpenShift kümesini salt okunur görebilir; her küme bir **ortamdır** (ör. “Prod2 (UAT)”, “Prod”). Ortamların nasıl tanımlandığı [Ortamlar](ortamlar.md) belgesindedir. Bu bölüm arayüz tarafını anlatır; aşağıdaki “Dağıtım Ortamları Ve Takımlar” bölümündeki **dağıtım ortamları** ise `values.yaml` dallarıdır, başka bir şeydir (filtrelerde, tablolarda ve ayrıntı sayfalarında “Dağıtım ortamı” diye geçer; adresteki filtre anahtarı eskisi gibi `env`’dir).
+
+- Seçili ortam adresteki `env` parametresidir (ör. `#/exec-usage?env=prod`). Parametre yoksa varsayılan ortam (uygulamanın çalıştığı küme) açılır; eski bağlantılar böylece çalışmaya devam eder. Bilinmeyen ya da kullanıcının göremediği bir ortam adresten silinir ve varsayılan ortam gösterilir.
+- Kullanıcı birden çok ortam görebiliyorsa üst çubukta **Ortam** seçimi ve sayfa başlığının yanında ortamın adı görünür (MLOps ve yönetici görünümünde, her rolde). Tek ortam varsa ikisi de görünmez. Yalnız editörlere açılan ortamlar (`editorsOnly`) yönetici ve izleyiciye listelenmez.
+- Ortam değiştirmek açık sayfayı, filtreyi ve namespace seçimini korur. Düzenlenen bir sayfada ya da ekranda kaydedilmemiş değişiklik varsa önce sorulur; “İptal” denirse ortam değişmez. Önceki ortamın verisi hemen kaldırılır, yenisinin verisi yüklenir; yenileme döngüsü baştan başlar. Kartlar, ayrıntı sayfaları, ölçek geçmişi, dönem raporu ve LiteLLM sayfaları seçili ortamın verisini gösterir. Ekranlar, sayfa ayarları, paylaşım bağlantıları ve e-posta şablonları ortamlar arasında ortaktır.
+- **İndir…**: birden çok ortam varsa ortamın adı her sayfanın başlığına, kimliği dosya adına girer: `mlops-rapor-<ortam>-<sayfa>-<YYYY-MM-DD>.pdf`.
+- **Paylaş**: bağlantı seçili ortam için oluşturulur ve pencere bunu söyler (“Prod ortamı için.”). Bağlantıyı açan kişi yalnız o ortamın verisini görür, ortam değiştiremez; birden çok ortam varsa paylaşılan sayfanın altında ortamın adı yazar. **Paylaşım bağlantıları** sayfası ve Paylaş penceresindeki liste, birden çok ortam varsa **Ortam** sütununu gösterir; tüm ortamların bağlantıları aynı listededir ve her biri iptal edilebilir. Yalnız editörlere açık bir ortamda (demoda Sandbox) bağlantı oluşturulamaz, gönderim de o ortamı seçemez; pencere sunucunun nedenini yazar.
+- **E-posta raporları**: önizleme seçili ortamın verisiyle çizilir; bir gönderim kendi ortamını adlandırır (E-Posta Raporları bölümü).
+
+Demo sunucusu (`npm run dev`) üç ortam gösterir: “Prod2 (UAT)” (varsayılan), “Prod” (daha büyük; namespace’ler `-prd` ile biter, sayılar ve rakamlar farklı) ve “Sandbox” (küçük, yalnız editör; `DEMO_ROLE=viewer` ile listede yoktur). Açılışta “Prod yönetim özeti” adlı bir Prod bağlantısı eklenir. `DEMO_ENVS=off` tek ortamla çalıştırır.
+
+## Dağıtım Ortamları Ve Takımlar
 
 Takım, her projenin `values.yaml` dosyasındaki `project.team` alanından gelir. Değerler okunmuyorsa ya da alan yazılmamışsa takım bilinmez.
 
-Ortamlar `values.yaml` dosyasının okunduğu dallardır: önce bu kümenin kendi dalı (`AZURE_VALUES_BRANCH`), sonra `AZURE_VALUES_OTHER_BRANCHES` listesindekiler (örneğin `PROD,PROD2`). Liste boşsa yalnızca kendi dal vardır.
+Dağıtım ortamları `values.yaml` dosyasının okunduğu dallardır: önce bu kümenin kendi dalı (`AZURE_VALUES_BRANCH`), sonra `AZURE_VALUES_OTHER_BRANCHES` listesindekiler (örneğin `PROD,PROD2`). Liste boşsa yalnızca kendi dal vardır.
 
-- Yönetici görünümü takımı ve ortamı rozet ve sayı olarak gösterir (envanter listesi, ayrıntı sayfaları, **Ortamlar** ve takım kartları).
-- MLOps görünümündeki Projects sayfası, projenin batch tanımlarını (`batchDeploys`) her ortamda kendi ortamıyla karşılaştırır: Image ID, Experiment ID, zamanlama, açık/kapalı, tablolar ve limit. Tanımlar listedeki sıralarına göre eşlenir; kendi ortamdan farklı değer `≠` ile işaretlenir. Image ID’nin imaj kayıt defterindeki (registry) durumu yalnızca kendi ortam için gösterilir.
-- `values.yaml` okunmuyorsa takım ve ortam kartları boş çerçeve göstermez; bilginin okunmadığını söyler.
+- Yönetici görünümü takımı ve dağıtım ortamını rozet ve sayı olarak gösterir (envanter listesi, ayrıntı sayfaları, **Dağıtım ortamları** ve takım kartları).
+- MLOps görünümündeki Projects sayfası, projenin batch tanımlarını (`batchDeploys`) her dağıtım ortamında kendi dağıtım ortamıyla karşılaştırır: Image ID, Experiment ID, zamanlama, açık/kapalı, tablolar ve limit. Tanımlar listedeki sıralarına göre eşlenir; kendi ortamdan farklı değer `≠` ile işaretlenir. Image ID’nin imaj kayıt defterindeki (registry) durumu yalnızca kendi ortam için gösterilir.
+- `values.yaml` okunmuyorsa takım ve dağıtım ortamı kartları boş çerçeve göstermez; bilginin okunmadığını söyler.
 
 ## Yönetici Sayfalarını Düzenleme
 
@@ -242,7 +255,7 @@ Her yönetici sayfasının üst satırında **İndir…** düğmesi vardır. Aç
 | Batch Modeller | batch dönem seyri ve model başına, çalışma takvimi, ilerleme, hatalar, iş başarısı |
 | LiteLLM Harcaması | LiteLLM harcaması ve LiteLLM takım/anahtar/model/kullanıcı kartları |
 | GPU ve Kapasite | GPU türleri, doluluk, kullanım, boşta, MIG, plan sapması, GPU dönem seyri |
-| Genel Durum | envanter, takımlar, ortamlar, açık sorunlar, erişilebilirlik, plana uyum, model listesi |
+| Genel Durum | envanter, takımlar, dağıtım ortamları, açık sorunlar, erişilebilirlik, plana uyum, model listesi |
 | Diğer | özel metrikler ve bu sürümün tanımadığı kartlar |
 
 Bölüm başlıkları ayrıca indirilmez; dönem ve tarihleri her sayfanın başlığına yazılır.
@@ -250,7 +263,7 @@ Bölüm başlıkları ayrıca indirilmez; dönem ve tarihleri her sayfanın baş
 - **PDF**: tek dosya, A4 yatay. Her konu yeni sayfadan başlar. Her sayfanın başında “MLOps Monitoring · konu · dönem ve tarihleri” (ör. “Son 7 gün · 5 – 11 Aralık 2026”), sayfanın adı, oluşturulma zamanı ve “Sayfa n / N” yazar. Sayfa sonları kart satırlarının arasına konur: bir sayfaya sığan kart hiçbir zaman ikiye bölünmez; yalnız bir sayfadan uzun kart (ör. uzun tablo) satır aralarından bölünür.
 - **PNG**: konu başına bir görsel, art arda iner; başlık aynıdır, sayfa numarası yoktur.
 
-Kartlar sayfadaki genişlikleriyle, açık temada ve iki kat çözünürlükte çizilir; seçili dönem, filtreler, ölçüm seçimi ve tablo sıralaması olduğu gibi girer. Düğmeler, dönem seçici, ölçüm seçiciler, sayfalama düğmeleri ve “Tümünü gör” girmez; kaydırılan uzun listelerin yalnız görünen kısmı girer. Dosya adı `mlops-rapor-<sayfa>-<YYYY-MM-DD>.pdf`, PNG’de `mlops-rapor-<sayfa>-<konu>-<YYYY-MM-DD>.png` olur. Dosya tarayıcıda oluşur, sunucuya bir şey gönderilmez.
+Kartlar sayfadaki genişlikleriyle, açık temada ve iki kat çözünürlükte çizilir; seçili dönem, filtreler, ölçüm seçimi ve tablo sıralaması olduğu gibi girer. Düğmeler, dönem seçici, ölçüm seçiciler, sayfalama düğmeleri ve “Tümünü gör” girmez; kaydırılan uzun listelerin yalnız görünen kısmı girer. Dosya adı `mlops-rapor-<sayfa>-<YYYY-MM-DD>.pdf`, PNG’de `mlops-rapor-<sayfa>-<konu>-<YYYY-MM-DD>.png` olur (birden çok ortam varsa `mlops-rapor-` ardından ortamın kimliği gelir, bkz. Ortamlar). Dosya tarayıcıda oluşur, sunucuya bir şey gönderilmez.
 
 Dönem kartlarında: raporun başka günlerde verisi olan bir ölçümün seçilen dönemde hiç verisi yoksa (ör. ayda bir çalışan batch işi, haftalık dönemde) kart **0** ve “bu dönemde tahmin yok” / “bu dönemde veri yok” gösterir; “kaynak bağlı değil” yalnız ölçüm raporun hiçbir yerinde yoksa yazılır. Ortalama olan GPU kartları bu durumda 0 yerine “–” gösterir.
 
@@ -262,7 +275,7 @@ Dönem kartlarında: raporun başka günlerde verisi olan bir ölçümün seçil
 - **Bağlantı oluştur** tam bağlantıyı ve gömme kodunu (`<iframe src="…" width="100%" height="900" style="border:0"></iframe>`) kopyalama düğmeleriyle gösterir. Bağlantı **bir kez** gösterilir; sunucu yalnız özetini saklar, kaybedilen bağlantı yeniden gösterilemez, yenisi oluşturulur.
 - Altta bu sayfanın bağlantıları listelenir (etiket, oluşturan, oluşturulma, bitiş); **İptal et** onaydan sonra bağlantıyı hemen geçersiz kılar.
 
-`/share#<token>` bağlantısı giriş istemez ve sayfayı bir **izleyicinin** gördüğü gibi gösterir: başlık, dönem seçici, kartlar ve altta “MLOps Monitoring · paylaşılan görünüm · <veri zamanı>”. Menü, üst çubuk, düzenleme ve **İndir** yoktur; ayrıntı sayfasına götüren tıklamalar bir şey yapmaz. Dönem ve filtre seçimi yalnız o pencerede kalır. Veriler normal görünüm gibi yenilenir ve yalnız `/api/share/meta`, `/dashboard`, `/insight` ve `/report` adreslerinden, anahtar `X-Share-Token` başlığında gönderilerek okunur; anahtar hiçbir istek adresinde yer almaz. Açık temayla açılır; `?theme=dark` koyu temayı seçer. Bilinmeyen, süresi dolmuş ya da iptal edilmiş bağlantı (açık sayfada da sıradaki yenilemede) yalnız “Bu bağlantı geçersiz ya da süresi dolmuş.” yazar.
+`/share#<token>` bağlantısı giriş istemez ve sayfayı bir **izleyicinin** gördüğü gibi gösterir: başlık, dönem seçici, kartlar ve altta “MLOps Monitoring · paylaşılan görünüm · <ortam> · <veri zamanı>” (ortamın adı yalnız sunucuda birden çok ortam varsa yazar). Menü, üst çubuk, düzenleme ve **İndir** yoktur; ayrıntı sayfasına götüren tıklamalar bir şey yapmaz. Dönem ve filtre seçimi yalnız o pencerede kalır. Veriler normal görünüm gibi yenilenir ve yalnız `/api/share/meta`, `/dashboard`, `/insight` ve `/report` adreslerinden, anahtar `X-Share-Token` başlığında gönderilerek okunur; anahtar hiçbir istek adresinde yer almaz. Açık temayla açılır; `?theme=dark` koyu temayı seçer. Bilinmeyen, süresi dolmuş ya da iptal edilmiş bağlantı (açık sayfada da sıradaki yenilemede) yalnız “Bu bağlantı geçersiz ya da süresi dolmuş.” yazar.
 
 Power BI’da **Web içeriği** kutucuğuna gömme kodu yapıştırılır. Sayfanın çerçeve içinde açılması için Power BI’ın adresi `EMBED_ALLOWED_ORIGINS` içinde olmalıdır (ör. `https://app.powerbi.com`); boşsa paylaşılan sayfa hiçbir sitede çerçeve içinde açılmaz.
 
@@ -335,7 +348,7 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `inventory-summary` | Model envanteri özeti | Küme | full | |
 | `kpi-inventory` | Model ve iş sayısı | Küme | kpi | `type` |
 | `inventory` | Model envanteri (liste) | Küme | full | `type`, `limit` |
-| `environments` | Ortamlar | Küme | half | |
+| `environments` | Dağıtım ortamları | Küme | half | |
 | `kpi-teams` | Takım sayısı | Küme | kpi | |
 | `team-bars` | Takımlara göre modeller | Küme | half | `limit` |
 | `team-table` | Takım analizi | Küme | full | |
@@ -385,7 +398,7 @@ Kaynak sütunu kartın verisinin nereden geldiğini gösterir: **Küme** (OpenSh
 | `litellm-teams` | Geçitteki takımlar | LiteLLM | full | `limit` |
 | `metric` | Özel metrik | Thanos | half | `metric`, `view` |
 
-`gpu-profile-namespaces` kaynağı Küme olduğu için Thanos yokken de görünür; o zaman yalnızca modellerin tuttuğu GPU ve MIG dilimlerini gösterir. Envanter ve takım kartları, `values.yaml` okunmuyorsa takım ve ortam bilgisinin okunmadığını yazar.
+`gpu-profile-namespaces` kaynağı Küme olduğu için Thanos yokken de görünür; o zaman yalnızca modellerin tuttuğu GPU ve MIG dilimlerini gösterir. Envanter ve takım kartları, `values.yaml` okunmuyorsa takım ve dağıtım ortamı bilgisinin okunmadığını yazar.
 
 Seçenekler (yalnız bu beş ad kabul edilir; yeni bir ad eklenmez, çünkü 0.0.51 tanımadığı bir adı taşıyan `pages.json`’u kenara alır ve geri dönüşte yayınlar kaybolur):
 

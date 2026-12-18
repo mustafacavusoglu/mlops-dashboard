@@ -305,10 +305,18 @@ type Console struct {
 	Refs map[string]string `json:"refs"`
 }
 
+// Environment names the cluster an answer is about (internal/environments):
+// the same for editors and viewers, and in a share link's answer.
+type Environment struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type DashboardResponse struct {
-	GeneratedAt            time.Time `json:"generatedAt"`
-	Console                Console   `json:"console"`
-	RefreshIntervalSeconds int       `json:"refreshIntervalSeconds"`
+	GeneratedAt            time.Time   `json:"generatedAt"`
+	Environment            Environment `json:"environment"`
+	Console                Console     `json:"console"`
+	RefreshIntervalSeconds int         `json:"refreshIntervalSeconds"`
 	// ManagerProblems: the manager view may show problems (MANAGER_SHOW_PROBLEMS).
 	ManagerProblems bool           `json:"managerProblems"`
 	Sources         Sources        `json:"sources"`

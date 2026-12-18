@@ -216,6 +216,8 @@ export type DashboardResponse = {
   generatedAt: string
   /** MANAGER_SHOW_PROBLEMS: whether the manager view names problems. Absent (older server): true. */
   managerProblems?: boolean
+  /** The environment (cluster) the answer is about; absent from a server before 0.0.53. */
+  environment?: { id: string; name: string }
   console: Console
   refreshIntervalSeconds: number
   sources: Sources

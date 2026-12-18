@@ -3,6 +3,7 @@
  * server enforces (checked here first so the editor sees why before saving),
  * and the Turkish texts of the page. The demo server uses the same rules.
  */
+import { ENV_ID } from '../lib/environments.ts'
 
 /** The building blocks of a template, in the order the "add" list shows them. `limit`: the section lists a top N. */
 export const SECTIONS = {
@@ -23,7 +24,22 @@ export const SECTIONS = {
 export type SectionKind = keyof typeof SECTIONS
 export const SECTION_KINDS = Object.keys(SECTIONS) as SectionKind[]
 export const isSectionKind = (value: unknown): value is SectionKind => typeof value === 'string' && Object.hasOwn(SECTIONS, value)
-export type Section = { kind: SectionKind; limit?: number; view?: string; metric?: string }
+/** `environment`: the id of the environment whose data the section shows; absent: the schedule's. */
+export type Section = { kind: SectionKind; limit?: number; view?: string; metric?: string; width?: 'half' | 'third'; environment?: string }
+
+/**
+ * A section's width in the mail: across it (absent), half or (wide layout only) a third; consecutive sections of one
+ * width fill a row, a row that cannot be filled takes the widest width that fills it (two thirds: two halves; one: across).
+ */
+export const WIDTHS = { full: 'Tam', half: 'Yarım', third: 'Üçte bir' } as const
+/** The kinds that never fit half the mail (a day chart with four figures and a five-column table), as the server. */
+const FULL_ONLY: readonly SectionKind[] = ['litellm-spend']
+export const canBeHalf = (kind: SectionKind) => !FULL_ONLY.includes(kind)
+/** A template's layout: standard (absent, 640 px) or wide (960 px; thirds allowed). */
+export const LAYOUTS = { standard: 'Standart (640 px)', wide: 'Geniş (960 px)' } as const
+export type Layout = 'wide' | undefined
+/** The widths a section may take in a layout. */
+export const widthsOf = (layout: Layout): (keyof typeof WIDTHS)[] => (layout === 'wide' ? ['full', 'half', 'third'] : ['full', 'half'])
 
 /** How a section draws its figures; absent = the first (today's look). */
 export const VIEWS = { columns: 'Sütun grafik', bars: 'Yatay çubuk', table: 'Tablo' } as const
@@ -60,12 +76,18 @@ export const isPeriod = (value: unknown): value is Period => typeof value === 's
 export const WEEKDAYS = ['pazartesi', 'salı', 'çarşamba', 'perşembe', 'cuma', 'cumartesi', 'pazar'] as const
 export type Frequency = 'daily' | 'weekly'
 
-export type MailTemplate = { id: string; title: string; period: Period; sections: Section[]; builtin?: boolean }
+export type MailTemplate = { id: string; title: string; period: Period; layout?: 'wide'; sections: Section[]; builtin?: boolean }
 export type Schedule = {
   id: string; template: string; frequency: Frequency; weekday?: number; time: string; recipients: string[]; enabled: boolean
   subject?: string; lastSent?: string; lastError?: string
+  /** The environment whose data it sends; absent: the default one. */
+  environment?: string
 }
-export type MailSettings = { enabled: boolean; from: string; allowedDomains: string[]; timezone: string; templates: MailTemplate[]; schedules: Schedule[] }
+/** An environment a section may name (GET /api/mail): an editors-only one is for the preview only, a schedule may not send it. */
+export type MailEnvironment = { id: string; name: string; default: boolean; editorsOnly: boolean }
+export type MailSettings = {
+  enabled: boolean; from: string; allowedDomains: string[]; timezone: string; templates: MailTemplate[]; schedules: Schedule[]; environments: MailEnvironment[]
+}
 
 export const BUILTIN_TEMPLATES = ['haftalik-batch', 'haftalik-llm', 'haftalik-litellm'] as const
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/
@@ -111,9 +133,14 @@ export function newId(title: string, taken: readonly string[]) {
   return id
 }
 
-export type TemplateBody = { title: string; period: Period; sections: Section[] }
-/** The PUT body of a template, or every reason it cannot be saved. */
-export function templatePayload(draft: { title?: unknown; period?: unknown; sections?: unknown }): { body?: TemplateBody; errors: string[] } {
+export type TemplateBody = { title: string; period: Period; layout?: 'wide'; sections: Section[] }
+/**
+ * The PUT body of a template, or every reason it cannot be saved (the server checks that each environment exists).
+ * `defaultEnvironment`: the default environment's id (GET /api/mail marks it); a section naming it is kept as absent (the
+ * schedule's), as the server keeps it, so a kind is not twice for one environment under two spellings.
+ */
+export function templatePayload(draft: { title?: unknown; period?: unknown; layout?: unknown; sections?: unknown },
+  context: { defaultEnvironment?: string } = {}): { body?: TemplateBody; errors: string[] } {
   const errors: string[] = []
   const title = typeof draft.title === 'string' ? draft.title.trim() : ''
   if (!title) errors.push('Başlık boş olamaz.')
@@ -121,7 +148,9 @@ export function templatePayload(draft: { title?: unknown; period?: unknown; sect
   else if (bytes(title) > TEXT_BYTES_MAX) errors.push(`Başlık en çok ${TEXT_BYTES_MAX} bayt olabilir (Türkçe harf 2, simge 4 bayt sayılır).`)
   if (/[\r\n]/.test(title)) errors.push('Başlık satır sonu içeremez.')
   if (!isPeriod(draft.period)) errors.push('Dönem geçersiz.')
-  const list = Array.isArray(draft.sections) ? draft.sections as { kind?: unknown; limit?: unknown; view?: unknown; metric?: unknown }[] : []
+  if (draft.layout !== undefined && draft.layout !== 'wide') errors.push('Düzen Standart ya da Geniş olmalı.')
+  const wide = draft.layout === 'wide'
+  const list = Array.isArray(draft.sections) ? draft.sections as { kind?: unknown; limit?: unknown; view?: unknown; metric?: unknown; width?: unknown; environment?: unknown }[] : []
   if (!list.length) errors.push('En az bir bölüm ekleyin.')
   if (list.length > MAX_SECTIONS) errors.push(`En çok ${MAX_SECTIONS} bölüm olabilir.`)
   const sections: Section[] = []
@@ -129,35 +158,47 @@ export function templatePayload(draft: { title?: unknown; period?: unknown; sect
     const kind = item?.kind
     if (!isSectionKind(kind)) { errors.push(`Bilinmeyen bölüm: ${String(kind)}`); continue }
     const validLimit = (limit: unknown): limit is number => typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= LIMIT_MAX
+    if (item.width !== undefined && item.width !== 'half' && item.width !== 'third') { errors.push(`${SECTIONS[kind].name}: genişlik Tam, Yarım ya da Üçte bir olmalı.`); continue }
+    if (item.width === 'third' && !wide) { errors.push(`${SECTIONS[kind].name}: Üçte bir yalnız Geniş düzende seçilir.`); continue }
+    if (item.width !== undefined && !canBeHalf(kind)) { errors.push(`${SECTIONS[kind].name}: e-postanın yarısına sığmaz; genişliği Tam olmalı.`); continue }
+    // an environment id, or empty / absent: the schedule's
+    if (item.environment !== undefined && item.environment !== '' && (typeof item.environment !== 'string' || !ENV_ID.test(item.environment))) { errors.push(`${SECTIONS[kind].name}: ortam geçersiz.`); continue }
+    // the width and the environment, each only when set: a template stays as it was written before they existed
+    const environment = item.environment && item.environment !== context.defaultEnvironment ? item.environment as string : undefined
+    const width = { ...(item.width === 'half' || item.width === 'third' ? { width: item.width as 'half' | 'third' } : {}), ...(environment ? { environment } : {}) }
     if (kind === 'metric') {
       // a metric block may repeat; the per-model views need a metric with per-model figures and take a top N
       if (!has(METRICS, item.metric)) { errors.push(`Metrik bloğu: bilinmeyen metrik: ${String(item.metric)}`); continue }
       if (!has(METRIC_VIEWS, item.view)) { errors.push(`Metrik bloğu: bilinmeyen görünüm: ${String(item.view)}`); continue }
       const block = { kind, metric: item.metric as MetricKey, view: item.view as MetricView }
-      if (!isModelView(block.view)) { sections.push(block); continue }
+      if (!isModelView(block.view)) { sections.push({ ...block, ...width }); continue }
       if (isAverageMetric(block.metric)) { errors.push(`${sectionName(block)}: GPU metriklerinin model başına değeri yok.`); continue }
       const limit = item.limit ?? DEFAULT_LIMIT
       if (!validLimit(limit)) errors.push(`${sectionName(block)}: gösterilecek sayı 1 ile ${LIMIT_MAX} arasında olmalı.`)
-      else sections.push({ ...block, limit })
+      else sections.push({ ...block, limit, ...width })
       continue
     }
     const { name, limit: limited } = SECTIONS[kind]
-    if (sections.some((s) => s.kind === kind)) { errors.push(`Bir bölüm iki kez eklenemez: ${name}`); continue }
+    // once per environment: Prod's batch may stand above UAT's
+    if (sections.some((s) => s.kind === kind && s.environment === environment)) { errors.push(`Bir bölüm aynı ortam için iki kez eklenemez: ${name}`); continue }
     if (item.metric !== undefined) { errors.push(`${name}: metrik yalnız metrik bloğunda seçilir.`); continue }
     const views = SECTION_VIEWS[kind]
     if (item.view !== undefined && !views?.includes(item.view as never)) { errors.push(views ? `${name}: görünüm ${views.map((v) => VIEWS[v]).join(' ya da ')} olmalı.` : `${name}: görünüm seçilemez.`); continue }
     const view = item.view === undefined ? {} : { view: item.view as string }
-    if (!limited) { sections.push({ kind, ...view }); continue }
+    if (!limited) { sections.push({ kind, ...view, ...width }); continue }
     const limit = item.limit ?? DEFAULT_LIMIT
     if (!validLimit(limit)) errors.push(`${name}: gösterilecek sayı 1 ile ${LIMIT_MAX} arasında olmalı.`)
-    else sections.push({ kind, limit, ...view })
+    else sections.push({ kind, limit, ...view, ...width })
   }
-  return errors.length ? { errors } : { body: { title, period: draft.period as Period, sections }, errors }
+  return errors.length ? { errors } : { body: { title, period: draft.period as Period, ...(wide ? { layout: 'wide' as const } : {}), sections }, errors }
 }
 
-export type ScheduleBody = Pick<Schedule, 'template' | 'frequency' | 'weekday' | 'time' | 'recipients' | 'enabled' | 'subject'>
-/** The PUT body of a schedule, or every reason it cannot be saved. `templates`: the ids it may send. */
-export function schedulePayload(draft: { template?: unknown; frequency?: unknown; weekday?: unknown; time?: unknown; recipients?: unknown; enabled?: unknown; subject?: unknown },
+export type ScheduleBody = Pick<Schedule, 'template' | 'frequency' | 'weekday' | 'time' | 'recipients' | 'enabled' | 'subject' | 'environment'>
+/**
+ * The PUT body of a schedule, or every reason it cannot be saved. `templates`: the ids it may send. `environment`: an
+ * environment id, or empty / absent for the default one (the server checks that it exists).
+ */
+export function schedulePayload(draft: { template?: unknown; frequency?: unknown; weekday?: unknown; time?: unknown; recipients?: unknown; enabled?: unknown; subject?: unknown; environment?: unknown },
   allowedDomains: readonly string[], templates: readonly string[]): { body?: ScheduleBody; errors: string[] } {
   const errors: string[] = []
   if (typeof draft.template !== 'string' || !templates.includes(draft.template)) errors.push('Bir şablon seçin.')
@@ -180,11 +221,14 @@ export function schedulePayload(draft: { template?: unknown; frequency?: unknown
   // a line break in a subject would start a new mail header
   if (/[\r\n]/.test(subject)) errors.push('Konu satır sonu içeremez.')
   if (typeof draft.enabled !== 'boolean') errors.push('Etkin açık ya da kapalı olmalı.')
+  const environment = draft.environment === undefined ? '' : draft.environment
+  if (typeof environment !== 'string' || (environment && !ENV_ID.test(environment))) errors.push('Ortam geçersiz.')
   if (errors.length) return { errors }
   return {
     body: {
       template: draft.template as string, frequency: draft.frequency as Frequency, ...(weekly ? { weekday: draft.weekday as number } : {}),
       time: draft.time as string, recipients, enabled: draft.enabled as boolean, ...(subject ? { subject } : {}),
+      ...(environment ? { environment: environment as string } : {}),
     },
     errors,
   }
@@ -196,10 +240,13 @@ const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item):
 /**
  * One stored section, read defensively: a view or metric outside the lists is
  * dropped (it would index VIEWS or METRICS with a key such as "__proto__");
- * a metric block without a known metric and view is dropped whole.
+ * a metric block without a known metric and view is dropped whole; a width
+ * other than half (or third in a wide template), or one on a kind that cannot
+ * be narrow, is dropped; so is an environment that is not an id.
  */
-function readSection(s: Record<string, unknown> & { kind: SectionKind }): Section[] {
-  const limit = typeof s.limit === 'number' ? { limit: s.limit } : {}
+function readSection(s: Record<string, unknown> & { kind: SectionKind }, wide: boolean): Section[] {
+  const width = (s.width === 'half' || (wide && s.width === 'third')) && canBeHalf(s.kind) ? { width: s.width as 'half' | 'third' } : {}
+  const limit = { ...(typeof s.limit === 'number' ? { limit: s.limit } : {}), ...width, ...(ENV_ID.test(text(s.environment)) ? { environment: text(s.environment) } : {}) }
   if (s.kind === 'metric') {
     const { metric, view } = s
     return typeof metric === 'string' && Object.hasOwn(METRICS, metric) && typeof view === 'string' && Object.hasOwn(METRIC_VIEWS, view)
@@ -216,15 +263,17 @@ export function readMail(data: unknown): MailSettings {
   return {
     enabled: raw.enabled === true, from: text(raw.from), allowedDomains: strings(raw.allowedDomains), timezone: text(raw.timezone),
     templates: list(raw.templates).map((t) => ({
-      id: t.id as string, title: text(t.title) || (t.id as string), period: isPeriod(t.period) ? t.period : '7d',
+      id: t.id as string, title: text(t.title) || (t.id as string), period: isPeriod(t.period) ? t.period : '7d', ...(t.layout === 'wide' ? { layout: 'wide' as const } : {}),
       sections: (Array.isArray(t.sections) ? t.sections : []).filter((s) => isSectionKind(s?.kind))
-        .flatMap((s) => readSection(s)),
+        .flatMap((s) => readSection(s, t.layout === 'wide')),
       ...(t.builtin === true ? { builtin: true } : {}),
     })),
     schedules: list(raw.schedules).map((s) => ({
       id: s.id as string, template: text(s.template), frequency: s.frequency === 'weekly' ? 'weekly' : 'daily',
       ...(typeof s.weekday === 'number' ? { weekday: s.weekday } : {}), time: text(s.time), recipients: strings(s.recipients), enabled: s.enabled === true,
-      ...(text(s.subject) ? { subject: text(s.subject) } : {}), ...(text(s.lastSent) ? { lastSent: text(s.lastSent) } : {}), ...(text(s.lastError) ? { lastError: text(s.lastError) } : {}),
+      ...(text(s.subject) ? { subject: text(s.subject) } : {}), ...(ENV_ID.test(text(s.environment)) ? { environment: text(s.environment) } : {}), ...(text(s.lastSent) ? { lastSent: text(s.lastSent) } : {}), ...(text(s.lastError) ? { lastError: text(s.lastError) } : {}),
     })),
+    environments: (Array.isArray(raw.environments) ? raw.environments : []).flatMap((e): MailEnvironment[] => typeof e === 'object' && e !== null && ENV_ID.test(text(e.id)) && text(e.name)
+      ? [{ id: e.id, name: text(e.name).slice(0, 40), default: e.default === true, editorsOnly: e.editorsOnly === true }] : []),
   }
 }

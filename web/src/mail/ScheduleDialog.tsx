@@ -1,14 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
+import { showEnvironments } from '../lib/environments'
+import { useEnvironment } from '../lib/useEnvironments'
 import { MAX_RECIPIENTS, newId, recipientProblem, scheduleText, schedulePayload, splitRecipients, SUBJECT_MAX, WEEKDAYS, type Frequency, type MailSettings, type Schedule } from './mail'
 import { mailApi } from './useMail'
 
-/** Add or edit a schedule: which template, when, to whom. Every address is checked against the allowed domains as it is added. */
+/**
+ * Add or edit a schedule: which template, which environment's data, when, to whom. Every address is checked against the
+ * allowed domains as it is added. The "Ortam" select shows with more than one environment, or when the schedule names one
+ * (also one the server no longer has: it is shown as not found, and saving it is refused until another is picked).
+ */
 export function ScheduleDialog({ schedule, settings, onDone, onClose }: {
   schedule?: Schedule; settings: MailSettings; onDone: (message: string) => void; onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { dialog.current?.showModal() }, [])
   const { templates, allowedDomains } = settings
+  const { list: environments } = useEnvironment()
+  const defaultEnv = environments.find((env) => env.default)
+  // '' is the default environment: stored without an environment, as a schedule made before there were several
+  const [environment, setEnvironment] = useState(schedule?.environment && schedule.environment !== defaultEnv?.id ? schedule.environment : '')
+  const lostEnv = environment && !environments.some((env) => env.id === environment) ? environment : ''
   const [template, setTemplate] = useState(schedule?.template ?? templates[0]?.id ?? '')
   const [frequency, setFrequency] = useState<Frequency>(schedule?.frequency ?? 'weekly')
   const [weekday, setWeekday] = useState(schedule?.weekday ?? 1)
@@ -27,7 +38,7 @@ export function ScheduleDialog({ schedule, settings, onDone, onClose }: {
   }
   const title = templates.find((t) => t.id === template)?.title ?? template
   const save = async () => {
-    const { body, errors: invalid } = schedulePayload({ template, frequency, weekday, time, recipients, subject, enabled }, allowedDomains, templates.map((t) => t.id))
+    const { body, errors: invalid } = schedulePayload({ template, frequency, weekday, time, recipients, subject, enabled, environment }, allowedDomains, templates.map((t) => t.id))
     if (!body) return setErrors(invalid)
     const id = schedule?.id ?? newId(`${title} ${frequency === 'weekly' ? WEEKDAYS[weekday - 1] : 'gunluk'}`, settings.schedules.map((s) => s.id))
     setBusy(true)
@@ -55,6 +66,13 @@ export function ScheduleDialog({ schedule, settings, onDone, onClose }: {
           {templates.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
         </select>
       </label>
+      {showEnvironments(environments) || environment ? <label className="wide">Ortam <small className="muted">(verisi gönderilecek küme)</small>
+        <select className="select" value={environment} onChange={(e) => setEnvironment(e.target.value)}>
+          {environments.map((env) => { const hidden = settings.environments.some((e) => e.id === env.id && e.editorsOnly)
+            return <option key={env.id} value={env.default ? '' : env.id} disabled={hidden}>{env.name}{env.default ? ' (varsayılan)' : ''}{hidden ? ' (yalnız editörler; gönderilemez)' : ''}</option> })}
+          {lostEnv ? <option value={lostEnv}>{lostEnv}{environments.length ? ' (bulunamadı)' : ''}</option> : null}
+        </select>
+      </label> : null}
       <fieldset className="wide share-pages"><legend>Sıklık</legend>
         <label><input type="radio" name="mail-frequency" checked={frequency === 'daily'} onChange={() => setFrequency('daily')} />Her gün</label>
         <label><input type="radio" name="mail-frequency" checked={frequency === 'weekly'} onChange={() => setFrequency('weekly')} />Her hafta</label>

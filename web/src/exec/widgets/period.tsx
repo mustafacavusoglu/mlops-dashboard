@@ -9,7 +9,7 @@ import { KindTag, METRIC_KIND, type Kind } from '../KindTag'
 import { compact, DASH, KpiTile, pct } from '../parts'
 import { METRIC_TEXT, MetricTile, PeriodBlock, PeriodTiles } from '../period'
 import { NO_EXPORT } from '../Download'
-import { isAverage, localDay, METRICS, modelName, periodView, readChoice, type Metric, type Named, type PeriodView } from '../report'
+import { daysWith, isAverage, localDay, METRICS, modelName, periodView, readChoice, type Metric, type Named, type PeriodView } from '../report'
 import { TrendChart } from '../TrendChart'
 import { ColumnChart } from '../ColumnChart'
 import type { TrendPoint } from '../types'
@@ -81,7 +81,8 @@ function PeriodTrend({ ctx, kind, chart }: { ctx: WidgetContext; kind: PeriodKin
         ? <ColumnChart bucket="month" label={text.label} format={text.format} color={kind.color} max={average ? 100 : undefined}
             points={view.months.filter((m) => m.totals[metric] !== undefined).map((m): TrendPoint => [localDay(`${m.month}-01`).getTime() / 1000, m.totals[metric]!])}
             note={(i) => (view.months.filter((m) => m.totals[metric] !== undefined)[i]?.complete ? undefined : 'ay sürüyor')} />
-        : chart === 'line'
+        // one day (a report kept since yesterday) is no line: it draws as its one column, not as "no data"
+        : chart === 'line' && daysWith(view, metric) > 1
           // a level over time (the GPU cards' default): a line, a percentage on a 0-100 axis
           ? <TrendChart daily height={260} label={text.label} format={text.format} max={average ? 100 : undefined}
               series={[{ key: metric, label: text.short, color: kind.color, points: view.days.filter((d) => d[metric] !== undefined).map((d) => [localDay(d.date).getTime() / 1000, d[metric]!]) }]} />

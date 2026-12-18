@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -130,6 +131,93 @@ func TestViewRules(t *testing.T) {
 	}
 }
 
+// Width: absent or half; half on every kind but litellm-spend; the errors never repeat a value.
+func TestWidthRules(t *testing.T) {
+	check := func(s ...Section) error { return CheckTemplate(Template{Title: "a", Period: "30d", Sections: s}) }
+	for _, kind := range Kinds {
+		s := Section{Kind: kind, Width: Half}
+		if kind == "metric" {
+			s.Metric, s.View = "requests", "daily"
+		}
+		err := check(s)
+		if (kind == "litellm-spend") != (err != nil) {
+			t.Errorf("%s half: %v", kind, err)
+		}
+	}
+	for _, view := range Views["metric"] {
+		if err := check(Section{Kind: "metric", Metric: "spend", View: view, Width: Half}); err != nil {
+			t.Errorf("metric %s half: %v", view, err)
+		}
+	}
+	for name, s := range map[string]Section{
+		"full spelled out":  {Kind: "gpu", Width: "full"},
+		"upper case":        {Kind: "gpu", Width: "Half"},
+		"unknown":           {Kind: "gpu", Width: "<b>third</b>"},
+		"line break":        {Kind: "gpu", Width: "half\r\n"},
+		"spend half":        {Kind: "litellm-spend", Width: Half},
+		"spend table half":  {Kind: "litellm-spend", View: "table", Width: Half},
+		"unknown kind half": {Kind: "script", Width: Half},
+		"metric bad, half":  {Kind: "metric", Metric: "x", View: "total", Width: Half},
+	} {
+		err := check(s)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.ContainsAny(err.Error(), "<\r") || strings.Contains(err.Error(), "Half") || strings.Contains(err.Error(), "full") {
+			t.Errorf("%s: the error repeats the value: %v", name, err)
+		}
+	}
+	// absent is written as before: no width, environment or layout key
+	data, _ := json.Marshal(Section{Kind: "gpu"})
+	if string(data) != `{"kind":"gpu"}` {
+		t.Errorf("a full section is stored as %s", data)
+	}
+	if data, _ := json.Marshal(Template{Title: "a", Period: "7d"}); strings.Contains(string(data), "layout") {
+		t.Errorf("a standard template is stored with a layout: %s", data)
+	}
+}
+
+// A third is for the wide layout only; the layout is wide or absent; a
+// section's environment has an id's form; a kind repeats once per environment.
+func TestWideAndEnvironmentRules(t *testing.T) {
+	wide := func(s ...Section) error {
+		return CheckTemplate(Template{Title: "a", Period: "7d", Layout: Wide, Sections: s})
+	}
+	standard := func(s ...Section) error { return CheckTemplate(Template{Title: "a", Period: "7d", Sections: s}) }
+	for _, kind := range Kinds {
+		s := Section{Kind: kind, Width: Third}
+		if kind == "metric" {
+			s.Metric, s.View = "requests", "daily"
+		}
+		if err := wide(s); (kind == "litellm-spend") != (err != nil) {
+			t.Errorf("%s third: %v", kind, err)
+		}
+		if err := standard(s); err == nil {
+			t.Errorf("%s third in a standard template: accepted", kind)
+		}
+	}
+	for _, layout := range []string{"Wide", "standard", "narrow", "wide\n", "<b>"} {
+		if err := CheckTemplate(Template{Title: "a", Period: "7d", Layout: layout, Sections: []Section{{Kind: "gpu"}}}); err == nil || strings.Contains(err.Error(), layout) {
+			t.Errorf("layout %q: %v", layout, err)
+		}
+	}
+	for _, env := range []string{"Prod", "../x", "-a", "a b", strings.Repeat("a", 21), "prod\n"} {
+		if err := standard(Section{Kind: "gpu", Environment: env}); err == nil || strings.Contains(err.Error(), env) {
+			t.Errorf("environment %q: %v", env, err)
+		}
+	}
+	twice := []Section{{Kind: "batch-daily"}, {Kind: "batch-daily", Environment: "prod"}, {Kind: "batch-daily", Environment: "prod2"}}
+	if err := standard(twice...); err != nil {
+		t.Errorf("one kind per environment: %v", err)
+	}
+	if err := standard(append(twice, Section{Kind: "batch-daily", Environment: "prod"})...); err == nil {
+		t.Error("a kind twice for one environment: accepted")
+	}
+	tpl := Template{Sections: []Section{{Kind: "summary"}, {Kind: "gpu", Environment: "prod"}, {Kind: "inventory"}, {Kind: "problems", Environment: "uat"}, {Kind: "highlights", Environment: "prod"}}}
+	if got := strings.Join(tpl.Environments("prod2"), ","); got != "prod2,prod,uat" {
+		t.Errorf("environments %s", got)
+	}
+}
+
 func TestScheduleRules(t *testing.T) {
 	if err := CheckSchedule(schedule(), domains); err != nil {
 		t.Fatal(err)
@@ -138,6 +226,16 @@ func TestScheduleRules(t *testing.T) {
 	daily.Frequency, daily.Weekday = "daily", 0
 	if err := CheckSchedule(daily, domains); err != nil {
 		t.Fatal(err)
+	}
+	for _, env := range []string{"prod", "prod2", "a", "uat-1", strings.Repeat("a", 20)} {
+		s := schedule()
+		s.Environment = env
+		if err := CheckSchedule(s, domains); err != nil {
+			t.Errorf("environment %s: %v", env, err)
+		}
+	}
+	if data, _ := json.Marshal(schedule()); strings.Contains(string(data), "environment") {
+		t.Errorf("a default-environment schedule is stored with an environment: %s", data)
 	}
 	change := func(f func(*Schedule)) Schedule { s := schedule(); f(&s); return s }
 	tooMany := make([]string, MaxRecipients+1)
@@ -159,6 +257,11 @@ func TestScheduleRules(t *testing.T) {
 		"subject LF":         change(func(s *Schedule) { s.Subject = "Rapor\nX: y" }),
 		"subject NUL":        change(func(s *Schedule) { s.Subject = "Rapor\x00" }),
 		"bad template":       change(func(s *Schedule) { s.Template = "../x" }),
+		"environment upper":  change(func(s *Schedule) { s.Environment = "Prod" }),
+		"environment path":   change(func(s *Schedule) { s.Environment = "../prod" }),
+		"environment long":   change(func(s *Schedule) { s.Environment = strings.Repeat("a", 21) }),
+		"environment dash":   change(func(s *Schedule) { s.Environment = "-prod" }),
+		"environment CRLF":   change(func(s *Schedule) { s.Environment = "prod\r\n" }),
 	} {
 		if CheckSchedule(s, domains) == nil {
 			t.Errorf("%s: accepted", name)
@@ -212,6 +315,18 @@ func TestBookCheck(t *testing.T) {
 	for name, b := range bad {
 		if b.Check() == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// RepeatedKind resolves each section (its own environment, else the
+// schedule's) before comparing; metric sections repeat.
+func TestRepeatedKindResolvesEnvironments(t *testing.T) {
+	tpl := Template{Sections: []Section{{Kind: "gpu"}, {Kind: "metric", Metric: "rows", View: "total"}, {Kind: "metric", Metric: "rows", View: "total", Environment: "prod"},
+		{Kind: "gpu", Environment: "prod"}}}
+	for def, want := range map[string]int{"": 0, "prod2": 0, "prod": 4} {
+		if got := tpl.RepeatedKind(def); got != want {
+			t.Errorf("schedule environment %q: %d, want %d", def, got, want)
 		}
 	}
 }

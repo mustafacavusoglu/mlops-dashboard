@@ -67,19 +67,44 @@ func Due(s Schedule, now time.Time, loc *time.Location) (time.Time, bool) {
 	return slot, now.Sub(slot) < MissedWindow
 }
 
-// Service makes and sends report mail. Collect gives the data of a period of
-// n closed days as of now; Send delivers (Sender.Send).
+// Service makes and sends report mail. Collect gives environment env's data
+// ("" for the default environment) of a period of n closed days as of now;
+// the caller has checked that env exists; it gives no figures of an
+// environment for editors only. Preview is Collect for the editors' preview
+// only, which may read one (nil: Collect); Compose, which every send takes,
+// never calls it. Send delivers (Sender.Send).
 type Service struct {
 	Config   config.Mail
 	Location *time.Location
-	Collect  func(days int, now time.Time) Data
+	Collect  func(env string, days int, now time.Time) Data
+	Preview  func(env string, days int, now time.Time) Data
 	Send     func(ctx context.Context, to []string, msg Message) error
 }
 
-// Compose renders t as of now; subject "" takes the default.
-func (m *Service) Compose(t Template, subject string, now time.Time) (Message, error) {
-	d := m.Collect(Periods[t.Period], now)
-	return Render(t, d, Subject(t, d.Window, subject), now.In(m.Location))
+// Compose renders t as of now: each section with its own environment's data,
+// or env's (the schedule's), each environment collected once; name names an
+// environment in the titles when the mail shows more than one. The caller
+// has checked that every one of them may be sent. Subject "" takes the default.
+func (m *Service) Compose(t Template, env, subject string, now time.Time, name func(id string) string) (Message, error) {
+	return m.compose(m.Collect, t, env, subject, now, name)
+}
+
+// ComposePreview is Compose with the data of Preview: for an editor's
+// preview, never for a mail that is sent.
+func (m *Service) ComposePreview(t Template, env string, now time.Time, name func(id string) string) (Message, error) {
+	collect := m.Preview
+	if collect == nil {
+		collect = m.Collect
+	}
+	return m.compose(collect, t, env, "", now, name)
+}
+
+func (m *Service) compose(collect func(string, int, time.Time) Data, t Template, env, subject string, now time.Time, name func(id string) string) (Message, error) {
+	src := Sources{Default: env, Envs: map[string]Source{}}
+	for _, id := range t.Environments(env) {
+		src.Envs[id] = Source{Name: name(id), Data: collect(id, Periods[t.Period], now)}
+	}
+	return RenderSources(t, src, subject, now.In(m.Location))
 }
 
 // Failure is the generic text kept in a schedule's lastError and shown to editors.

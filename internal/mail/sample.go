@@ -2,6 +2,7 @@ package mail
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"monitor/internal/report"
@@ -19,6 +20,50 @@ func Sample(days int) Data {
 		return week()
 	}
 	return stretch(week(), max(days, 1))
+}
+
+// SampleSources are the sample's two environments for a mail of a template
+// that names them: "prod2", "Prod2 (UAT)", the default (Sample), and "prod",
+// "Prod", busier (other figures, the same names). An id of neither has no
+// data, as an environment the server does not list.
+func SampleSources(days int) Sources {
+	return Sources{Default: "prod2", Envs: map[string]Source{
+		"prod2": {Name: "Prod2 (UAT)", Data: Sample(days)},
+		"prod":  {Name: "Prod", Data: busier(Sample(days), 2.6)},
+	}}
+}
+
+// busier is d with its counts and sums times f, the GPUs a little busier.
+func busier(d Data, f float64) Data {
+	scale := func(t report.Totals) report.Totals {
+		out := report.Totals{}
+		for k, v := range t {
+			out[k] = v * f
+			if k == report.GPUUtilization || k == report.GPUAllocation {
+				out[k] = min(v+14, 100)
+			}
+		}
+		return out
+	}
+	w := d.Window
+	w.Current, w.Previous = scale(w.Current), scale(w.Previous)
+	w.Days = slices.Clone(w.Days)
+	for i := range w.Days {
+		w.Days[i].Totals = scale(w.Days[i].Totals)
+	}
+	byModel := report.ByModel{}
+	for k, list := range w.ByModel {
+		for _, n := range list {
+			byModel[k] = append(byModel[k], report.Named{Name: n.Name, Value: n.Value * f})
+		}
+	}
+	w.ByModel, d.Window = byModel, w
+	d.Batch.Jobs, d.Batch.Runs, d.Batch.Succeeded = 41, int(float64(d.Batch.Runs)*f), int(float64(d.Batch.Runs)*f)-1
+	d.Batch.Failed = d.Batch.Failed[:1]
+	d.Inventory = []Count{{Label: "Dil modeli (LLM)", Total: 14, Healthy: 14}, {Label: "Tahmin modeli (ML)", Total: 31, Healthy: 31},
+		{Label: "Özel servis", Total: 6, Healthy: 5}, {Label: "Zamanlanmış batch işi", Total: 41, Healthy: 40}}
+	d.Problems = []Count{{Label: "Özel servis", Total: 1}, {Label: "Zamanlanmış batch işi", Total: 1}}
+	return d
 }
 
 // wobble makes the weeks before the last differ from each other.

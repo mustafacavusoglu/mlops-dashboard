@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { DataTable, type Column } from '../components/DataTable'
 import { Panel } from '../components/Panel'
+import { environmentName, showEnvironments } from '../lib/environments'
 import { formatDateTime } from '../lib/format'
+import { useEnvironment } from '../lib/useEnvironments'
 import { isBuiltin, PERIODS, scheduleText, type MailTemplate, type Schedule } from './mail'
 import { ScheduleDialog } from './ScheduleDialog'
 import { TemplateDialog } from './TemplateDialog'
@@ -13,6 +15,7 @@ const BLANK: MailTemplate = { id: '', title: '', period: '7d', sections: [{ kind
 /** Editor-only "E-posta raporları": the templates (built-in ones read-only) and the schedules that send them. */
 export function MailPage({ mail }: { mail: Mail }) {
   const { settings, off, error, reload } = mail
+  const { list: environments } = useEnvironment()
   const [template, setTemplate] = useState<MailTemplate>()
   const [schedule, setSchedule] = useState<Schedule | 'new'>()
   const [message, setMessage] = useState('')
@@ -61,6 +64,8 @@ export function MailPage({ mail }: { mail: Mail }) {
     { key: 'template', header: 'Şablon', sortValue: (s) => titleOf(s.template),
       render: (s) => <button type="button" className="text-button link-cell" onClick={() => setSchedule(s)}>{titleOf(s.template)}</button> },
     { key: 'when', header: 'Sıklık', sortValue: (s) => `${s.frequency === 'daily' ? 0 : s.weekday}${s.time}`, render: (s) => <span className="mail-nowrap">{scheduleText(s)}</span> },
+    ...(showEnvironments(environments) ? [{ key: 'env', header: 'Ortam', sortValue: (s: Schedule) => environmentName(s.environment, environments),
+      render: (s: Schedule) => environmentName(s.environment, environments) }] : []),
     { key: 'recipients', header: 'Alıcı', sortValue: (s) => s.recipients.length, render: (s) => s.recipients.length },
     { key: 'status', header: 'Durum', sortValue: (s) => (s.enabled ? 0 : 1), render: (s) => (s.enabled ? 'Etkin' : <span className="muted">Kapalı</span>) },
     { key: 'sent', header: 'Son gönderim', sortValue: (s) => Date.parse(s.lastSent ?? '') || 0, render: (s) => (s.lastSent ? <span className="mail-nowrap">{formatDateTime(s.lastSent)}</span> : <span className="muted">Henüz yok</span>) },
@@ -84,7 +89,7 @@ export function MailPage({ mail }: { mail: Mail }) {
       actions={<button type="button" className="button primary" onClick={() => setSchedule('new')} disabled={!templates.length}>Yeni gönderim</button>}>
       <DataTable rows={schedules} columns={scheduleColumns} rowKey={(s) => s.id} initialSort={{ key: 'when', direction: 1 }} empty="Henüz gönderim yok. Yeni gönderim ile bir şablonu düzenli gönderin." />
     </Panel>
-    {template ? <TemplateDialog key={template.id || 'new'} template={template} taken={templates.map((t) => t.id)} usedBy={users(template.id)}
+    {template ? <TemplateDialog key={template.id || 'new'} template={template} taken={templates.map((t) => t.id)} usedBy={users(template.id)} environments={settings.environments}
       onCopy={() => copy(template)} onSaved={() => void reload()} onDeleted={(text) => done(text)} onClose={() => setTemplate(undefined)} /> : null}
     {schedule ? <ScheduleDialog schedule={schedule === 'new' ? undefined : schedule} settings={settings}
       onDone={(text) => { setSchedule(undefined); done(text) }} onClose={() => setSchedule(undefined)} /> : null}

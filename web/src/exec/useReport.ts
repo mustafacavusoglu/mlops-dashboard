@@ -9,8 +9,9 @@ const RETRY_MS = 30_000
  * Polls /api/report (a share page: its own URL and headers) while a page that shows it is open. `off` means the server
  * has neither Thanos nor LiteLLM (404): the report cards are left out.
  */
-export function useReport(active: boolean, url = '/api/report', headers: Record<string, string> = ACCEPT) {
-  const [state, setState] = useState<{ data?: ReportResponse; off?: boolean; error?: string }>({})
+export function useReport(active: boolean, url: string, headers: Record<string, string> = ACCEPT) {
+  // kept with the URL it came from, so another environment never shows this one's figures
+  const [state, setState] = useState<{ url?: string; data?: ReportResponse; off?: boolean; error?: string }>({})
   useEffect(() => {
     if (!active) return
     const abort = new AbortController()
@@ -22,13 +23,13 @@ export function useReport(active: boolean, url = '/api/report', headers: Record<
       try {
         if (!loaded || !document.hidden) {
           const response = await fetch(url, { headers, signal: abort.signal })
-          if (response.status === 404) { setState({ off: true }); again = false }
+          if (response.status === 404) { setState({ url, off: true }); again = false }
           else if (!response.ok) throw new Error(`Report API HTTP ${response.status}`)
-          else { setState({ data: readReport(await response.json()) }); loaded = true }
+          else { setState({ url, data: readReport(await response.json()) }); loaded = true }
         }
       } catch (cause) {
         if (abort.signal.aborted) return
-        setState((current) => ({ ...current, error: cause instanceof Error ? cause.message : 'Dönem raporu alınamadı.' }))
+        setState((current) => ({ ...(current.url === url ? current : {}), url, error: cause instanceof Error ? cause.message : 'Dönem raporu alınamadı.' }))
         wait = RETRY_MS
       }
       if (again) timer = window.setTimeout(() => void load(), wait)
@@ -36,7 +37,8 @@ export function useReport(active: boolean, url = '/api/report', headers: Record<
     void load()
     return () => { abort.abort(); window.clearTimeout(timer) }
   }, [active, url, headers])
-  return state
+  const none: typeof state = {}
+  return state.url === url ? state : none
 }
 
 /** The lists the UI walks are always arrays, whatever an older or broken server sends. */

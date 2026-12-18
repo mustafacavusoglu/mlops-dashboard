@@ -30,7 +30,7 @@ parameters:
     value: mlops-dashboard
   - name: IMAGE
     description: Use an internal registry reference with an @sha256 digest (registry/path/monitor@sha256:...). A tag can be moved; a digest cannot.
-    value: mustafa12/monitor:0.0.52
+    value: mustafa12/monitor:0.0.53
   - name: IMAGE_PULL_POLICY
     description: IfNotPresent is safe with a digest. With a tag, set Always so a moved tag is noticed.
     value: IfNotPresent
@@ -47,6 +47,7 @@ parameters:
   - name: MEMORY_REQUEST
     value: 128Mi
   - name: MEMORY_LIMIT
+    description: Enough for the local cluster. Each environment of the environments file (docs/ortamlar.md) adds its own watchers, caches and pollers, roughly 128-256Mi each depending on the size of its cluster; raise this by about 256Mi per environment and check with oc adm top pod.
     value: 512Mi
 
   # Access
@@ -79,13 +80,22 @@ parameters:
   - name: LITELLM_SECRET_KEY
     value: LITELLM_MASTER_KEY
   - name: SHARE_SECRET_NAME
-    description: Secret whose "key" seals the token of each new share link (SHARE_LINK_KEY, at least 32 characters) so editors can show a link again; APP_NAME-share (change it with APP_NAME). Made once, never by this Template, so a re-deploy never changes it - oc create secret generic APP_NAME-share --from-literal=key="$(openssl rand -base64 32)". Optional - without it a link is shown only when it is made. Read README, Paylaşım Bağlantısı Ve Power BI.
+    description: Secret whose "key" seals the token of each new share link (SHARE_LINK_KEY, at least 32 characters) so editors can show a link again; APP_NAME-share (change it with APP_NAME). Made once, never by this Template, so a re-deploy never changes it - oc create secret generic APP_NAME-share --from-literal=key="$(openssl rand -base64 32)". Optional - without it a link is shown only when it is made. Read docs/paylasim.md.
     value: mlops-dashboard-share
+  - name: ENVIRONMENTS_SECRET_NAME
+    description: Secret with the tokens of the other environments (docs/ortamlar.md) - per environment id, <id>.token (required), <id>.ca.crt and <id>.litellm-key (optional); APP_NAME-environments (change it with APP_NAME). Made by hand, never by this Template. Optional - without it, and without the APP_NAME-environments ConfigMap, the app reads its own cluster only.
+    value: mlops-dashboard-environments
   - name: MAIL_SECRET_NAME
-    description: Secret whose "username" and "password" are the SMTP login for report e-mail (SMTP_USERNAME, SMTP_PASSWORD); APP_NAME-mail (change it with APP_NAME). Made once by hand, never by this Template - oc create secret generic APP_NAME-mail --from-literal=username=... --from-literal=password=... Optional - without it mail is sent without SMTP AUTH (a relay that trusts the cluster). Read README, E-Posta Raporları.
+    description: Secret whose "username" and "password" are the SMTP login for report e-mail (SMTP_USERNAME, SMTP_PASSWORD); APP_NAME-mail (change it with APP_NAME). Made once by hand, never by this Template (SETUP.md, Adım 7.2, keeps the password off the command line). Optional - without it mail is sent without SMTP AUTH (a relay that trusts the cluster). Read docs/eposta.md.
     value: mlops-dashboard-mail
 
   # App settings (ConfigMap)
+  - name: ENVIRONMENT_ID
+    description: Id of the cluster the app runs in, the default environment (lower-case letters, digits, '-'; at most 20), e.g. prod2. It is what ?env= and share links name, so keep it once chosen.
+    value: local
+  - name: ENVIRONMENT_NAME
+    description: Name of this cluster on screen when there is more than one environment, e.g. Prod2 (UAT); at most 40 characters.
+    value: Bu küme
   - name: OPENSHIFT_CONSOLE_URL
     description: Resource links open here, e.g. https://console-openshift-console.apps.CLUSTER.DOMAIN
     required: true
@@ -129,7 +139,7 @@ parameters:
   - name: REGISTRY_CHECK_CONCURRENCY
     value: "4"
   - name: REGISTRY_CHECK_METHOD
-    description: HEAD or GET. HEAD asks whether an image is in the registry without transferring its manifest; GET transfers it. Whether Nexus records a HEAD as a download ("Last downloaded", which clean-up policies use) depends on Nexus and must be checked there (see README, Nexus Image Kontrolü). Point NEXUS_MANIFEST_URL_TEMPLATE at a hosted repository; on a proxy or group repository a check may make Nexus fetch the manifest from upstream. Use GET only if the registry does not answer HEAD.
+    description: HEAD or GET. HEAD asks whether an image is in the registry without transferring its manifest; GET transfers it. Whether Nexus records a HEAD as a download ("Last downloaded", which clean-up policies use) depends on Nexus and must be checked there (see SETUP.md, Nexus Image Kontrolü). Point NEXUS_MANIFEST_URL_TEMPLATE at a hosted repository; on a proxy or group repository a check may make Nexus fetch the manifest from upstream. Use GET only if the registry does not answer HEAD.
     value: HEAD
   - name: LLM_RUNTIME_IMAGE_KEYWORDS
     value: vllm
@@ -152,13 +162,13 @@ parameters:
     description: Namespace of the exporter that publishes the batch metrics (mlops_batch_*). When set, only series scraped in that namespace are read; empty reads them from any namespace, so any workload that can publish metrics can put figures on another namespace's job.
     value: ""
   - name: SHARE_LINKS
-    description: on or off. On lets editors make share links - an address that shows one manager page, as a viewer sees it, to whoever holds it, WITHOUT login (e.g. in a Power BI dashboard). Off, every share address answers 404. Read README, Paylaşım Bağlantısı Ve Power BI. On by default; no link exists until an editor makes one.
+    description: on or off. On lets editors make share links - an address that shows one manager page, as a viewer sees it, to whoever holds it, WITHOUT login (e.g. in a Power BI dashboard). Off, every share address answers 404. Read docs/paylasim.md. On by default; no link exists until an editor makes one.
     value: "on"
   - name: EMBED_ALLOWED_ORIGINS
     description: Comma list of the exact https origins that may show a share page in a frame, e.g. https://app.powerbi.com (lower case, no path, at most 10). A leading "*." takes every subdomain (https://*.powerbi.com); a wildcard over a public suffix (*.co.uk, *.com.tr, *.github.io) is refused. Name only domains the company controls or trusts. Empty - share pages cannot be framed. Every other page of the app can never be framed.
     value: https://app.powerbi.com
   - name: MAIL_ENABLED
-    description: on or off. On lets editors design report e-mails and schedule them (daily or weekly, in REPORT_TIMEZONE); the app then connects to SMTP_HOST:SMTP_PORT, its only outbound connection that is not an HTTP read. Off - every /api/mail route answers 404 and nothing is scheduled. Read README, E-Posta Raporları.
+    description: on or off. On lets editors design report e-mails and schedule them (daily or weekly, in REPORT_TIMEZONE); the app then connects to SMTP_HOST:SMTP_PORT, its only outbound connection that is not an HTTP read. Off - every /api/mail route answers 404 and nothing is scheduled. Read docs/eposta.md.
     value: "off"
   - name: SMTP_HOST
     description: The company's SMTP server or relay (host name or IP, no port) - the only address mail is sent to. Required with MAIL_ENABLED=on. Its certificate must be valid for this name.
@@ -259,6 +269,12 @@ objects:
       MAIL_ALLOWED_DOMAINS: "${MAIL_ALLOWED_DOMAINS}"
       # The volume below; empty writes nothing and reports only what Thanos and LiteLLM still hold.
       REPORT_DATA_DIR: /var/lib/mlops-monitor/report
+      # This cluster, and the other clusters read with their own read-only tokens (both mounts
+      # below are optional and read-only; without them the app reads this cluster only).
+      ENVIRONMENT_ID: "${ENVIRONMENT_ID}"
+      ENVIRONMENT_NAME: "${ENVIRONMENT_NAME}"
+      ENVIRONMENTS_FILE: /etc/mlops/environments/environments.yaml
+      ENVIRONMENT_SECRETS_DIR: /etc/mlops/environment-secrets
 
   - apiVersion: v1
     kind: Secret
@@ -333,7 +349,7 @@ objects:
   # can be reported when Thanos holds only weeks, and the manager pages editors
   # changed are kept here (pages.json). The only place the app writes;
   # mounted into the dashboard container only. The cluster's default storage
-  # class is used (see README, Dönem Raporu, to choose another).
+  # class is used (see docs/donem-raporu.md to choose another).
   - apiVersion: v1
     kind: PersistentVolumeClaim
     metadata:
@@ -395,7 +411,7 @@ objects:
                       key: ${LITELLM_SECRET_KEY}
                       optional: true
                 # optional: without it a share link is shown once (as before 0.0.49).
-                # The Secret is made by hand, once (README); whoever can read it and
+                # The Secret is made by hand, once (docs/paylasim.md); whoever can read it and
                 # pages.json on the report volume can open every link.
                 - name: SHARE_LINK_KEY
                   valueFrom:
@@ -404,7 +420,7 @@ objects:
                       key: key
                       optional: true
                 # optional: the SMTP login for report e-mail (MAIL_ENABLED);
-                # made by hand (README, E-Posta Raporları), never logged
+                # made by hand (docs/eposta.md), never logged
                 - name: SMTP_USERNAME
                   valueFrom:
                     secretKeyRef:
@@ -420,6 +436,14 @@ objects:
               volumeMounts:
                 - name: access
                   mountPath: /etc/mlops-monitor/access
+                  readOnly: true
+                # Other environments (optional): the list, and their tokens. Read at startup;
+                # a change takes effect with oc rollout restart.
+                - name: environments
+                  mountPath: /etc/mlops/environments
+                  readOnly: true
+                - name: environment-secrets
+                  mountPath: /etc/mlops/environment-secrets
                   readOnly: true
                 # the only writable mount: REPORT_DATA_DIR
                 - name: report
@@ -546,6 +570,18 @@ objects:
             - name: proxy-secret
               secret:
                 secretName: ${APP_NAME}-proxy
+            # Other environments: both optional, made by hand (deploy/environments.example.yaml,
+            # deploy/remote-reader.example.yaml). Mounted into the dashboard container only.
+            - name: environments
+              configMap:
+                name: ${APP_NAME}-environments
+                optional: true
+            - name: environment-secrets
+              secret:
+                secretName: ${ENVIRONMENTS_SECRET_NAME}
+                optional: true
+                # owner and the pod's fsGroup read the tokens; nobody else (0440 = 288)
+                defaultMode: 0440
             # The period report's file. No fsGroup is set: the restricted SCC gives the pod one.
             - name: report
               persistentVolumeClaim:
@@ -588,9 +624,10 @@ objects:
         insecureEdgeTerminationPolicy: Redirect
 
   # Only the OpenShift router reaches the pod, and only on the proxy port.
-  # Egress is not restricted here: Azure Repos, Nexus and the SMTP server
-  # (MAIL_ENABLED) are outside the cluster, and a NetworkPolicy cannot name
-  # them; an EgressFirewall can.
+  # Egress is not restricted here: Azure Repos, Nexus, the SMTP server
+  # (MAIL_ENABLED) and other environments' API servers and Thanos are
+  # outside the cluster, and a NetworkPolicy cannot name them; an
+  # EgressFirewall can.
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:

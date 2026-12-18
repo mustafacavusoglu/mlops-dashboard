@@ -52,7 +52,7 @@ function Header({ kind, namespace, team, project, state, actions }: { kind: keyo
     {state}
     <span className="muted">Proje: <strong>{project?.name ?? namespace}</strong>{project?.name ? ` (${namespace})` : ''}</span>
     {team ? <span className="muted">Takım: <strong>{team}</strong></span> : null}
-    {project?.environments ? <span className="muted detail-envs">Ortam: <EnvironmentBadges names={project.environments.filter((e) => e.state === 'present').map((e) => e.name)} /></span> : null}
+    {project?.environments ? <span className="muted detail-envs">Dağıtım ortamı: <EnvironmentBadges names={project.environments.filter((e) => e.state === 'present').map((e) => e.name)} /></span> : null}
     {actions ? <span className="screen-actions detail-actions">{actions}</span> : null}
   </div>
 }

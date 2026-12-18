@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
+import { showEnvironments, type Environment } from '../lib/environments'
 import { formatRelative } from '../lib/format'
 import type { Mode } from '../lib/useRoute'
 import { Icon } from './Icon'
@@ -32,10 +33,22 @@ function ModeSwitch({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => void
   </div>
 }
 
-export function Topbar({ title, subtitle, alert, mode, onMode, namespaces, namespace, onNamespace, generatedAt, refreshing, onRefresh, theme, onTheme, onMenu }: {
+/** "Ortam": a plain select of the environments the user may see; the shell shows it only when there are several. */
+function EnvironmentSelect({ list, current, onChange }: { list: Environment[]; current?: Environment; onChange: (env: Environment) => void }) {
+  return <label className="env-select">
+    <span className="ns-caption">Ortam</span>
+    <select className="select" value={current?.id ?? ''} onChange={(event) => { const next = list.find((env) => env.id === event.target.value); if (next) onChange(next) }}>
+      {list.map((env) => <option key={env.id} value={env.id}>{env.name}</option>)}
+    </select>
+  </label>
+}
+
+export function Topbar({ title, subtitle, alert, environments, mode, onMode, namespaces, namespace, onNamespace, generatedAt, refreshing, onRefresh, theme, onTheme, onMenu }: {
   title: string; subtitle: string
   /** Shown first among the actions (the manager view's open problems). */
   alert?: ReactNode
+  /** The environments; with more than one the title names the selected one and the "Ortam" select is shown. */
+  environments: { list: Environment[]; current?: Environment; onChange: (env: Environment) => void }
   /** Without onMode the viewer has one view only and the switch is not shown. */
   mode: Mode; onMode?: (mode: Mode) => void
   /** Null hides the picker, on pages that have no namespaces (e.g. LiteLLM). */
@@ -43,11 +56,13 @@ export function Topbar({ title, subtitle, alert, mode, onMode, namespaces, names
   generatedAt?: string; refreshing: boolean; onRefresh: () => void
   theme: Theme; onTheme: () => void; onMenu: () => void
 }) {
+  const many = showEnvironments(environments.list)
   return <header className="topbar">
     <button type="button" className="icon-button menu-button" aria-label="Menüyü aç" onClick={onMenu}><Icon name="menu" /></button>
-    <div className="topbar-title"><h1>{title}</h1><p>{subtitle}</p></div>
+    <div className="topbar-title"><h1>{title}{many && environments.current ? <span className="topbar-env"> · {environments.current.name}</span> : null}</h1><p>{subtitle}</p></div>
     <div className="topbar-actions">
       {alert}
+      {many ? <EnvironmentSelect {...environments} /> : null}
       {onMode ? <ModeSwitch mode={mode} onMode={onMode} /> : null}
       {namespaces ? <NamespaceSelect namespaces={namespaces} value={namespace} onChange={onNamespace} /> : null}
       <UpdatedAgo at={generatedAt} />

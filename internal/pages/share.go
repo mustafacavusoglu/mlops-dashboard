@@ -7,7 +7,9 @@ package pages
 // /api/insight (custom metrics only those the pages show) and /api/report.
 //
 // The token is 32 random bytes. A link is found by the SHA-256 of its token
-// (pages.json, shares); the token is never written in clear or logged. With
+// (pages.json, shares, for the default environment; envs/<id>/shares.json for
+// another, env.go); the token is never written in clear or logged. A link
+// shows the viewer data of its own environment only. With
 // SHARE_LINK_KEY set (UseShareKey), each new link also keeps its token sealed
 // with AES-256-GCM under that key, its hash bound in as additional data, so an
 // editor can show the link again (GET /api/pages/shares/<id>/link). Without
@@ -247,27 +249,35 @@ type meta struct {
 	Pages       []page    `json:"pages"`
 	Layout      string    `json:"layout"`
 	GeneratedAt time.Time `json:"generatedAt"`
+	// Environment is the link's environment, when the app has more than one.
+	Environment *envName `json:"environment,omitempty"`
 }
 
-// lookup finds the pages token shows at now; false for a token that shows
-// nothing: links off, not a token, unknown, expired, or every target gone or
-// no longer a manager screen (such a target is skipped).
-func (s *Store) lookup(token string, now time.Time, shared screens.Snapshot) ([]page, string, bool) {
+// envName is an environment as the share page names it.
+type envName struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// lookup finds the pages token shows at now and the environment its link is
+// pinned to; false for a token that shows nothing: links off, not a token,
+// unknown, expired, of an environment no longer listed or now for editors
+// only, or every target gone or no longer a manager screen (such a target is skipped).
+func (s *Store) lookup(token string, now time.Time, shared screens.Snapshot) (pages []page, layout, env string, ok bool) {
 	if !s.ShareLinks || !webui.ShareToken.MatchString(token) {
-		return nil, "", false
+		return nil, "", "", false
+	}
+	env, sh, found := s.linkByKey(hash(token))
+	if !found || sh.expired(now) || !s.shareable(env) {
+		return nil, "", "", false
 	}
 	data := s.snapshot()
-	sh, found := data.Shares[hash(token)]
-	if !found || sh.expired(now) {
-		return nil, "", false
-	}
-	var out []page
 	for _, t := range sh.Targets {
 		if p, ok := resolve(data, t, shared); ok {
-			out = append(out, p)
+			pages = append(pages, p)
 		}
 	}
-	return out, sh.Layout, len(out) > 0
+	return pages, sh.Layout, env, len(pages) > 0
 }
 
 // resolve is what a target shows. A manager page shows what a viewer would
@@ -296,28 +306,6 @@ func resolve(data file, t Target, shared screens.Snapshot) (page, bool) {
 	return p, p.Title != ""
 }
 
-// listed is a link as GET /api/pages/shares shows it to editors.
-type listed struct {
-	ID string `json:"id"`
-	Share
-	// Showable: the link can be shown again (its token unseals under the key).
-	Showable bool `json:"showable"`
-}
-
-// listShares lists the links that still work at now; expired ones are dropped.
-func (s *Store) listShares(now time.Time) []listed {
-	out := []listed{} // [] not null in JSON
-	for key, sh := range s.snapshot().Shares {
-		if !sh.expired(now) {
-			_, showable := s.unseal(key, sh)
-			sh.Sealed = "" // never listed
-			out = append(out, listed{ID: key[:shareIDLength], Share: sh, Showable: showable})
-		}
-	}
-	slices.SortFunc(out, func(a, b listed) int { return b.CreatedAt.Compare(a.CreatedAt) })
-	return out
-}
-
 // Views are the viewer answers a link reads. A nil one is a route that is
 // off (no THANOS_URL, no report): it answers 404 like the app's own route.
 type Views struct {
@@ -331,8 +319,10 @@ type Views struct {
 // without login and roles.Guard does not wrap: GET /api/share/meta (the pages)
 // and /api/share/dashboard, /insight and /report (its data), each with the
 // token in exactly one X-Share-Token header (webui.ShareHeader), never in the
-// path. shared gives the shared screens file, for the metric definitions.
-func (s *Store) Public(shared func() screens.Snapshot, views Views) http.Handler {
+// path. shared gives the shared screens file, for the metric definitions;
+// views gives the viewer answers of an environment, false when it has none.
+// The environment is the one the link is pinned to, never one a request names.
+func (s *Store) Public(shared func() screens.Snapshot, views func(env string) (Views, bool)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Vary", webui.ShareHeader) // the answer depends on the token
 		if !webui.GetOnly(w, r) {
@@ -345,7 +335,11 @@ func (s *Store) Public(shared func() screens.Snapshot, views Views) http.Handler
 		}
 		file := shared()
 		now := time.Now()
-		pages, layout, found := s.lookup(token, now, file)
+		pages, layout, env, found := s.lookup(token, now, file)
+		var v Views
+		if found {
+			v, found = views(env)
+		}
 		if !found {
 			fail(w, http.StatusNotFound, invalidLink)
 			return
@@ -365,13 +359,17 @@ func (s *Store) Public(shared func() screens.Snapshot, views Views) http.Handler
 		}
 		switch {
 		case part == "meta":
-			webui.WriteJSON(w, r, meta{Pages: pages, Layout: layout, GeneratedAt: now.UTC()})
-		case part == "dashboard" && views.Dashboard != nil:
-			webui.WriteJSON(w, r, views.Dashboard(r.Context()))
-		case part == "insight" && views.Insight != nil:
-			webui.WriteJSON(w, r, views.Insight(metrics))
-		case part == "report" && views.Report != nil:
-			webui.WriteJSON(w, r, views.Report())
+			answer := meta{Pages: pages, Layout: layout, GeneratedAt: now.UTC()}
+			if e, _ := s.env(env); len(s.envs) > 1 { // one environment is not named, as before 0.0.53
+				answer.Environment = &envName{ID: e.ID, Name: e.Name}
+			}
+			webui.WriteJSON(w, r, answer)
+		case part == "dashboard" && v.Dashboard != nil:
+			webui.WriteJSON(w, r, v.Dashboard(r.Context()))
+		case part == "insight" && v.Insight != nil:
+			webui.WriteJSON(w, r, v.Insight(metrics))
+		case part == "report" && v.Report != nil:
+			webui.WriteJSON(w, r, v.Report())
 		default:
 			fail(w, http.StatusNotFound, invalidLink)
 		}

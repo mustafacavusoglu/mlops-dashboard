@@ -266,6 +266,7 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 
 	return model.DashboardResponse{
 		GeneratedAt:            now,
+		Environment:            model.Environment{ID: h.cfg.EnvironmentID, Name: h.cfg.EnvironmentName},
 		Console:                h.console(),
 		RefreshIntervalSeconds: int(h.cfg.UIRefreshInterval.Seconds()),
 		ManagerProblems:        h.cfg.ManagerShowProblems,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fetchHistory } from '../api'
 import { ConsoleLink } from '../lib/console'
+import { useEnvironment } from '../lib/useEnvironments'
 import { formatDateTime, formatNumber, formatSeconds } from '../lib/format'
 import { capacityHours, eventLabel, eventOutcome, eventSeconds, ON_PLAN, onPlan, percent, shortageCause } from '../lib/scaling'
 import { healthyReplicas, scalingProblems } from '../lib/status'
@@ -14,14 +15,15 @@ const EVENTS_SHOWN = 8
 
 function useHistory(model: Model, scaling: Scaling) {
   const [state, setState] = useState<{ detail?: ScalingHistoryDetail; error?: string }>({})
+  const env = useEnvironment().id
   useEffect(() => {
     if (!model.history) return
     const abort = new AbortController()
-    fetchHistory(model.namespace, scaling.target, abort.signal)
+    fetchHistory(model.namespace, scaling.target, abort.signal, env)
       .then((detail) => setState({ detail }))
       .catch((error: Error) => { if (!abort.signal.aborted) setState({ error: error.message }) })
     return () => abort.abort()
-  }, [model.namespace, scaling.target, model.history?.to]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [model.namespace, scaling.target, model.history?.to, env]) // eslint-disable-line react-hooks/exhaustive-deps
   return state
 }
 

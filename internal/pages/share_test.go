@@ -61,7 +61,7 @@ func shareRequest(method, part, token string) *http.Request {
 
 func public(s *Store, v Views, method, part, token string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	s.Public(shared, v).ServeHTTP(rec, shareRequest(method, part, token))
+	s.Public(shared, only(v)).ServeHTTP(rec, shareRequest(method, part, token))
 	return rec
 }
 
@@ -199,7 +199,7 @@ func TestALinkThatShowsNothingIsOneAndTheSame404(t *testing.T) {
 			r.Header.Set("Authorization", "Bearer "+page.Token)
 		}
 		rec := httptest.NewRecorder()
-		s.Public(shared, views).ServeHTTP(rec, r)
+		s.Public(shared, only(views)).ServeHTTP(rec, r)
 		if rec.Code != http.StatusNotFound || rec.Body.String() != want.Body.String() {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
@@ -363,13 +363,13 @@ func TestALinkShowsTheViewerAnswersOfItsPage(t *testing.T) {
 		return snap
 	}
 	rec := httptest.NewRecorder()
-	s.Public(withReplacement, views).ServeHTTP(rec, shareRequest(http.MethodGet, "meta", replaced.Token))
+	s.Public(withReplacement, only(views)).ServeHTTP(rec, shareRequest(http.MethodGet, "meta", replaced.Token))
 	if got := rec.Body.String(); !strings.Contains(got, `"target":{"kind":"page","id":"exec-capacity"},"title":"Kapasite (GPU)","widgets":[{"widget":"gpu-profiles"},{"widget":"metric","options":{"metric":"gizli-metrik"}}],"metrics":[{"id":"gizli-metrik","title":"Gizli","view":"kpi"}]`) ||
 		strings.Contains(got, "gizli-kart") || strings.Contains(got, "sum(") {
 		t.Errorf("replaced page: %s", got)
 	}
 	rec = httptest.NewRecorder()
-	s.Public(withReplacement, views).ServeHTTP(rec, shareRequest(http.MethodGet, "insight", replaced.Token))
+	s.Public(withReplacement, only(views)).ServeHTTP(rec, shareRequest(http.MethodGet, "insight", replaced.Token))
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"metrics":{"gizli-metrik":true},"view":"insight-viewer"}` {
 		t.Errorf("insight of a replaced page = %s", got)
 	}
@@ -459,7 +459,7 @@ func TestALinkKeepsTheScreensFixedNamespaces(t *testing.T) {
 	}
 	get := func(token string) string {
 		rec := httptest.NewRecorder()
-		s.Public(withReplacement, views).ServeHTTP(rec, shareRequest(http.MethodGet, "meta", token))
+		s.Public(withReplacement, only(views)).ServeHTTP(rec, shareRequest(http.MethodGet, "meta", token))
 		return rec.Body.String()
 	}
 	if got := get(published.Token); !strings.Contains(got, `"namespaces":["ns-a","ns-b"]`) {

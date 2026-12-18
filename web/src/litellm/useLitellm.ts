@@ -3,16 +3,16 @@ import { prepare, type Litellm } from './access'
 import type { LitellmResponse } from './types'
 
 /**
- * Loads /api/litellm the first time a LiteLLM page is opened, then only on
- * "Yenile". No polling: keys and models change rarely, and every load walks
- * LiteLLM's paged lists.
+ * Loads /api/litellm (with the selected environment: `url`) the first time a LiteLLM page is opened, then only on
+ * "Yenile" or when the URL (the environment) changes. No polling: keys and models change rarely, and every load
+ * walks LiteLLM's paged lists. The answer is kept with its URL, so another environment never shows this one's lists.
  */
-export function useLitellm(active: boolean) {
-  const [data, setData] = useState<Litellm | null>(null)
-  const [error, setError] = useState('')
+export function useLitellm(active: boolean, url: string) {
+  const [state, setState] = useState<{ url: string; data: Litellm | null; error: string }>({ url, data: null, error: '' })
   const [loading, setLoading] = useState(false)
   const controller = useRef<AbortController | null>(null)
-  const started = useRef(false)
+  // the URL the last load was started for; empty: none yet
+  const started = useRef('')
 
   const refresh = useCallback(async () => {
     controller.current?.abort()
@@ -20,27 +20,28 @@ export function useLitellm(active: boolean) {
     controller.current = current
     setLoading(true)
     try {
-      const response = await fetch('/api/litellm', { headers: { Accept: 'application/json' }, signal: current.signal })
+      const response = await fetch(url, { headers: { Accept: 'application/json' }, signal: current.signal })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error || `LiteLLM API HTTP ${response.status}`)
-      setData(prepare(body as LitellmResponse))
-      setError('')
+      setState({ url, data: prepare(body as LitellmResponse), error: '' })
     } catch (cause) {
       if (current.signal.aborted) return
-      setError(cause instanceof Error ? cause.message : 'LiteLLM verisi alınamadı.')
+      const error = cause instanceof Error ? cause.message : 'LiteLLM verisi alınamadı.'
+      setState((old) => ({ url, data: old.url === url ? old.data : null, error }))
     } finally {
       if (controller.current === current) setLoading(false)
     }
-  }, [])
+  }, [url])
 
   useEffect(() => {
-    if (active && !started.current) {
-      started.current = true
+    if (active && started.current !== url) {
+      started.current = url
       void refresh()
     }
-  }, [active, refresh])
+  }, [active, url, refresh])
   // Unmount (or React StrictMode's dev re-mount) cancels the load, so the next mount starts it again.
-  useEffect(() => () => { controller.current?.abort(); started.current = false }, [])
+  useEffect(() => () => { controller.current?.abort(); started.current = '' }, [])
 
-  return { data, error, loading, refresh }
+  const shown = state.url === url ? state : { data: null, error: '' }
+  return { data: shown.data, error: shown.error, loading, refresh }
 }

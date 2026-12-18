@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ExportFile, ExportFormat, ExportInfo } from '../lib/exportPage'
+import { manyEnvironments, useEnvironment } from '../lib/useEnvironments'
 import { TOPICS, topicOf, type TopicId } from './exportTopics'
 
 /** Elements with this class (buttons, switches) are left out of a downloaded page. */
@@ -12,11 +13,14 @@ const topicsOn = (page: HTMLElement) => {
 }
 
 /** "İndir…": a dialog to pick the page's topics and PDF or PNG; each topic is its own section (PDF) or image (PNG). */
-export function Download({ target, info }: { target: RefObject<HTMLElement | null>; info: Omit<ExportInfo, 'skip'> }) {
+export function Download({ target, info }: { target: RefObject<HTMLElement | null>; info: Omit<ExportInfo, 'skip' | 'environment'> }) {
   const [open, setOpen] = useState(false)
+  // with several environments the files say which one they show
+  const environments = useEnvironment()
+  const environment = manyEnvironments(environments) ? environments.current : undefined
   return <>
     <span className="download"><button type="button" className="button" onClick={() => setOpen(true)} title="Sayfanın kartlarını konu konu PDF ya da PNG olarak indir">İndir…</button></span>
-    {open && target.current ? <DownloadDialog page={target.current} info={info} onClose={() => setOpen(false)} /> : null}
+    {open && target.current ? <DownloadDialog page={target.current} info={{ ...info, ...(environment ? { environment: { id: environment.id, name: environment.name } } : {}) }} onClose={() => setOpen(false)} /> : null}
   </>
 }
 

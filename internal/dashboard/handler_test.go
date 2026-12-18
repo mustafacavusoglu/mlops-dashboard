@@ -102,6 +102,8 @@ func TestDashboardEndpointCombinesBatchAndModels(t *testing.T) {
 		Serving:           config.ServingRules{LLMImageKeywords: []string{"vllm"}, MLImageKeywords: []string{"triton"}},
 		UIRefreshInterval: 30 * time.Second,
 		ConsoleURL:        "https://console.example.test",
+		EnvironmentID:     "prod",
+		EnvironmentName:   "Prod",
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/dashboard", nil)
@@ -122,6 +124,10 @@ func TestDashboardEndpointCombinesBatchAndModels(t *testing.T) {
 
 	if got := response.Console.Refs["InferenceService"]; got != "serving.kserve.io~v1beta1~InferenceService" || response.Console.URL != "https://console.example.test" {
 		t.Fatalf("console = %+v", response.Console)
+	}
+	// the answer names its environment, for viewers (and share links) too
+	if want := (model.Environment{ID: "prod", Name: "Prod"}); response.Environment != want || api.Viewer(context.Background()).Environment != want {
+		t.Fatalf("environment = %+v, viewer %+v", response.Environment, api.Viewer(context.Background()).Environment)
 	}
 	if response.RefreshIntervalSeconds != 30 {
 		t.Fatalf("refresh interval = %d, want 30", response.RefreshIntervalSeconds)

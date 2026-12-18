@@ -7,6 +7,7 @@ package litellm
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -85,6 +86,7 @@ var lists = []list{
 
 type Handler struct {
 	client *Client
+	off    string // why the LiteLLM pages are off (client nil)
 
 	mu       sync.Mutex
 	cached   map[string]any
@@ -95,9 +97,27 @@ type Handler struct {
 // LiteLLM pages are off and the handler explains that instead.
 func NewHandler(baseURL, masterKey string, timeout time.Duration) *Handler {
 	if baseURL == "" {
-		return &Handler{}
+		return &Handler{off: "LiteLLM bağlantısı ayarlı değil (LITELLM_URL, LITELLM_MASTER_KEY)."}
 	}
 	return &Handler{client: NewClient(baseURL, masterKey, timeout)}
+}
+
+// NewRemoteHandler is another environment's /api/litellm handler, on
+// NewRemoteClient. Its off text names environments.yaml, not the local settings
+// (the UI matches "ayarlı değil").
+func NewRemoteHandler(baseURL, masterKey string, timeout time.Duration, roots *x509.CertPool) *Handler {
+	if baseURL == "" {
+		return &Handler{off: "Bu ortamda LiteLLM adresi ayarlı değil (environments.yaml: litellmURL)."}
+	}
+	return &Handler{client: NewRemoteClient(baseURL, masterKey, timeout, roots)}
+}
+
+// Named names the environment in the log lines and errors of its client (Client.Named).
+func (h *Handler) Named(env string) *Handler {
+	if h.client != nil {
+		h.client.Named(env)
+	}
+	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +128,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "LiteLLM bağlantısı ayarlı değil (LITELLM_URL, LITELLM_MASTER_KEY)."})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": h.off})
 		return
 	}
 	webui.WriteJSON(w, r, h.current(r.Context()))

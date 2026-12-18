@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiRequest } from '../exec/usePages'
+import { withEnv } from '../lib/environments'
 import { readMail, type MailSettings, type ScheduleBody, type TemplateBody } from './mail'
 
 const path = (kind: 'templates' | 'schedules', id: string) => `/api/mail/${kind}/${encodeURIComponent(id)}`
@@ -13,8 +14,11 @@ export const mailApi = {
   send: async (id: string) => (await apiRequest('POST', `${path('schedules', id)}/send`)).error,
 }
 
-/** The server's preview of a saved template (sandboxed iframe src); `version` makes it reload after a save. */
-export const previewUrl = (id: string, version = 0) => `${path('templates', id)}/preview${version ? `?v=${version}` : ''}`
+/**
+ * The server's preview of a saved template (sandboxed iframe src) with environment `env`'s data (empty: the default
+ * environment); `version` makes it reload after a save.
+ */
+export const previewUrl = (id: string, version = 0, env = '') => withEnv(`${path('templates', id)}/preview${version ? `?v=${version}` : ''}`, env)
 
 /**
  * GET /api/mail, for an editor only. `off`: the route is missing (404, MAIL_ENABLED off),
