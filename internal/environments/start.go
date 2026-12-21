@@ -55,11 +55,13 @@ func remoteReach(spec Spec, secretsDir, dataDir string) (reach, bool, error) {
 	if err != nil {
 		return reach{}, false, err
 	}
-	clients, err := cluster.NewRemoteClients(spec.APIURL, creds.TokenFile, creds.Roots)
-	if err != nil {
-		return reach{}, false, fmt.Errorf("environment %s: %w", spec.ID, err)
+	r := reach{litellmKey: creds.LiteLLMKey, roots: creds.Roots, prefix: spec.ID + " "}
+	// a metrics-only environment has no Kubernetes client at all: nothing dials its API server
+	if !spec.MetricsOnly {
+		if r.clients, err = cluster.NewRemoteClients(spec.APIURL, creds.TokenFile, creds.Roots); err != nil {
+			return reach{}, false, fmt.Errorf("environment %s: %w", spec.ID, err)
+		}
 	}
-	r := reach{clients: clients, litellmKey: creds.LiteLLMKey, roots: creds.Roots, prefix: spec.ID + " "}
 	if spec.ThanosURL != "" {
 		// the same token as the API server's: the reader ServiceAccount is bound to cluster-monitoring-view
 		r.thanos = func(timeout time.Duration) *thanos.Client {
@@ -84,11 +86,14 @@ func describe(spec Spec, extraCA, valuesOn bool) string {
 		return "off"
 	}
 	where := "in-cluster"
-	if spec.APIURL != "" {
+	switch {
+	case spec.MetricsOnly:
+		where = "off (metrics only)"
+	case spec.APIURL != "":
 		where = spec.APIURL
 	}
 	line := fmt.Sprintf("environment %s: kubernetes %s, thanos %s, litellm %s", spec.ID, where, on(spec.ThanosURL != ""), on(spec.LiteLLMURL != ""))
-	if valuesOn {
+	if valuesOn && !spec.MetricsOnly {
 		line += ", values branch " + spec.ValuesBranch
 	} else {
 		line += ", values off"

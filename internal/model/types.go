@@ -7,6 +7,9 @@ const (
 	StateReady    = "ready"
 	StateSyncing  = "syncing"
 	StateDegraded = "degraded"
+	// StateOff: the source is not connected. Only the cluster, pods and
+	// registry sources of a metrics-only environment (0.0.55-console) have it.
+	StateOff = "off"
 )
 
 // Image check states.

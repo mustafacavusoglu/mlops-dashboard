@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
-import { showEnvironments, type Environment } from '../lib/environments'
+import { environmentLabel, showEnvironments, type Environment } from '../lib/environments'
 import { formatRelative } from '../lib/format'
 import type { Mode } from '../lib/useRoute'
 import { Icon } from './Icon'
@@ -38,7 +38,7 @@ function EnvironmentSelect({ list, current, onChange }: { list: Environment[]; c
   return <label className="env-select">
     <span className="ns-caption">Ortam</span>
     <select className="select" value={current?.id ?? ''} onChange={(event) => { const next = list.find((env) => env.id === event.target.value); if (next) onChange(next) }}>
-      {list.map((env) => <option key={env.id} value={env.id}>{env.name}</option>)}
+      {list.map((env) => <option key={env.id} value={env.id}>{environmentLabel(env)}</option>)}
     </select>
   </label>
 }
@@ -59,7 +59,7 @@ export function Topbar({ title, subtitle, alert, environments, mode, onMode, nam
   const many = showEnvironments(environments.list)
   return <header className="topbar">
     <button type="button" className="icon-button menu-button" aria-label="Menüyü aç" onClick={onMenu}><Icon name="menu" /></button>
-    <div className="topbar-title"><h1>{title}{many && environments.current ? <span className="topbar-env"> · {environments.current.name}</span> : null}</h1><p>{subtitle}</p></div>
+    <div className="topbar-title"><h1>{title}{many && environments.current ? <span className="topbar-env"> · {environmentLabel(environments.current)}</span> : null}</h1><p>{subtitle}</p></div>
     <div className="topbar-actions">
       {alert}
       {many ? <EnvironmentSelect {...environments} /> : null}

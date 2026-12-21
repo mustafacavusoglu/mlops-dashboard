@@ -5,6 +5,7 @@ import { Panel } from '../components/Panel'
 import { StackedBars } from '../components/charts/StackedBars'
 import { HEALTH_SERIES, TYPE_SERIES, groupRows, namespacePick, namespaceSelection } from '../lib/chart'
 import { ConsoleLink } from '../lib/console'
+import { CLUSTER_OFF_TEXT } from '../lib/environments'
 import { formatRelative } from '../lib/format'
 import { TYPE_LABELS, batchIssues, batchTone, modelIssues, modelTone } from '../lib/status'
 import type { Navigate, Page } from '../lib/useRoute'
@@ -38,8 +39,10 @@ const columns = (navigate: Navigate): Column<Item>[] => [
   { key: 'since', header: 'Ne zamandır', render: (item) => formatRelative(item.since), sortValue: (item) => item.since ?? '', secondary: true },
 ]
 
-export function Overview({ models, cronWorkflows, namespace, navigate, filter, report }: {
+export function Overview({ models, cronWorkflows, namespace, navigate, filter, report, clusterOff }: {
   models: Model[]; cronWorkflows: CronWorkflow[]; namespace: string; navigate: Navigate
+  /** A metrics-only environment: no models or jobs to count, only the period report. */
+  clusterOff?: boolean
   /** The route's filter field: it keeps the picked report period. */
   filter: string
   report: { data?: ReportResponse; off?: boolean; error?: string }
@@ -70,6 +73,10 @@ export function Overview({ models, cronWorkflows, namespace, navigate, filter, r
     values: Object.fromEntries(HEALTH_SERIES.map((health) => [health.key, byKind(series.key as Kind).filter((item) => item.tone === health.key).length])),
   }))
 
+  if (clusterOff) return <div className="page">
+    <div className="notice notice-ok" role="status">{CLUSTER_OFF_TEXT}</div>
+    {report.off ? null : <PeriodPanel report={report} filter={filter} navigate={navigate} />}
+  </div>
   return <div className="page">
     <KpiRow items={kpis} onSelect={(key) => key !== 'attention' && navigate({ page: key as Page })} />
     {report.off ? null : <PeriodPanel report={report} filter={filter} navigate={navigate} />}

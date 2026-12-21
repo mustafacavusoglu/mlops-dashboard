@@ -28,8 +28,8 @@ import { LABEL_MAX, MAX_EXPIRY_DAYS, MAX_TARGETS, TOKEN_PATTERN, type ShareLayou
  * New links are sealed (AES-256-GCM, a random key per run) and can be shown again, as with SHARE_LINK_KEY;
  * `DEMO_SHARE_KEY=off` runs without the key (a link is shown once). The seeded links are never showable.
  * /api/mail (e-mail reports, demo/mail.ts) keeps templates and schedules in memory; `DEMO_MAIL=off` answers 404, as MAIL_ENABLED=off.
- * Three environments (src/mock/envs.ts): "Prod2 (UAT)" (default), "Prod" (bigger, other names and figures) and "Sandbox"
- * (small, editors only); every environment-scoped route takes `?env=<id>` and answers 404 for an unknown one, as the server.
+ * Four environments (src/mock/envs.ts): "Prod2 (UAT)" (default), "Prod" (bigger, other names and figures), "Sandbox"
+ * (small, editors only) and "DR" (metrics only: no cluster objects, Thanos and LiteLLM only); every environment-scoped route takes `?env=<id>` and answers 404 for an unknown one, as the server.
  * A share link is pinned to the environment it was made in. `DEMO_ENVS=off` gives one environment.
  */
 process.env.DEMO_SHAPE ??= 'teams=50,projects=190,llm=20,ml=60,custom=30,batch=80'

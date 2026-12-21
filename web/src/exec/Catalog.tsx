@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { sourceOff } from './ScreenView'
-import { SOURCE_LABEL, WIDGET_GROUPS, type WidgetContext } from './widget'
+import { SOURCE_LABEL, sourceOff, WIDGET_GROUPS, type WidgetContext } from './widget'
 import { WIDGETS } from './widgets'
 
 /**

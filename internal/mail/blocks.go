@@ -42,6 +42,9 @@ func build(s Section, period string, topics topics, d Data) (block, bool) {
 	case "batch-models":
 		return batchModelsBlock(s, w), true
 	case "batch-health":
+		if d.NoCluster {
+			return block{Title: "Zamanlanmış işlerin durumu", Color: batchColors, Empty: noData}, true
+		}
 		return batchHealthBlock(s, d), true
 	case "llm-models":
 		return llmModelsBlock(s, w), true
@@ -52,12 +55,19 @@ func build(s Section, period string, topics topics, d Data) (block, bool) {
 	case "gpu":
 		return gpuBlock(periodWords[period].against, d), true
 	case "inventory":
+		if d.NoCluster {
+			return block{Title: "Envanter", Color: plainColors, Empty: noData}, true
+		}
 		return inventoryBlock(d), true
 	case "problems":
 		if d.Problems == nil {
 			return block{}, false // MANAGER_SHOW_PROBLEMS=off
 		}
 		b := block{Title: "Açık sorunlar", Color: problemColors}
+		if d.NoCluster {
+			b.Empty = noData // not "Açık sorun yok": nothing was looked at
+			return b, true
+		}
 		for _, c := range d.Problems {
 			b.Tiles = append(b.Tiles, tile{Label: c.Label, Value: group(int64(c.Total)), Color: problemColors})
 		}

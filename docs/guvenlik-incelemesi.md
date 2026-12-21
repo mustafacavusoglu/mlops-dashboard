@@ -477,6 +477,18 @@ Bu sürüm iki geniş hazır e-posta şablonu ekler (**Batch Ve LiteLLM Karşıl
 
 Güvenlikle ilgisiz bir düzeltme: örnek verinin `prod` ortamı (`mail.busier`) model başına listeleri ölçeklemiyordu (tek atamada `d.Window` ölçeklenmemiş kopyayı alıyordu); yalnız örnek çıktılar (`ornek-genis.html`, yeni `karsilastirma-batch-litellm.html`) değişti, sunucu verisi etkilenmez.
 
+## 0.0.55-console Turu
+
+Geçici bir derleme: `environments.yaml`’da `apiURL`’si olmayan, `thanosURL`’li bir uzak ortam yalnız metrik okunur ([Ortamlar](ortamlar.md#yalnız-metrik-ortam-geçici)). Yeni veri yolu, yetki ya da kaydedilen alan yoktur; değişen yalnız böyle bir ortamda nelerin **kurulmadığıdır**.
+
+| No | Önem | Bulgu | Durum | Neden / Düzeltme | Test |
+|---|---|---|---|---|---|
+| O7 | Bilgi | `apiURL` isteğe bağlı olunca bir girdi hiçbir adres taşımadan kabul edilebilir ya da bir yalnız metrik ortamın Thanos’u başka bir ortamın host’una yazılabilirdi. | Düzeltildi | `apiURL` ve `thanosURL` ikisi de boşsa açılış hatası (sıra, kimlik, alan adı; değer yazılmaz). Yazılan `apiURL` yine `https://host[:port]` kuralına uyar. O3’ün host denetimi yazılan adreslerin hepsine uygulanır. `<id>.token`, CA ve LiteLLM anahtarı kuralları aynıdır. | `TestParseReadsAMetricsOnlyEnvironment`, `TestParseRefusesEveryRuleBreak` (`internal/environments`) |
+| O8 | Bilgi | Yalnız metrik bir ortam için Kubernetes istemcisi kurulursa token API host’una (ya da yanlış yazılmış bir adrese) gidebilirdi. | Düzeltildi | `remoteReach` böyle bir ortamda `cluster.NewRemoteClients`’ı hiç çağırmaz; küme ve pod izleyicileri, ölçek geçmişi ve `values.yaml` kaynağı kurulmaz. Token yalnız `thanosURL`’ye (ve anahtar `litellmURL`’ye) gider. Test, Thanos’un host’unda sorgu dışında tek bir istek (`/api`, `/apis`, `/version`) görmez. | `TestMetricsOnlyEnvironment`, `TestMetricsOnlyReachHasNoKubernetesClient` (`internal/environments`) |
+| O9 | Bilgi | Boş bir küme yanıtı “sorun yok” ya da “izlenen iş yok” diye okunabilirdi. | Düzeltildi | `/api/dashboard` boş listelerle `sources.cluster/pods/registry` `"off"` döner (izleyici payı da); arayüz küme kartlarını gizler ve sayfalarda nedenini yazar; e-postada envanter, iş durumu ve açık sorunlar “Bu dönem için veri yok.” der, başka ortamın verisini göstermez. | `TestMetricsOnlyAnswerIsEmptyAndSaysTheClusterIsOff` (`internal/dashboard`); `TestMetricsOnlyMailHasNoClusterSections` (`internal/mail`); `web/test/environments.test.ts` |
+| O10 | Bilgi | `0.0.55`’e dönüş. | Kabul edildi | Bu derleme `pages.json`, `mail.json`, `envs/<id>/shares.json` ve `report.json`’a yeni alan yazmaz. `apiURL`’siz girdiyle `0.0.55` açılmaz (kapalı başarısızlık); dönüşte girdiye `apiURL` eklenir. `/api/environments`’taki `metricsOnly` yalnız bir boole’dur, adres taşımaz. | `TestMetricsOnlyEnvironment` |
+| O11 | Düşük | Kaynağı Thanos olarak işaretli sekiz kart (`kpi-availability`, `kpi-downtime`, `kpi-plan-compliance`, `availability`, `plan-compliance`, `scaling-fleet`, `plan-deviation`, `kpi-gpu-occupancy`) rakamlarını küme listelerinden de kurar. Yalnız metrik bir ortamda bu listeler boş olduğu için kartlar ekranda (ve o ortama bağlı paylaşım bağlantısında) kalıp “hizmet veren 0 / 0” gibi yanıltıcı, yeşil rakamlar gösteriyordu. | Düzeltildi | Bu kartlar `readsCluster` ile işaretlendi; küme kapalıyken küme kartlarıyla birlikte gizlenir ve “N kart gösterilmiyor” notuna girer. Veri sızıntısı değildi. | `web/test/metrics-only-attack.test.ts` |
+
 ## Bilerek Kabul Edilenler
 
 Bunlar bulgu olarak raporlandı ve değiştirilmedi. Kurumun güvenlik ekibi farklı karar verirse her biri için yapılacak iş belirtilmiştir.

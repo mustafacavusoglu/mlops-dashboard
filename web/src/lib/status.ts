@@ -18,6 +18,8 @@ const STATUS: Record<string, StatusInfo> = {
   checking: { label: 'Kontrol ediliyor', tone: 'info' },
   syncing: { label: 'Senkronize ediliyor', tone: 'info' },
   degraded: { label: 'Sorunlu', tone: 'warning' },
+  // a source of a metrics-only environment (0.0.55-console)
+  off: { label: 'Bağlı değil', tone: 'neutral' },
   suspended: { label: 'Askıda', tone: 'neutral' },
   none: { label: 'Çalışma yok', tone: 'neutral' },
   unknown: { label: 'Bilinmiyor', tone: 'neutral' },

@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fetchHistory } from '../src/api.ts'
-import { apiUrls, environmentName, readEnvironments, requestEnv, resolveEnvironment, routeEnvOf, showEnvironments, withEnv } from '../src/lib/environments.ts'
+import { apiUrls, CLUSTER_OFF_TEXT, clusterOff, environmentLabel, environmentName, readEnvironments, requestEnv, resolveEnvironment, routeEnvOf, showEnvironments, withEnv } from '../src/lib/environments.ts'
 import { fileName } from '../src/lib/exportPage.ts'
 import { readShareMeta, readShares } from '../src/exec/share.ts'
 import { rowDefs } from '../src/exec/pageFilters.ts'
 import { mayLeave, track } from '../src/lib/unsaved.ts'
 import { nextRoute, parseHash, routeHash } from '../src/lib/useRoute.ts'
-import { demoEnvironments, demoEnvOf, envDashboard } from '../src/mock/envs.ts'
+import { demoEnvironments, demoEnvOf, envDashboard, envHistory, envInsight, envReport } from '../src/mock/envs.ts'
+import { sourceOff, type Widget, type WidgetContext } from '../src/exec/widget.ts'
 
 const LIST = readEnvironments([
   { id: 'prod2', name: 'Prod2 (UAT)', default: true },
@@ -115,8 +116,8 @@ const LIST = readEnvironments([
 
 // the demo: three clearly different environments, Sandbox for editors only, unknown ids answer 404
 {
-  assert.deepEqual(demoEnvironments(true).map((env) => env.id), ['prod2', 'prod', 'sandbox'])
-  assert.deepEqual(demoEnvironments(false).map((env) => env.id), ['prod2', 'prod'])
+  assert.deepEqual(demoEnvironments(true).map((env) => env.id), ['prod2', 'prod', 'sandbox', 'dr'])
+  assert.deepEqual(demoEnvironments(false).map((env) => env.id), ['prod2', 'prod', 'dr'])
   assert.equal(demoEnvOf('/', false)?.id, 'prod2')
   assert.equal(demoEnvOf('/?env=prod', false)?.id, 'prod')
   assert.equal(demoEnvOf('/?env=sandbox', false), undefined, 'editor-only for a viewer: 404')
@@ -177,4 +178,39 @@ const LIST = readEnvironments([
   }
 }
 
-console.log('environments.test: list, route, requests, share footer, unsaved edits, labels, demo ok')
+// a metrics-only environment (0.0.55-console): marked in the list, its cluster cards hidden as Thanos-off cards are,
+// the MLOps lists replaced by a plain notice; the demo's DR is one, Sandbox is not
+{
+  const read = readEnvironments([{ id: 'prod2', name: 'Prod2', default: true }, { id: 'dr', name: 'DR', metricsOnly: true }, { id: 'x', name: 'X', metricsOnly: 'true' }])
+  assert.deepEqual(read.map((env) => env.metricsOnly), [undefined, true, undefined], 'only a literal true marks it')
+  assert.equal(environmentLabel(read[1]), 'DR · yalnız metrik')
+  assert.equal(environmentLabel(read[0]), 'Prod2')
+  assert.equal(environmentLabel(read[2]), 'X')
+  assert.deepEqual(demoEnvironments(true).filter((env) => env.metricsOnly).map((env) => env.id), ['dr'])
+  const now = new Date(Date.UTC(2026, 11, 14, 9))
+  const dr = demoEnvOf('/?env=dr', false)!
+  const dash = envDashboard(dr, now, 1)
+  assert.equal(clusterOff(dash), true)
+  assert.equal(clusterOff(envDashboard(demoEnvOf('/?env=sandbox', true)!, now, 1)), false, 'Sandbox has its cluster')
+  assert.equal(clusterOff(undefined), false)
+  assert.deepEqual([dash.models.length, dash.cronWorkflows.length, dash.projects.length, dash.namespaces.length], [0, 0, 0, 0])
+  assert.equal(dash.sources.history, undefined)
+  assert.ok(envInsight(dr, now, 1).usage.length > 0, 'its Thanos figures are there')
+  assert.ok(envReport(dr, now, 1).days.length > 0, 'its period report is there')
+  assert.equal(envHistory(dr, now, 'a', 'b'), undefined, 'no scaling history (404)')
+
+  const widget = (source: Widget['source']) => ({ source }) as Widget
+  const ctx = (d: typeof dash) => ({ dashboard: d, insightOff: false, liteOff: false, reportOff: false }) as unknown as WidgetContext
+  const full = envDashboard(demoEnvOf('/', false)!, now, 1)
+  assert.deepEqual((['cluster', 'thanos', 'litellm', 'report'] as const).map((source) => sourceOff(ctx(dash), widget(source))), [true, false, false, false])
+  assert.deepEqual((['cluster', 'thanos', 'litellm', 'report'] as const).map((source) => sourceOff(ctx(full), widget(source))), [false, false, false, false])
+  const view = readFileSync(new URL('../src/exec/ScreenView.tsx', import.meta.url), 'utf8')
+  assert.match(view, /clusterOff\(ctx\.dashboard\) && 'Kubernetes API'/, 'the "N kart gösterilmiyor" note names the source')
+  assert.equal(CLUSTER_OFF_TEXT, 'Bu ortamda Kubernetes API bağlantısı yok; yalnız metrikler gösteriliyor.')
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
+  assert.match(app, /clusterOff\(data\) && page !== 'overview' \? <div className="notice notice-ok" role="status">\{CLUSTER_OFF_TEXT\}/, 'models, batch and projects show the notice')
+  const topbar = readFileSync(new URL('../src/components/Topbar.tsx', import.meta.url), 'utf8')
+  assert.equal(topbar.match(/environmentLabel\(/g)?.length, 2, 'the select and the title mark it')
+}
+
+console.log('environments.test: list, route, requests, share footer, unsaved edits, labels, metrics-only, demo ok')

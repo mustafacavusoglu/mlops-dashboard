@@ -250,3 +250,45 @@ func TestHistoryOngoingIsCheckedAgainstLivePods(t *testing.T) {
 		t.Fatalf("unsynced JSON = %s, want no pods key", unknown)
 	}
 }
+
+// A metrics-only environment (0.0.55-console) has no Cluster or Pods source:
+// the answer is valid and empty, its cluster, pods and registry "off", the
+// project file's health kept; a viewer gets the same.
+func TestMetricsOnlyAnswerIsEmptyAndSaysTheClusterIsOff(t *testing.T) {
+	api := NewHandler(Sources{
+		Projects: func() projects.Snapshot {
+			return projects.Snapshot{Projects: []model.Project{{Key: "RISK", Namespace: "risk"}}, Stale: true, Error: "proje dosyası okunamadı"}
+		},
+		Images: fakeImages{t},
+		Editor: func(r *http.Request) bool { return r.Header.Get("X-Editor") != "" },
+	}, config.Config{Resources: resources, EnvironmentID: "dr", EnvironmentName: "DR", ManagerShowProblems: true})
+	for _, editor := range []bool{true, false} {
+		req := httptest.NewRequest(http.MethodGet, "/api/dashboard", nil)
+		if editor {
+			req.Header.Set("X-Editor", "1")
+		}
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		var got map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("HTTP %d: %v", rec.Code, err)
+		}
+		sources := got["sources"].(map[string]any)
+		for _, key := range []string{"cluster", "pods", "registry"} {
+			if sources[key].(map[string]any)["state"] != "off" {
+				t.Errorf("editor %v: %s = %v", editor, key, sources[key])
+			}
+		}
+		if sources["projects"].(map[string]any)["state"] != "degraded" {
+			t.Errorf("editor %v: the project file's health is lost: %v", editor, sources["projects"])
+		}
+		for _, key := range []string{"namespaces", "projects", "models", "cronWorkflows"} {
+			if list, ok := got[key].([]any); !ok || len(list) != 0 {
+				t.Errorf("editor %v: %s = %v, want []", editor, key, got[key])
+			}
+		}
+		if env := got["environment"].(map[string]any); env["id"] != "dr" || got["managerProblems"] != true {
+			t.Errorf("editor %v: %v", editor, got)
+		}
+	}
+}

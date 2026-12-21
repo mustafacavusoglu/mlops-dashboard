@@ -103,12 +103,13 @@ func TestParseRefusesEveryRuleBreak(t *testing.T) {
 		"local name":              {"environments:\n" + entry("name: Prod2 (UAT)"), `name is another environment's`},
 		"no name":                 {"environments:\n" + entry("name: -"), `(prod): name must be`},
 		"long name":               {"environments:\n" + entry("name: "+strings.Repeat("x", 41)), `name must be`},
-		"no apiURL":               {"environments:\n" + entry("apiURL: -"), `apiURL is required`},
-		"http apiURL":             {"environments:\n" + entry("apiURL: http://api.prod.sirket.example:6443"), `apiURL is required`},
-		"apiURL with path":        {"environments:\n" + entry("apiURL: https://api.prod.sirket.example:6443/k8s"), `apiURL is required`},
-		"apiURL with user":        {"environments:\n" + entry("apiURL: https://admin@api.prod.sirket.example"), `apiURL is required`},
-		"apiURL with query":       {"environments:\n" + entry("apiURL: https://api.prod.sirket.example?x=1"), `apiURL is required`},
-		"apiURL bad port":         {"environments:\n" + entry("apiURL: https://api.prod.sirket.example:70000"), `apiURL is required`},
+		"no apiURL":               {"environments:\n" + entry("apiURL: -"), `environments[0] (prod): apiURL is required, or thanosURL`},
+		"bad apiURL, metrics":     {"environments:\n" + entry("apiURL: http://api.prod.sirket.example:6443", "thanosURL: https://thanos.apps.prod.sirket.example"), `apiURL must be https`},
+		"http apiURL":             {"environments:\n" + entry("apiURL: http://api.prod.sirket.example:6443"), `apiURL must be https`},
+		"apiURL with path":        {"environments:\n" + entry("apiURL: https://api.prod.sirket.example:6443/k8s"), `apiURL must be https`},
+		"apiURL with user":        {"environments:\n" + entry("apiURL: https://admin@api.prod.sirket.example"), `apiURL must be https`},
+		"apiURL with query":       {"environments:\n" + entry("apiURL: https://api.prod.sirket.example?x=1"), `apiURL must be https`},
+		"apiURL bad port":         {"environments:\n" + entry("apiURL: https://api.prod.sirket.example:70000"), `apiURL must be https`},
 		"http thanosURL":          {"environments:\n" + entry("thanosURL: http://thanos.apps.prod.sirket.example"), `thanosURL must be an https address`},
 		"http litellmURL":         {"environments:\n" + entry("litellmURL: http://litellm:4000"), `litellmURL must be an https address`},
 		"consoleURL with query":   {"environments:\n" + entry("consoleURL: https://console.apps.prod.sirket.example/?a=b"), `consoleURL must be an https address`},
@@ -168,5 +169,34 @@ func TestParseAllowsOneEnvironmentItsOwnHostTwice(t *testing.T) {
 	file := "environments:\n  - id: prod\n    name: Prod\n    apiURL: https://api.prod.sirket.example:6443\n    thanosURL: https://API.prod.sirket.example:6443/thanos\n"
 	if specs, err := Parse([]byte(file), cfg); err != nil || len(specs) != 1 {
 		t.Fatalf("%v %v", specs, err)
+	}
+}
+
+// 0.0.55-console: an entry without apiURL but with thanosURL is metrics-only;
+// its URLs still claim their hosts (O3), and its token is still required.
+func TestParseReadsAMetricsOnlyEnvironment(t *testing.T) {
+	file := "environments:\n  - id: dr\n    name: DR\n    thanosURL: https://thanos.apps.dr.sirket.example\n    litellmURL: https://litellm.apps.dr.sirket.example\n    valuesBranch: DR\n" +
+		"  - id: prod\n    name: Prod\n    apiURL: https://api.prod.sirket.example:6443\n    valuesBranch: PROD\n"
+	specs, err := Parse([]byte(file), localConfig)
+	if err != nil || len(specs) != 2 {
+		t.Fatalf("%+v %v", specs, err)
+	}
+	if !specs[0].MetricsOnly || specs[0].APIURL != "" || specs[1].MetricsOnly {
+		t.Fatalf("metrics-only is %v (apiURL %q), prod %v", specs[0].MetricsOnly, specs[0].APIURL, specs[1].MetricsOnly)
+	}
+	// a metrics-only environment's Thanos on another one's host is refused
+	shared := "environments:\n  - id: prod\n    name: Prod\n    apiURL: https://api.prod.sirket.example:6443\n    valuesBranch: PROD\n" +
+		"  - id: dr\n    name: DR\n    thanosURL: https://api.prod.sirket.example:6443/x\n    valuesBranch: DR\n"
+	if _, err := Parse([]byte(shared), localConfig); err == nil || !strings.Contains(err.Error(), "environments[1] (dr): thanosURL has the host of environment prod") {
+		t.Errorf("a shared host: %v", err)
+	}
+	// valuesBranch stays required, so the file stays valid for 0.0.55 once apiURL is added
+	noBranch := "environments:\n  - id: dr\n    name: DR\n    thanosURL: https://thanos.apps.dr.sirket.example\n"
+	if _, err := Parse([]byte(noBranch), localConfig); err == nil || !strings.Contains(err.Error(), "(dr): valuesBranch is required") {
+		t.Errorf("no valuesBranch: %v", err)
+	}
+	dir := t.TempDir()
+	if _, err := ReadCredentials(dir, specs[0]); err == nil || !strings.Contains(err.Error(), "dr.token") {
+		t.Errorf("a metrics-only environment without a token: %v", err)
 	}
 }

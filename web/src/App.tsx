@@ -5,7 +5,7 @@ import { Topbar, type Theme } from './components/Topbar'
 import { batchIssues, modelIssues, projectGap } from './lib/status'
 import type { ModelType, Sources } from './types'
 import { ConsoleContext } from './lib/console'
-import { apiUrls, requestEnv, resolveEnvironment, routeEnvOf, type Environment } from './lib/environments'
+import { apiUrls, CLUSTER_OFF_TEXT, clusterOff, requestEnv, resolveEnvironment, routeEnvOf, type Environment } from './lib/environments'
 import { EnvironmentContext, useEnvironments } from './lib/useEnvironments'
 import { mayLeave } from './lib/unsaved'
 import { useDashboard } from './lib/useDashboard'
@@ -244,7 +244,9 @@ function Shell({ role, signin, environments }: { role: Role; signin: boolean; en
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>
           : page === 'shares' ? <Shares published={publishedScreens} navigate={navigate} environments={environments} />
           : page === 'mail' ? <MailPage mail={mail} />
-          : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} filter={filter} report={report} />
+          // a metrics-only environment: the lists of cluster objects say why they are empty; the overview keeps its period report
+          : clusterOff(data) && page !== 'overview' ? <div className="notice notice-ok" role="status">{CLUSTER_OFF_TEXT}</div>
+          : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} filter={filter} report={report} clusterOff={clusterOff(data)} />
           : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} insight={insight.data} item={item} />
           : page === 'projects' ? <Projects projects={projects} models={models} cronWorkflows={cronWorkflows} namespace={namespace} filter={filter} navigate={navigate} item={item} />
           : <Models key={page} item={item} type={page as ModelType} models={models.filter((m) => m.type === page)} namespace={namespace} filter={filter} navigate={navigate} usage={page === 'llm' ? insight.data?.usage : undefined}

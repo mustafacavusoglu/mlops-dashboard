@@ -75,7 +75,7 @@ export const CAPACITY: Widget[] = [
     },
   },
   {
-    id: 'kpi-gpu-occupancy', title: 'GPU doluluk', group: 'Kapasite', source: 'thanos', width: 'kpi',
+    id: 'kpi-gpu-occupancy', title: 'GPU doluluk', group: 'Kapasite', source: 'thanos', readsCluster: true, width: 'kpi',
     description: 'Ayrılan GPU’nun toplam kapasiteye oranı; kapasite ölçülmüyorsa modellerin kullandığı GPU sayısı.',
     render: (ctx) => {
       const gpu = ctx.insight?.gpu
@@ -202,7 +202,7 @@ export const CAPACITY: Widget[] = [
     </Panel>,
   },
   {
-    id: 'plan-deviation', title: 'Ölçek planından sapma', group: 'Kapasite', source: 'thanos', width: 'half',
+    id: 'plan-deviation', title: 'Ölçek planından sapma', group: 'Kapasite', source: 'thanos', readsCluster: true, width: 'half',
     description: 'Zamanlı ölçeklenen modellerde bir haftada planlanıp verilemeyen ve fazladan tutulan GPU-saat.',
     render: (ctx) => {
       const plan = planCompliance(ctx.models)

@@ -26,9 +26,11 @@ import (
 // from in-memory caches, so a request never waits on Kubernetes, Azure or Nexus.
 type Sources struct {
 	Projects func() projects.Snapshot
-	Cluster  func() cluster.Snapshot // cluster-wide resources
-	Pods     func() cluster.Snapshot // pods of the watched project namespaces
-	Images   batch.ImageChecker
+	// Cluster and Pods are nil in a metrics-only environment (0.0.55-console):
+	// the answer then holds no cluster object and says so (model.StateOff).
+	Cluster func() cluster.Snapshot // cluster-wide resources
+	Pods    func() cluster.Snapshot // pods of the watched project namespaces
+	Images  batch.ImageChecker
 	// History is nil when THANOS_URL is empty.
 	History interface {
 		// read is true once Thanos was asked for the workload.
@@ -205,6 +207,9 @@ func withoutServer(ref *model.TableRef) *model.TableRef {
 }
 
 func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardResponse {
+	if h.sources.Cluster == nil {
+		return h.metricsOnly(now)
+	}
 	projectSnapshot := h.sources.Projects()
 	clusterSnapshot := h.sources.Cluster()
 	podSnapshot := h.sources.Pods()
@@ -256,14 +261,6 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 		}
 	}
 
-	projectHealth := model.SourceHealth{State: model.StateReady, LastSuccess: projectSnapshot.LastSuccess}
-	switch {
-	case projectSnapshot.Stale:
-		projectHealth.State, projectHealth.Error = model.StateDegraded, projectSnapshot.Error
-	case len(projectSnapshot.Skipped) > 0:
-		projectHealth.Error = fmt.Sprintf("%d project entries skipped: %s", len(projectSnapshot.Skipped), strings.Join(projectSnapshot.Skipped, "; "))
-	}
-
 	return model.DashboardResponse{
 		GeneratedAt:            now,
 		Environment:            model.Environment{ID: h.cfg.EnvironmentID, Name: h.cfg.EnvironmentName},
@@ -271,7 +268,7 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 		RefreshIntervalSeconds: int(h.cfg.UIRefreshInterval.Seconds()),
 		ManagerProblems:        h.cfg.ManagerShowProblems,
 		Sources: model.Sources{
-			Projects: projectHealth,
+			Projects: projectHealth(projectSnapshot),
 			Cluster:  clusterSnapshot.Health,
 			Pods:     podSnapshot.Health,
 			Registry: batch.ResolveImages(ctx, cronWorkflows, projectList, h.sources.Images),
@@ -283,6 +280,36 @@ func (h *Handler) snapshot(ctx context.Context, now time.Time) model.DashboardRe
 		Models:        models,
 		CronWorkflows: cronWorkflows,
 	}
+}
+
+// metricsOnly is the answer of an environment whose Kubernetes API is not
+// reached (0.0.55-console): no project, model or job, and the cluster, pods
+// and registry sources "off", which the UI reads as "only metrics here".
+func (h *Handler) metricsOnly(now time.Time) model.DashboardResponse {
+	off := model.SourceHealth{State: model.StateOff}
+	return model.DashboardResponse{
+		GeneratedAt:            now,
+		Environment:            model.Environment{ID: h.cfg.EnvironmentID, Name: h.cfg.EnvironmentName},
+		Console:                h.console(),
+		RefreshIntervalSeconds: int(h.cfg.UIRefreshInterval.Seconds()),
+		ManagerProblems:        h.cfg.ManagerShowProblems,
+		Sources:                model.Sources{Projects: projectHealth(h.sources.Projects()), Cluster: off, Pods: off, Registry: off},
+		Namespaces:             []string{},
+		Projects:               []model.Project{},
+		Models:                 []model.Model{},
+		CronWorkflows:          []model.CronWorkflow{},
+	}
+}
+
+func projectHealth(snapshot projects.Snapshot) model.SourceHealth {
+	health := model.SourceHealth{State: model.StateReady, LastSuccess: snapshot.LastSuccess}
+	switch {
+	case snapshot.Stale:
+		health.State, health.Error = model.StateDegraded, snapshot.Error
+	case len(snapshot.Skipped) > 0:
+		health.Error = fmt.Sprintf("%d project entries skipped: %s", len(snapshot.Skipped), strings.Join(snapshot.Skipped, "; "))
+	}
+	return health
 }
 
 // attachHistory adds a workload's Thanos history to its model. Thanos is one

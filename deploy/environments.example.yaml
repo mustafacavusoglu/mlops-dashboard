@@ -16,7 +16,7 @@ environments:
   # Tam ortam: Kubernetes, Thanos, LiteLLM, console.
   - id: prod                      # ^[a-z0-9][a-z0-9-]{0,19}$, tekil, ENVIRONMENT_ID olamaz
     name: Prod                    # ekranda görünen ad, 1-40 karakter, tekil
-    apiURL: https://api.prod.sirket.example:6443          # zorunlu, https, yol yok (oc whoami --show-server)
+    apiURL: https://api.prod.sirket.example:6443          # zorunlu, https, yol yok (oc whoami --show-server); 0.0.55-console: thanosURL varsa boş bırakılabilir (yalnız metrik)
     thanosURL: https://thanos-querier-openshift-monitoring.apps.prod.sirket.example   # isteğe bağlı, https
     litellmURL: https://litellm.apps.prod.sirket.example  # isteğe bağlı, https; yazılırsa prod.litellm-key zorunlu
     consoleURL: https://console-openshift-console.apps.prod.sirket.example            # isteğe bağlı

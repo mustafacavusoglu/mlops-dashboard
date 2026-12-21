@@ -3,7 +3,17 @@
  * parameter; every environment-scoped request carries it as `?env=<id>`. Pure, so the tests and the demo server use it as is.
  */
 
-export type Environment = { id: string; name: string; default: boolean }
+/** metricsOnly (0.0.55-console): the server reaches only this environment's Thanos and LiteLLM, not its Kubernetes API. */
+export type Environment = { id: string; name: string; default: boolean; metricsOnly?: boolean }
+
+/** Read in every dashboard answer: a metrics-only environment's cluster source is "off" (it has no models, jobs or projects). */
+export const clusterOff = (dashboard?: { sources?: { cluster?: { state?: string } } } | null) => dashboard?.sources?.cluster?.state === 'off'
+
+/** The name the switcher and the title show: a metrics-only environment says so. */
+export const environmentLabel = (env: Environment) => (env.metricsOnly ? `${env.name} · yalnız metrik` : env.name)
+
+/** The notice of the MLOps pages that list cluster objects, in a metrics-only environment. */
+export const CLUSTER_OFF_TEXT = 'Bu ortamda Kubernetes API bağlantısı yok; yalnız metrikler gösteriliyor.'
 
 /** The server's id rule (internal/environments): lower-case letters, digits and dashes, at most 20. */
 export const ENV_ID = /^[a-z0-9][a-z0-9-]{0,19}$/
@@ -24,7 +34,7 @@ export function readEnvironments(body: unknown): Environment[] {
     const name = typeof item.name === 'string' ? item.name.trim().slice(0, NAME_MAX) : ''
     if (!name) return []
     seen.add(item.id)
-    return [{ id: item.id, name, default: item.default === true }]
+    return [{ id: item.id, name, default: item.default === true, ...(item.metricsOnly === true ? { metricsOnly: true } : {}) }]
   }).slice(0, MAX_ENVIRONMENTS)
   const first = Math.max(0, list.findIndex((env) => env.default))
   return list.map((env, i) => ({ ...env, default: i === first }))

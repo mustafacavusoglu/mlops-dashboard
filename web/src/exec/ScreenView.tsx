@@ -1,17 +1,14 @@
 import type { ReactNode } from 'react'
 import { ErrorBoundary } from '../components/ErrorBoundary'
+import { clusterOff } from '../lib/environments'
 import { TYPE_LABELS } from '../lib/status'
 import { LIMITS, WIDTHS, type ScreenWidget, type WidgetOptions, type Width } from './validate'
-import { CHART_LABEL, OPTION_KEY, SOURCE_LABEL, type Chart, type OptionName, type Widget, type WidgetContext } from './widget'
+import { CHART_LABEL, OPTION_KEY, SOURCE_LABEL, sourceOff, type Chart, type OptionName, type WidgetContext } from './widget'
 import { METRIC_TEXT } from './period'
 import { isAverage, METRICS } from './report'
 import { findWidget } from './widgets'
 
 const WIDTH_LABEL: Record<Width, string> = { kpi: 'Küçük (gösterge)', half: 'Yarım', full: 'Tam' }
-
-/** A source that is not configured: its widgets are left out of a screen (and flagged in the catalog). */
-export const sourceOff = (ctx: WidgetContext, widget: Widget) =>
-  (widget.source === 'thanos' && ctx.insightOff) || (widget.source === 'litellm' && ctx.liteOff) || (widget.source === 'report' && ctx.reportOff)
 
 type Change = (widgets: ScreenWidget[]) => void
 
@@ -116,7 +113,7 @@ export function ScreenView({ widgets, ctx, onChange }: { widgets: ScreenWidget[]
       : row.width === 'kpi' ? <div key={index} className="kpi-row screen-kpi" style={{ ['--cols' as string]: Math.min(Math.max(row.cells.length, 4), 6) }}>{row.cells.map(card)}</div>
       : <div key={index} className="grid-2 screen-grid">{row.cells.map(card)}</div>)}
     {!items.length ? <p className="chart-empty">{widgets.length ? 'Bu ekrandaki kartların veri kaynağı bağlı değil.' : onChange ? 'Ekran boş. “Kart ekle” ile başlayın.' : 'Bu ekranda henüz kart yok.'}</p> : null}
-    {hidden && items.length ? <p className="chart-note">{hidden} kart gösterilmiyor: veri kaynağı ({[ctx.insightOff && 'Thanos', ctx.liteOff && !ctx.liteDenied && 'LiteLLM', ctx.reportOff && 'Dönem raporu'].filter(Boolean).join(', ')}) bağlı değil.</p> : null}
+    {hidden && items.length ? <p className="chart-note">{hidden} kart gösterilmiyor: veri kaynağı ({[clusterOff(ctx.dashboard) && 'Kubernetes API', ctx.insightOff && 'Thanos', ctx.liteOff && !ctx.liteDenied && 'LiteLLM', ctx.reportOff && 'Dönem raporu'].filter(Boolean).join(', ')}) bağlı değil.</p> : null}
     {onChange && widgets.length >= LIMITS.widgets ? <p className="chart-note">Bir ekranda en çok {LIMITS.widgets} kart olabilir.</p> : null}
   </div>
 }

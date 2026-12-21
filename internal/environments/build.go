@@ -75,43 +75,35 @@ type reach struct {
 
 // start builds an environment's watchers and sources and starts them on ctx.
 func start(ctx context.Context, shared Shared, spec Spec, r reach) *Environment {
-	cfg, res := shared.Config, shared.Config.Resources
-	// Everything is watched cluster-wide with one informer per resource; only
-	// pods are watched per namespace, where CronWorkflows (last-run pods) and
-	// InferenceServices (serving pods) run.
-	clusterWatcher := cluster.NewWatcher(r.prefix+"cluster", r.clients,
-		[]schema.GroupVersionResource{res.CronWorkflows, res.Workflows, res.InferenceServices, res.ServingRuntimes, res.LLMInferenceServices, res.ScaledObjects, cluster.Namespaces},
-		cluster.AllNamespaces)
-	podWatcher := cluster.NewWatcher(r.prefix+"pods", r.clients, []schema.GroupVersionResource{cluster.Pods}, func() []string {
-		var namespaces []string
-		objects := clusterWatcher.Snapshot().Objects
-		for _, gvr := range []schema.GroupVersionResource{res.CronWorkflows, res.InferenceServices, res.LLMInferenceServices} {
-			for _, object := range objects[gvr] {
-				namespaces = append(namespaces, object.GetNamespace())
-			}
-		}
-		return namespaces
-	})
-	go clusterWatcher.Run(ctx)
-	go podWatcher.Run(ctx)
-
+	cfg := shared.Config
 	e := &Environment{Spec: spec}
-	sources := dashboard.Sources{Projects: shared.Projects, Cluster: clusterWatcher.Snapshot, Pods: podWatcher.Snapshot, Images: shared.Images,
+	sources := dashboard.Sources{Projects: shared.Projects, Images: shared.Images,
 		// a viewer gets the manager view's share of each answer, an editor all of it
 		Editor: shared.Editor}
+	// a metrics-only environment (0.0.55-console) has no watchers: no cluster
+	// objects, so no served workloads, scaling history or values.yaml
+	served := func() []insight.Workload { return nil }
+	var clusterWatcher *cluster.Watcher
+	if !spec.MetricsOnly {
+		clusterWatcher = startWatchers(ctx, cfg.Resources, r, &sources)
+		served = servedWorkloads(clusterWatcher, cfg.Resources)
+	}
 	if r.thanos != nil {
-		// Scaling history from Thanos: the Deployments KEDA ScaledObjects scale.
-		historySource := history.NewSource(r.thanos(history.QueryTimeout), scaledWorkloads(clusterWatcher, res))
-		go historySource.Run(ctx)
-		sources.History, e.handlers[History] = historySource, historySource
+		if clusterWatcher != nil {
+			// Scaling history from Thanos: the Deployments KEDA ScaledObjects scale.
+			historySource := history.NewSource(r.thanos(history.QueryTimeout), scaledWorkloads(clusterWatcher, cfg.Resources))
+			go historySource.Run(ctx)
+			sources.History, e.handlers[History] = historySource, historySource
+		}
 		// Manager-view and custom-metric figures, read on a fixed cadence and served from memory.
-		e.insight = insight.NewSource(r.thanos(cfg.UpstreamTimeout), cfg.Serving, servedWorkloads(clusterWatcher, res), customMetrics(shared.Screens))
+		e.insight = insight.NewSource(r.thanos(cfg.UpstreamTimeout), cfg.Serving, served, customMetrics(shared.Screens))
 		go e.insight.Run(ctx)
 		e.handlers[Insight] = e.insight.Handler(shared.Editor, shared.ViewerMetrics)
 	}
 	// Team, environments and batch deploys of each project, from its own
-	// values.yaml on this environment's branch and on the other branches.
-	if cfg.AzureValuesRepoURLTemplate != "" {
+	// values.yaml on this environment's branch and on the other branches;
+	// they describe cluster objects, so a metrics-only environment reads none.
+	if cfg.AzureValuesRepoURLTemplate != "" && !spec.MetricsOnly {
 		valuesSource := values.NewSource(shared.Values, cfg.AzureValuesRepoURLTemplate, cfg.AzureValuesPath,
 			spec.ValuesBranch, cfg.AzureValuesOtherBranches,
 			cfg.ProjectRefreshInterval, func() []model.Project { return shared.Projects().Projects })
@@ -151,6 +143,30 @@ func start(ctx context.Context, shared Shared, spec Spec, r reach) *Environment 
 		e.handlers[Report] = e.report
 	}
 	return e
+}
+
+// startWatchers starts an environment's cluster and pod watchers and sets
+// them as sources' Cluster and Pods. Everything is watched cluster-wide with
+// one informer per resource; only pods are watched per namespace, where
+// CronWorkflows (last-run pods) and InferenceServices (serving pods) run.
+func startWatchers(ctx context.Context, res config.Resources, r reach, sources *dashboard.Sources) *cluster.Watcher {
+	clusterWatcher := cluster.NewWatcher(r.prefix+"cluster", r.clients,
+		[]schema.GroupVersionResource{res.CronWorkflows, res.Workflows, res.InferenceServices, res.ServingRuntimes, res.LLMInferenceServices, res.ScaledObjects, cluster.Namespaces},
+		cluster.AllNamespaces)
+	podWatcher := cluster.NewWatcher(r.prefix+"pods", r.clients, []schema.GroupVersionResource{cluster.Pods}, func() []string {
+		var namespaces []string
+		objects := clusterWatcher.Snapshot().Objects
+		for _, gvr := range []schema.GroupVersionResource{res.CronWorkflows, res.InferenceServices, res.LLMInferenceServices} {
+			for _, object := range objects[gvr] {
+				namespaces = append(namespaces, object.GetNamespace())
+			}
+		}
+		return namespaces
+	})
+	go clusterWatcher.Run(ctx)
+	go podWatcher.Run(ctx)
+	sources.Cluster, sources.Pods = clusterWatcher.Snapshot, podWatcher.Snapshot
+	return clusterWatcher
 }
 
 // scaledWorkloads are the Deployments the environment's ScaledObjects scale.

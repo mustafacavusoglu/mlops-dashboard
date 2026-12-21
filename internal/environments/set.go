@@ -68,6 +68,9 @@ type listed struct {
 	// EditorsOnly is there, true, for an editors-only environment, which only
 	// editors are sent: the UI keeps it out of the share-link and mail dialogs.
 	EditorsOnly bool `json:"editorsOnly,omitempty"`
+	// MetricsOnly is there, true, for an environment read from its Thanos
+	// only (0.0.55-console): the UI says so beside its name.
+	MetricsOnly bool `json:"metricsOnly,omitempty"`
 }
 
 // ServeHTTP answers GET /api/environments: the environments the user may
@@ -85,7 +88,7 @@ func (s *Set) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out := make([]listed, 0, len(s.list))
 	for i, e := range s.list {
 		if !e.EditorsOnly || editor {
-			out = append(out, listed{ID: e.ID, Name: e.Name, Default: i == 0, EditorsOnly: e.EditorsOnly})
+			out = append(out, listed{ID: e.ID, Name: e.Name, Default: i == 0, EditorsOnly: e.EditorsOnly, MetricsOnly: e.MetricsOnly})
 		}
 	}
 	webui.WriteJSON(w, r, out)

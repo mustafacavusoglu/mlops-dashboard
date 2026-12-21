@@ -24,6 +24,9 @@ type Data struct {
 	Batch     BatchHealth
 	// Problems counts open problems by kind; nil when MANAGER_SHOW_PROBLEMS is off.
 	Problems []Count
+	// NoCluster: the environment is metrics-only (0.0.55-console), so the
+	// sections of cluster objects (inventory, job health, problems) have no data.
+	NoCluster bool
 }
 
 type Latency struct {
@@ -85,6 +88,7 @@ func Collect(w report.Window, snap *insight.Snapshot, dash *model.DashboardRespo
 	if dash == nil {
 		return d
 	}
+	d.NoCluster = dash.Sources.Cluster.State == model.StateOff
 	order := []string{model.TypeLLM, model.TypeML, model.TypeCustomServe, "other"}
 	labels := map[string]string{model.TypeLLM: "Dil modeli (LLM)", model.TypeML: "Tahmin modeli (ML)", model.TypeCustomServe: "Özel servis", "other": "Diğer servis"}
 	byType := map[string]*Count{}

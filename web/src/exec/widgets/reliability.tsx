@@ -25,7 +25,7 @@ const availabilityColumns: Column<AvailabilityRow>[] = [
 
 export const RELIABILITY: Widget[] = [
   {
-    id: 'kpi-availability', title: 'Erişilebilirlik', group: 'Güvenilirlik', source: 'thanos', width: 'kpi',
+    id: 'kpi-availability', title: 'Erişilebilirlik', group: 'Güvenilirlik', source: 'thanos', readsCluster: true, width: 'kpi',
     description: 'Modellerin son 7 gündeki ortalama erişilebilirliği; geçmiş yoksa şu an hizmet verenler.',
     render: (ctx) => {
       const up = availability(ctx.models, ctx.insight)
@@ -36,7 +36,7 @@ export const RELIABILITY: Widget[] = [
     },
   },
   {
-    id: 'kpi-downtime', title: 'Toplam kesinti', group: 'Güvenilirlik', source: 'thanos', width: 'kpi',
+    id: 'kpi-downtime', title: 'Toplam kesinti', group: 'Güvenilirlik', source: 'thanos', readsCluster: true, width: 'kpi',
     description: 'Modellerin son 7 gündeki toplam kesinti süresi.',
     render: (ctx) => {
       const up = availability(ctx.models, ctx.insight)
@@ -45,7 +45,7 @@ export const RELIABILITY: Widget[] = [
     },
   },
   {
-    id: 'kpi-plan-compliance', title: 'Plana uyum', group: 'Güvenilirlik', source: 'thanos', width: 'kpi',
+    id: 'kpi-plan-compliance', title: 'Plana uyum', group: 'Güvenilirlik', source: 'thanos', readsCluster: true, width: 'kpi',
     description: 'Zamanlı ölçeklenen modellerin son 7 günde planlanan kapasitede geçirdiği sürenin payı.',
     render: (ctx) => {
       const plan = planCompliance(ctx.models)
@@ -54,7 +54,7 @@ export const RELIABILITY: Widget[] = [
     },
   },
   {
-    id: 'availability', title: 'Modellerin erişilebilirliği', group: 'Güvenilirlik', source: 'thanos', width: 'full', options: ['limit'],
+    id: 'availability', title: 'Modellerin erişilebilirliği', group: 'Güvenilirlik', source: 'thanos', readsCluster: true, width: 'full', options: ['limit'],
     description: 'Her modelin son 7 günde ayakta olduğu sürenin payı ve kesinti süresi; en düşük üstte.',
     render: (ctx, options) => {
       const rows = availability(ctx.models, ctx.insight).rows
@@ -66,7 +66,7 @@ export const RELIABILITY: Widget[] = [
     },
   },
   {
-    id: 'plan-compliance', title: 'Ölçek planına uyum', group: 'Güvenilirlik', source: 'thanos', width: 'half',
+    id: 'plan-compliance', title: 'Ölçek planına uyum', group: 'Güvenilirlik', source: 'thanos', readsCluster: true, width: 'half',
     description: 'Zamanlı ölçeklenen her modelin planda geçirdiği süre ve eksik kalan kapasitesi; en düşük üstte.',
     render: (ctx) => {
       const scaled = ctx.models.filter((m): m is Model & { history: NonNullable<Model['history']> } => !!m.history)
@@ -89,7 +89,7 @@ export const RELIABILITY: Widget[] = [
     },
   },
   {
-    id: 'scaling-fleet', title: 'Ölçek planına uyum (ayrıntılı)', group: 'Güvenilirlik', source: 'thanos', width: 'full',
+    id: 'scaling-fleet', title: 'Ölçek planına uyum (ayrıntılı)', group: 'Güvenilirlik', source: 'thanos', readsCluster: true, width: 'full',
     description: 'KEDA’nın istediği kopya ile sağlıklı çalışan kopyanın 7 günlük karşılaştırması: gecikme, ulaşılamayan artış, eksik ve fazla GPU-saat.',
     render: (ctx) => <Panel title="Ölçek planına uyum · son 7 gün" subtitle="KEDA’nın istediği replika ile sağlıklı çalışan replika (Thanos) · planına en az uyan üstte">
       {ctx.models.some((m) => m.history) ? <ScalingFleet models={ctx.models} onOpen={(m) => ctx.navigate({ page: 'exec-model', item: itemRef(m.namespace, m.name, m.kind) })} /> : <NoData off={ctx.insightOff}>Zamanlı ölçeklenen model yok ya da ölçek geçmişi toplanmıyor.</NoData>}

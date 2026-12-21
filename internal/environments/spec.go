@@ -32,10 +32,13 @@ const (
 )
 
 // Spec is one environment as configured. The local environment has no
-// APIURL: it is the cluster the pod runs in.
+// APIURL: it is the cluster the pod runs in. A remote environment without
+// APIURL is metrics-only (0.0.55-console): read from its Thanos (and
+// LiteLLM) only, its Kubernetes API is never reached.
 type Spec struct {
 	ID, Name     string
-	APIURL       string // https://host[:port], no path; "" for the local environment
+	APIURL       string // https://host[:port], no path; "" for the local environment and a metrics-only one
+	MetricsOnly  bool   // a remote environment without apiURL: no Kubernetes client, no watchers
 	ThanosURL    string // optional, https
 	LiteLLMURL   string // optional, https for a remote environment
 	ConsoleURL   string // optional, https
@@ -199,8 +202,8 @@ func parseEntry(item *yamlsafe.Node, cfg config.Config) (Spec, error) {
 		return spec, errors.New("name must be 1 to 40 printable characters")
 	}
 	var ok bool
-	if spec.APIURL, ok = httpsURL(text["apiURL"], false); !ok || spec.APIURL == "" {
-		return spec, errors.New("apiURL is required: https://host[:port] without a path, query or user name")
+	if spec.APIURL, ok = httpsURL(text["apiURL"], false); !ok {
+		return spec, errors.New("apiURL must be https://host[:port] without a path, query or user name")
 	}
 	for _, field := range []struct {
 		key   string
@@ -210,6 +213,10 @@ func parseEntry(item *yamlsafe.Node, cfg config.Config) (Spec, error) {
 			// http is refused: the environment's token or LiteLLM key would cross networks in clear text
 			return spec, fmt.Errorf("%s must be an https address without a query or user name", field.key)
 		}
+	}
+	// 0.0.55-console: without apiURL the environment is read from its Thanos only
+	if spec.MetricsOnly = spec.APIURL == ""; spec.MetricsOnly && spec.ThanosURL == "" {
+		return spec, errors.New("apiURL is required, or thanosURL for a metrics-only environment (both are empty)")
 	}
 	spec.ValuesBranch = text["valuesBranch"]
 	switch {

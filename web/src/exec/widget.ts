@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { clusterOff } from '../lib/environments.ts'
 import type { Navigate } from '../lib/useRoute'
 import type { Litellm } from '../litellm/access'
 import type { CronWorkflow, DashboardResponse, Model, ModelType, Project } from '../types'
@@ -11,7 +12,7 @@ import type { ReportResponse } from './report'
 export type WidgetGroup = 'Genel' | 'Dönem raporu' | 'Envanter' | 'Takımlar' | 'Kapasite' | 'Kullanım' | 'Güvenilirlik' | 'Batch' | 'LiteLLM' | 'Özel metrik'
 export const WIDGET_GROUPS: WidgetGroup[] = ['Genel', 'Dönem raporu', 'Envanter', 'Takımlar', 'Kapasite', 'Kullanım', 'Güvenilirlik', 'Batch', 'LiteLLM', 'Özel metrik']
 
-/** Where a widget's data comes from: the cluster snapshot (always there), Thanos, LiteLLM or the period report built from both (each may be off). */
+/** Where a widget's data comes from: the cluster snapshot (off only in a metrics-only environment), Thanos, LiteLLM or the period report built from both (each may be off). */
 export type WidgetSource = 'cluster' | 'thanos' | 'litellm' | 'report'
 export const SOURCE_LABEL: Record<WidgetSource, string> = { cluster: 'Küme', thanos: 'Thanos', litellm: 'LiteLLM', report: 'Dönem raporu' }
 
@@ -73,6 +74,8 @@ export type Widget = {
   charts?: Chart[]
   /** The card is about open problems: left out when the screen may not name them. */
   problemCard?: true
+  /** Tagged thanos but built from the cluster lists too (models, jobs): off where the cluster is off (a metrics-only environment). */
+  readsCluster?: true
   /** Natural width when it depends on the options (a custom metric shown as one value is a KPI). */
   widthFor?: (ctx: WidgetContext, options: WidgetOptions) => Width
   render: (ctx: WidgetContext, options: WidgetOptions) => ReactNode
@@ -102,6 +105,10 @@ export const OPTION_KEY: Record<OptionName, string> = { type: 'type', limit: 'li
 
 /** Option `chart` (stored as "view"): one the card offers, else its default (the first); an unknown value never breaks a card. */
 export const optChart = (options: WidgetOptions, charts: Chart[]): Chart => charts.find((chart) => chart === options[OPTION_KEY.chart]) ?? charts[0]
+
+/** A source that is not configured: its widgets are left out of a screen (and flagged in the catalog). */
+export const sourceOff = (ctx: WidgetContext, widget: Widget) =>
+  ((widget.source === 'cluster' || widget.readsCluster) && clusterOff(ctx.dashboard)) || (widget.source === 'thanos' && ctx.insightOff) || (widget.source === 'litellm' && ctx.liteOff) || (widget.source === 'report' && ctx.reportOff)
 
 /** " · küme geneli" on figures that do not follow the screen's namespaces. */
 export const clusterWide = (ctx: WidgetContext) => (ctx.scoped ? ' · küme geneli' : '')
