@@ -1,0 +1,209 @@
+# MLOps Monitor: GEÇİCİ API köprüsü (relay). Uygulamanın ağından uzak kümenin API portuna (6443)
+# henüz ulaşılamıyor ama Route'larına (443) ulaşılabiliyorsa, güvenlik onayıyla, 6443 açılana kadar.
+# Bu dosya İZLENECEK UZAK KÜMEDE, okuyucu hesapla (remote-reader.example.yaml) aynı namespace'te uygulanır.
+# Ayrıntılar ve komutlar: docs/relay.md ve SETUP.md, Adım 8, "8.13. Geçici API Köprüsü".
+#
+# Köprü hiçbir kimlik bilgisi taşımaz: pod'a ServiceAccount token'ı bağlanmaz, yalnız kümenin CA'sı
+# (kube-root-ca.crt) bağlanır. Uygulamanın gönderdiği okuyucu token'ı (Authorization: Bearer) olduğu gibi
+# kubernetes.default.svc'ye iletilir; yetkiyi API sunucusu okuyucu rolüyle (yalnız list/watch) uygular.
+# Köprü yalnız GET, yalnız uygulamanın okuduğu keşif ve list/watch yolları, yalnız client-go'nun list
+# parametreleri ve yalnız Authorization, Accept, Accept-Encoding, User-Agent başlıkları geçirir.
+#
+# Uygulamadan önce doldurulacaklar:
+#   - Route'taki ip_whitelist VE Deployment'taki RELAY_ALLOWED_SOURCES: aynı değer, uygulamanın kümesinin
+#     (prod2) çıkış IP'leri ya da NAT/güvenlik duvarı kaynak IP'leri, TEK boşlukla ayrılmış IP ya da CIDR,
+#     virgül ve baştaki/sondaki boşluk YOK (SETUP.md 8.13). Router GEÇERSİZ bir ip_whitelist'i sessizce
+#     yok sayar ve Route'u HERKESE açar; RELAY_ALLOWED_SOURCES ikinci, kapalı başarısız katmandır (geçersiz
+#     ya da boşsa köprü açılmaz). Buradaki 203.0.113.x değerleri belgeleme adresleridir (TEST-NET-3).
+#   - image: kurum içi registry'deki adres ve digest (SETUP.md, Sürümler: monitor-relay).
+#   - *_RESOURCE değerleri: uygulamanın ConfigMap'indekilerle aynı (yalnız sürüm değişebilir).
+#
+# Kaldırma (6443 açılınca): oc delete -f deploy/relay.example.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlops-dashboard-relay
+  namespace: mlops-apps
+  labels:
+    app.kubernetes.io/name: mlops-dashboard-relay
+# no role is bound to it, and no token is mounted
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlops-dashboard-relay
+  namespace: mlops-apps
+  labels:
+    app.kubernetes.io/name: mlops-dashboard-relay
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mlops-dashboard-relay
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mlops-dashboard-relay
+    spec:
+      serviceAccountName: mlops-dashboard-relay
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: relay
+          image: mustafa12/monitor-relay:0.1.0
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          env:
+            # the app's *_RESOURCE values; only the version may differ from these
+            - name: CRONWORKFLOW_RESOURCE
+              value: argoproj.io/v1alpha1/cronworkflows
+            - name: WORKFLOW_RESOURCE
+              value: argoproj.io/v1alpha1/workflows
+            - name: INFERENCE_SERVICE_RESOURCE
+              value: serving.kserve.io/v1beta1/inferenceservices
+            - name: SERVING_RUNTIME_RESOURCE
+              value: serving.kserve.io/v1alpha1/servingruntimes
+            - name: LLM_INFERENCE_SERVICE_RESOURCE
+              value: serving.kserve.io/v1alpha1/llminferenceservices
+            - name: SCALED_OBJECT_RESOURCE
+              value: keda.sh/v1alpha1/scaledobjects
+            # REQUIRED, the Route's ip_whitelist value: the relay serves only these sources, read from
+            # the X-Forwarded-For the router writes (set-forwarded-headers: replace below). Only the
+            # router can reach the pod (NetworkPolicy), so that header is the router's. Empty or
+            # invalid: the relay does not start.
+            - name: RELAY_ALLOWED_SOURCES
+              value: "203.0.113.10 203.0.113.11"
+            # requests in flight at once; every open watch holds one (the app keeps
+            # 7 + one per watched namespace open: 507 for 500 namespaces, docs/relay.md, Yük)
+            - name: RELAY_MAX_CONCURRENT
+              value: "1024"
+            # lists in flight upstream at once (watches and discovery not counted); more wait
+            # up to 30 s, so a relist of every informer reaches the API server a few at a time
+            - name: RELAY_MAX_LISTS
+              value: "8"
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            # measured with the app's own client (docs/relay.md, Yük): 500 namespaces (507 watches)
+            # about 73 MiB RSS and under 1% of a core steady, about 2% while every informer lists;
+            # the limit fits RELAY_MAX_CONCURRENT (1024) watches with room
+            requests:
+              cpu: 20m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/relay/tls
+              readOnly: true
+            - name: kube-ca
+              mountPath: /etc/relay/kube-ca
+              readOnly: true
+      volumes:
+        # the service serving certificate (Service annotation below)
+        - name: tls
+          secret:
+            secretName: mlops-dashboard-relay-tls
+        # the cluster CA only: no ServiceAccount token
+        - name: kube-ca
+          projected:
+            sources:
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlops-dashboard-relay
+  namespace: mlops-apps
+  labels:
+    app.kubernetes.io/name: mlops-dashboard-relay
+  annotations:
+    service.beta.openshift.io/serving-cert-secret-name: mlops-dashboard-relay-tls
+spec:
+  selector:
+    app.kubernetes.io/name: mlops-dashboard-relay
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https
+      protocol: TCP
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: mlops-dashboard-relay
+  namespace: mlops-apps
+  labels:
+    app.kubernetes.io/name: mlops-dashboard-relay
+  annotations:
+    # ONLY the app cluster's egress / NAT source addresses (space-separated IPs or CIDRs).
+    # Placeholder: documentation addresses, which let nobody in until replaced.
+    haproxy.router.openshift.io/ip_whitelist: "203.0.113.10 203.0.113.11"
+    # the router writes the client's address as the only X-Forwarded-For (RELAY_ALLOWED_SOURCES)
+    haproxy.router.openshift.io/set-forwarded-headers: replace
+    # per source IP: open connections (HTTP/1.1, one per watch: above RELAY_MAX_CONCURRENT, so the
+    # relay's logged 429 comes first) and HTTP requests in 3 seconds (all watches reconnect at once
+    # after a relay or router restart: 507 for 500 namespaces)
+    haproxy.router.openshift.io/rate-limit-connections: "true"
+    haproxy.router.openshift.io/rate-limit-connections.concurrent-tcp: "1100"
+    haproxy.router.openshift.io/rate-limit-connections.rate-http: "1000"
+    # a watch may stay quiet for minutes; client-go ends it after 5 to 10
+    haproxy.router.openshift.io/timeout: 11m
+spec:
+  to:
+    kind: Service
+    name: mlops-dashboard-relay
+  port:
+    targetPort: https
+  tls:
+    termination: reencrypt
+    insecureEdgeTerminationPolicy: None
+---
+# Only the router may reach the relay, and only on 8443.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlops-dashboard-relay
+  namespace: mlops-apps
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mlops-dashboard-relay
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/ingress: ""
+      ports:
+        - protocol: TCP
+          port: 8443

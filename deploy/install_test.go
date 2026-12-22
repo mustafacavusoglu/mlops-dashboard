@@ -559,9 +559,9 @@ func f() {
 // The app's only network connection that is not an HTTP GET or HEAD is the
 // mail sender's: one dial, in internal/mail/smtp.go, to SMTP_HOST:SMTP_PORT
 // (config), TLS 1.2 or later with the certificate checked for SMTP_HOST.
-// Nothing else dials, listens (but the HTTP server in main), opens a socket,
-// runs a program or turns certificate checks off; main uses syscall for
-// SIGTERM only.
+// Nothing else dials, listens (but the HTTP server in main and the relay's
+// TLS server), opens a socket, runs a program or turns certificate checks
+// off; both mains use syscall for SIGTERM only.
 func TestOnlyTheMailSenderDials(t *testing.T) {
 	const sender = "../internal/mail/smtp.go"
 	found := map[string][]string{}
@@ -592,6 +592,14 @@ func TestOnlyTheMailSenderDials(t *testing.T) {
 			`"syscall"`,
 			"ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)",
 			"if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {",
+		},
+		// The temporary API relay (a separate binary and image, deploy/relay.example.yaml):
+		// it listens on :8443 behind a reencrypt Route and dials nothing itself; its one
+		// upstream connection goes through readonly.Transport (internal/relay, UpstreamTransport).
+		"../cmd/relay/main.go": {
+			`"syscall"`,
+			"ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)",
+			"if err := server.ListenAndServeTLS(certFile, keyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {",
 		},
 	}
 	for path, lines := range found {

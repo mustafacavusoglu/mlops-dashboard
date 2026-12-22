@@ -233,6 +233,8 @@ Güvenlik sınırları:
 - Bir sorgunun hatası yalnızca kendi kartında görünür; ayrıntı sunucu günlüğündedir.
 - Sınırlar: en çok 20 metrik, sorgu başına 1000 karakter ve 10 saniye, metrik başına en büyük 20 seri, satır adı en çok 120 karakter.
 
+**Ortamlarda.** Özel metrikler her ortamın kendi Thanos’unda (`thanosURL`, yerel ortamda `THANOS_URL`) çalışan PromQL’dir; Kubernetes API’sini hiç kullanmaz. Bu yüzden API’sine [geçici köprü](relay.md#geçici-api-köprüsü) üzerinden ulaşılan bir uzak ortamda da aynen çalışır (Thanos köprüden değil, kendi Route’undan okunur) ve o ortamın API’sine o an ulaşılamasa da (kaynaklar “eşitleniyor” ya da “sorunlu” görünürken) değer verir. `thanosURL`’ü olmayan bir ortamda özel metrik kartları boştur.
+
 **Bilinmesi gereken:** Uygulama Thanos’a `cluster-monitoring-view` yetkisiyle bağlanır. Bu dosyaya commit atabilen kişi, tanımladığı sorgu ile cluster’daki herhangi bir metriği dashboard’a girebilen herkese gösterebilir. Bu yüzden özelliği açma kararı dosyayı düzenleyene değil, uygulamayı kurana aittir (`CUSTOM_METRICS`), ve dosyanın durduğu dalda zorunlu gözden geçirme (branch policy) olmalıdır.
 
 ## Dönem Raporu

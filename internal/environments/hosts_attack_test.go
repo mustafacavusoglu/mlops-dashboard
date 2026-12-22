@@ -61,3 +61,20 @@ func TestParseRefusesAHostSharedBetweenEnvironments(t *testing.T) {
 		}
 	}
 }
+
+// The temporary API relay (docs/relay.md) is a Route on the remote cluster's
+// apps domain, beside its Thanos Route: two hosts of the same environment,
+// which the host check (O3) allows.
+func TestParseAcceptsARelayRouteBesideThanos(t *testing.T) {
+	cfg := config.Config{EnvironmentID: "prod2", EnvironmentName: "Prod2 (UAT)",
+		ThanosURL: "https://thanos-querier-openshift-monitoring.apps.prod2.sirket.example"}
+	specs, err := Parse([]byte(`environments:
+  - id: prod
+    name: Prod
+    apiURL: https://mlops-dashboard-relay-mlops-apps.apps.prod.sirket.example
+    thanosURL: https://thanos-querier-openshift-monitoring.apps.prod.sirket.example
+`), cfg)
+	if err != nil || len(specs) != 1 {
+		t.Fatalf("relay apiURL beside thanosURL refused: %v", err)
+	}
+}

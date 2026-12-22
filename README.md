@@ -41,6 +41,7 @@ Katmanların ayrıntısı: [Salt Okunur Çalışma Ve Güvenlik](docs/salt-okunu
 | [docs/paylasim.md](docs/paylasim.md) | Paylaşım bağlantısı ve Power BI. |
 | [docs/eposta.md](docs/eposta.md) | Zamanlanmış e-posta raporları. |
 | [docs/ortamlar.md](docs/ortamlar.md) | Birden çok OpenShift kümesini (ortamı) izleme. |
+| [docs/relay.md](docs/relay.md) | Geçici API köprüsü: uzak kümenin API portu (`6443`) açılana kadar Route (`443`) üzerinden salt okunur erişim. |
 | [docs/ekranlar.md](docs/ekranlar.md) | Özel ekranlar: kart kataloğu, ekran dosyası biçimi, özel metrikler. |
 | [docs/salt-okunur.md](docs/salt-okunur.md) | Salt okunur çalışmanın katmanları ve güvenlik özeti. |
 | [docs/guvenlik-incelemesi.md](docs/guvenlik-incelemesi.md) | Güvenlik incelemesinin bulguları, düzeltmeleri ve kabul edilen riskler. |

@@ -272,6 +272,7 @@ Bu adım uygulamanın kendi kümesinin yanında başka OpenShift kümelerini (or
 2. **8.3–8.6** her uzak küme için, sırayla: giriş ve adresler, okuyucu hesap ve token, CA, yetki denetimi. Her küme için bir **Ortam Bilgi Formu** (8.1) doldurulur.
 3. **8.7** uygulamanın ağından bütün adreslere erişim (tek geçici pod).
 4. **8.8–8.11** uygulamanın kümesinde tek Secret, ortam listesi, yeniden başlatma ve doğrulama.
+5. **8.13** yalnız gerekirse: 8.7’de bir ortamın API’sine (`6443`) ulaşılamıyor ama Route’larına (`443`) ulaşılıyorsa ve güvenlik onayı varsa, `6443` açılana kadar geçici API köprüsü.
 
 Komutlar deponun kök dizininde, `zsh` ya da `bash` ile çalışır. Uzak kümede yalnız salt okunur bir ServiceAccount oluşur; uygulamanın kümesinde bir Secret, bir ConfigMap ve birkaç dakikalık bir test pod’u.
 
@@ -282,7 +283,7 @@ Komutlar deponun kök dizininde, `zsh` ya da `bash` ile çalışır. Uzak kümed
 - **Doğru küme.** Her komut bloğu o kümenin dosyasını yükleyerek başlar (`. /tmp/ocm/<id>.env` ya da `. /tmp/ocm/yerel.env`) ve ilk çıktısı `oc whoami --show-server`’dır. Adres formdakiyle aynı değilse **dur**, başka komut çalıştırma. Bloklar ayrı kabuklarda çalışabilir: değişkenler hep bu dosyalardan gelir, bir bloğu bölme.
 - **Sırları yazdırma.** Token’ı, LiteLLM anahtarını ekrana, sohbete, log’a ya da komut satırına koyma: `cat`/`echo` ile gösterme, ekrana `base64 -d` basma, `oc get secret … -o yaml|json`, `oc describe secret`, `oc extract --to=-`, `wc -c`, `set -x` kullanma; `--token=<değer>`, `--from-literal=<sır>`, `-H "Authorization: Bearer <değer>"` yazma. Sırlar yalnız `/tmp/ocm/secret/` altındaki dosyalardadır; Secret’ın yalnız anahtar adları listelenir. CA sertifikaları sır değildir.
 - `read -rs` içeren komutları **kullanıcı kendi terminalinde** çalıştırır.
-- **Uzak kümede** yalnız [`deploy/remote-reader.example.yaml`](deploy/remote-reader.example.yaml) uygulanır (namespace yoksa `mlops-apps` oluşturulur). ClusterRole’e fiil ya da kaynak ekleme; `cluster-admin`, `view`, `edit` gibi roller bağlama; başka bir ServiceAccount’un token’ını kullanma; uygulamanın Template’ini orada kurma; Route, NetworkPolicy, EgressFirewall oluşturma ya da değiştirme. Ağ değişikliğini ağ ekibi yapar.
+- **Uzak kümede** yalnız [`deploy/remote-reader.example.yaml`](deploy/remote-reader.example.yaml) uygulanır (namespace yoksa `mlops-apps` oluşturulur). ClusterRole’e fiil ya da kaynak ekleme; `cluster-admin`, `view`, `edit` gibi roller bağlama; başka bir ServiceAccount’un token’ını kullanma; uygulamanın Template’ini orada kurma; Route, NetworkPolicy, EgressFirewall oluşturma ya da değiştirme. Ağ değişikliğini ağ ekibi yapar. Tek istisna 8.13’teki geçici API köprüsüdür ([`deploy/relay.example.yaml`](deploy/relay.example.yaml)): yalnız güvenlik onayıyla ve o adımın kurallarıyla.
 - **Uygulamanın kümesinde** yalnız şunlara dokunulur: Secret ve ConfigMap `mlops-dashboard-environments`, kurulum dosyasındaki `ENVIRONMENT_ID`, `ENVIRONMENT_NAME`, `MEMORY_LIMIT`, `rollout restart` ve 8.7’deki `ocm-netcheck` pod’u (iş bitince silinir).
 - Bir hatayı geçmek için güvenliği gevşetme: TLS denetimini kapatan bir ayar yoktur, `http` adres yazılmaz, proxy’nin CA’sı `<id>.ca.crt`’ye eklenmez, `editorsOnly` kullanıcıya sormadan değiştirilmez.
 - Her adımın “Beklenen” sonucunu gör; farklıysa o adımın tablosuna bak, tahminle ilerleme. Sonda `/tmp/ocm` silinir (8.11).
@@ -305,6 +306,7 @@ Komutlar deponun kök dizininde, `zsh` ya da `bash` ile çalışır. Uzak kümed
 | Token | 8.4 | var |
 | Token yetkisi | 8.6: `list`/`watch` evet, yazma ve Secret hayır, Thanos `HTTP 200` | tamam |
 | Uygulamanın ağından | 8.7: API, Thanos, LiteLLM HTTP kodları | `200`, `403`, `200` |
+| Geçici API köprüsü | 8.13, yalnız API’ye ulaşılamıyorsa: var/yok; varsa Route adresi, izin listesindeki adresler ve kaynağı, köprünün Service’ine giden tek Route’un `mlops-dashboard-relay` olduğu (8.13 c), onayı veren, bitiş tarihi | yok |
 
 **8.2. Uygulamanın kümesi: ön kontrol.** Çalışma dizini ve bu kümenin dosyası bir kez oluşturulur:
 
@@ -651,7 +653,7 @@ Pod’daki güven, uygulamanınki gibidir: genel kökler + varsa `<id>.ca.crt` (
 | `curl` hatası | Anlamı | Yapılacak |
 |---|---|---|
 | `(6) Could not resolve host` | Uygulamanın kümesi uzak adı çözemiyor. | DNS’i ağ ekibi düzeltir. `/etc/hosts` ya da IP adresi yazılmaz (sertifika ada göre denetlenir). |
-| `(7) Failed to connect`, `(28) Connection timed out` | Çıkış kapalı. | EgressFirewall (`oc get egressfirewall -n mlops-apps -o yaml`), `Egress` NetworkPolicy ya da şirket güvenlik duvarı; hedef host ve port (`6443`, `443`) ile ağ ekibine bildir. Asistan kural eklemez. |
+| `(7) Failed to connect`, `(28) Connection timed out` | Çıkış kapalı. | EgressFirewall (`oc get egressfirewall -n mlops-apps -o yaml`), `Egress` NetworkPolicy ya da şirket güvenlik duvarı; hedef host ve port (`6443`, `443`) ile ağ ekibine bildir. Asistan kural eklemez. Yalnız `API` satırı böyleyse (Thanos `443` geçti) ve `6443` hemen açılamıyorsa, güvenlik onayıyla geçici çözüm 8.13’tür. |
 | `(56)` ya da `Received HTTP code 403 from proxy after CONNECT` | Proxy bu adrese izin vermiyor. | Host’un `NO_PROXY`’ye ya da proxy izin listesine eklenmesi: kullanıcı ve ağ ekibi. |
 | `(60) SSL certificate problem` (8.5’te geçtiği hâlde) | Arada TLS’i açan bir cihaz ya da proxy var, ya da imajın kökleri makinedekinden farklı. | Proxy’nin CA’sı eklenmez; ağ ekibinden doğrudan yol (`NO_PROXY`) istenir. LiteLLM satırıysa `litellmURL` boş bırakılır. |
 
@@ -823,6 +825,204 @@ Beklenen: her ortam için `<id> cluster informer synced: …` ve `<id> pods info
 - **Token yenileme.** Uzak kümede `oc delete secret mlops-dashboard-reader-token -n mlops-apps`; çalışma dizini ve kümenin dosyası yeniden oluşturulur (8.2, 8.3), sonra 8.4, 8.5 (`trust.pem` için) ve 8.6; uygulamanın kümesinde yalnız o dosyayla `oc set data secret/mlops-dashboard-environments -n mlops-apps --from-file=/tmp/ocm/secret/prod.token`. Uygulama yeni token’ı yeniden başlatmadan okur.
 - **Ortamı kaldırma.** Girdisi `deploy/environments.prod.yaml`’dan silinip ConfigMap 8.9’daki gibi yeniden uygulanır; Secret’tan anahtarları çıkarılır (`oc set data secret/mlops-dashboard-environments -n mlops-apps prod.token- prod.ca.crt- prod.litellm-key-`); 8.10’daki yeniden başlatma. Uzak kümede okuyucu hesap kaldırılır: `oc delete -f deploy/remote-reader.example.yaml`. O ortamın raporu ve bağlantıları diskte (`envs/prod/`) kalır; bağlantıları `404` verir. Kimlik ileride başka bir küme için kullanılacaksa önce o ortamın bağlantıları **Paylaşım bağlantıları** sayfasından (**Ortam** sütunu) iptal edilir ([Ortamlar](docs/ortamlar.md#ortamlar)).
 
+**8.13. Geçici API Köprüsü (6443 Açılana Kadar).** Yalnız 8.7’de bir ortamın `API` satırı HTTP kodu vermediğinde (`(7)`, `(28)`, `000`) ama aynı ortamın `Thanos` satırı verdiğinde gerekir: uygulamanın ağından uzak kümenin API portuna (`6443`) henüz çıkılamıyor, Route’larına (`443`) çıkılabiliyor. Köprü, uzak kümede okuyucu hesabın namespace’inde çalışan küçük bir ters vekildir (`mustafa12/monitor-relay`): uygulamanın okuyucu token’ını olduğu gibi kümenin kendi API sunucusuna (`kubernetes.default.svc`) iletir, yalnız `GET` ve yalnız uygulamanın okuduğu keşif ve list/watch yollarını geçirir, kendisi hiçbir kimlik bilgisi taşımaz. Ne geçirdiği, ne reddettiği, yükü ve tehdit modeli: [Geçici API Köprüsü](docs/relay.md#geçici-api-köprüsü). Uygulamanın kodu ve imajı değişmez; yalnız o ortamın `apiURL`’ü köprünün Route adresi olur.
+
+**Asistan için köprü kuralları** (yukarıdaki kurallar da geçerlidir):
+
+- **Onay.** Köprü yalnız kurumun güvenlik yöneticisinin onayıyla kurulur. Kullanıcıya sor: onayı kim verdi, hangi ortam(lar) için, ne zamana kadar; cevabı forma yaz. Onay yoksa **dur**; ağ ekibinden `6443` çıkışını iste.
+- **Geçicidir.** `6443` açılınca köprü kaldırılır (aşağıda “Köprüyü kaldırma”). Kalıcı bir çözüm olarak önerme.
+- **Uzak kümede** bu adımda yalnız [`deploy/relay.example.yaml`](deploy/relay.example.yaml) uygulanır (bir ServiceAccount, bir Deployment, bir Service, bir Route, bir NetworkPolicy; rol ve bağlama **yok**). Dosyadaki güvenlik alanlarını (`securityContext`, `automountServiceAccountToken: false`, NetworkPolicy, `reencrypt`) değiştirme; köprüye rol bağlama, ServiceAccount token’ı bağlama.
+- **IP izin listesi zorunludur.** `haproxy.router.openshift.io/ip_whitelist` silinmez, boş bırakılmaz, `0.0.0.0/0` ya da çok geniş bir aralık (ör. bütün şirket ağı) yazılmaz. Değeri tahmin etme: aşağıdaki adımlarla bulunur, ağ ekibinin verdiği değer önceliklidir. Dosyadaki `203.0.113.x` değerleri belgeleme adresleridir; değiştirilmezse köprüye kimse bağlanamaz.
+- **Geçersiz bir izin listesi Route’u herkese açar.** Router `ip_whitelist` değerindeki IP ya da CIDR olmayan her parçayı (virgül, ad, `/33`, `300.1.1.1`) sessizce atar, başında ya da sonunda boşluk ya da satır sonu varsa listenin tamamını yok sayar; geriye geçerli adres kalmazsa **hiçbir kısıtlama yazmaz ve Route her adrese açılır** (kapalı değil, açık başarısızlık). Bu yüzden: değer yalnız **tek boşlukla** ayrılmış IP/CIDR’dir; `oc apply`’dan önce a)’daki denetim komutu `geçerli` demelidir; c)’deki izin listesi dışından deneme **zorunludur**. İkinci katman köprünün kendisidir: aynı değer `RELAY_ALLOWED_SOURCES` olarak Deployment’a da yazılır; köprü yalnız router’ın `X-Forwarded-For`’a yazdığı (Route’taki `set-forwarded-headers: replace`) adres bu listedeyse iletir, liste boş ya da geçersizse hiç açılmaz. Bu başlığa güvenilebilmesinin tek nedeni NetworkPolicy’nin pod’a yalnız router’ı yaklaştırmasıdır; NetworkPolicy gevşetilmez.
+- **Kaynak adres korunmalıdır.** Router’ın önünde istemci adresini korumayan bir yük dengeleyici varsa (SNAT, PROXY protokolü yok) router her bağlantıyı yük dengeleyicinin adresinden görür: izin listesi ya herkesi keser ya da (o adres yazılırsa) yük dengeleyicinin arkasındaki herkesi geçirir. c)’deki dışarıdan deneme bunu da yakalar; böyleyse dur ve küme yöneticisine bildir.
+- **Başka Route.** `mlops-apps`’te `create routes` (ya da `create ingresses`: OpenShift Ingress’ten Route üretir) yetkisi olan biri köprünün Service’ine izin listesiz ikinci bir Route açabilir. Köprünün `RELAY_ALLOWED_SOURCES` denetimi bunu **yalnız o Route’un `set-forwarded-headers` politikası `append` (router’ın varsayılanı) ya da `replace` ise** kapatır: router gördüğü kaynak adresi son değer olarak yazar. Politika Route başınadır: `haproxy.router.openshift.io/set-forwarded-headers: if-none` ya da `never` taşıyan bir Route’ta istemcinin kendi yazdığı `X-Forwarded-For` köprüye değişmeden ulaşır ve listedeki bir adresi taklit eden istek denetimi geçer. Bu yüzden c)’de köprünün Service’ine giden **tek** Route’un `mlops-dashboard-relay` olduğu denetlenir (zorunlu). Bilerek kabul edilen risk: `mlops-apps`’te Route açabilen biri köprüye her adresten ulaşabilir; okuyabilmesi için yine okuyucu token’ı gerekir (köprünün kendi kimliği yoktur).
+- **Sırlar:** token yine yalnız `/tmp/ocm/secret/` altındaki dosyadan, başlık dosyasıyla (`-H @dosya`) ve `oc exec -i … < dosya` ile taşınır; komut satırına yazılmaz.
+
+**a) Uygulamanın kümesinin çıkış adreslerini bulma.** Uzak kümenin router’ı bağlantının **kaynak adresine** bakar. Bu adres, uygulamanın pod’unun uzak kümeye çıkarken göründüğü adrestir: namespace’e bir EgressIP atanmışsa o, yoksa pod’un çalıştığı node’un adresi; arada şirketin NAT’ı ya da güvenlik duvarı varsa **NAT adresi**. Sırayla bakılır, ilk kesin sonuçta durulur:
+
+```sh
+. /tmp/ocm/yerel.env
+oc whoami --show-server
+oc get network.config cluster -o jsonpath='{.status.networkType}{"\n"}'
+oc get egressip -o custom-columns='NAME:.metadata.name,IPS:.spec.egressIPs,NS-SELECTOR:.spec.namespaceSelector.matchLabels,ASSIGNED:.status.items[*].egressIP' 2>/dev/null
+oc get namespace mlops-apps --show-labels
+oc get netnamespace mlops-apps -o jsonpath='{.egressIPs}{"\n"}' 2>/dev/null
+oc get nodes -l node-role.kubernetes.io/worker -o custom-columns='NAME:.metadata.name,INTERNAL-IP:.status.addresses[?(@.type=="InternalIP")].address'
+```
+
+Beklenen ve okunuşu:
+
+- 1. satır uygulamanın kümesi (ör. `https://api.prod2.sirket.example:6443`). 2. satır ağ türü: `OVNKubernetes` ya da `OpenShiftSDN`.
+- **OVN-Kubernetes:** `oc get egressip` satırlarından birinin `NS-SELECTOR` etiketi `mlops-apps` namespace’inin etiketlerinde (`--show-labels` çıktısı) varsa, o satırın `IPS` (ve `ASSIGNED`) adresleri namespace’in çıkış adresleridir. Satır yoksa ya da etiket eşleşmiyorsa EgressIP yoktur.
+- **OpenShift SDN:** `netnamespace` satırı boş değilse (ör. `["10.20.30.40"]`) o adres namespace’in çıkış adresidir; boşsa EgressIP yoktur.
+- **EgressIP yoksa** pod node’un adresiyle çıkar; pod herhangi bir worker’a taşınabileceği için son komuttaki **bütün** worker adresleri (ya da onları kapsayan en dar CIDR) adaylardır. Arada NAT varsa bunlar uzak kümeye hiç görünmez: aşağıdaki ölçümle ya da ağ ekibiyle doğrulanır.
+
+Uzak kümenin gördüğü adresi ölçmenin iki yolu (biri yeter; ikisi de yoksa ağ ekibine sorulur):
+
+1. **Uzak router’ın erişim logu** (yalnız zaten açıksa; açmak küme yöneticisinin kararıdır, asistan açmaz). 8.7’deki `ocm-netcheck` pod’u (silindiyse 8.7’deki oluşturma bloğu yeniden çalıştırılır) uzak Thanos Route’una ayırt edici bir istek gönderir, sonra uzak kümenin router logunda o istek aranır:
+
+   ```sh
+   . /tmp/ocm/prod.env; . /tmp/ocm/yerel.env
+   oc whoami --show-server
+   oc exec ocm-netcheck -n mlops-apps -- curl -sS --connect-timeout 10 -o /dev/null -w "Thanos %{http_code}\n" --cacert /tmp/$ID.trust.pem "$THANOS/api/v1/query?query=ocm_kaynak_ip_olcumu"
+   . /tmp/ocm/prod.env
+   oc whoami --show-server
+   oc get ingresscontroller default -n openshift-ingress-operator -o jsonpath='{.spec.logging.access.destination.type}{"\n"}'
+   oc logs -n openshift-ingress -l ingresscontroller.operator.openshift.io/deployment-ingresscontroller=default -c logs --since=10m --max-log-requests=10 | grep ocm_kaynak_ip_olcumu
+   ```
+
+   Beklenen: `Thanos 401`/`403`/`302`; ikinci `oc whoami` uzak kümenin adresi; `Container` (erişim logu router pod’unun `logs` container’ında); son komut bir ya da birkaç satır. Satırın başındaki `IP:port` (HAProxy’nin varsayılan biçiminde tarih ve `haproxy[…]:`’dan sonraki ilk alan) uzak kümenin gördüğü kaynak adrestir. Pod başka bir node’a taşınınca adres değişebilir (EgressIP ya da NAT yoksa): bu yüzden tek ölçüm değil, a)’daki aday listesiyle birlikte değerlendirilir. İkinci satır boşsa ya da `Syslog` yazıyorsa erişim logu container’da değildir: 2. yola geçilir.
+
+2. **Kurum içi bir “IP’mi göster” adresi.** Şirkette istemcinin adresini yazan bir iç adres varsa (kullanıcıya sor; adres uydurma) aynı pod’dan: `oc exec ocm-netcheck -n mlops-apps -- curl -sS --connect-timeout 10 https://<adres>`. Bu adres uzak kümeyle aynı NAT’ın arkasında değilse yanıltır: ağ ekibine teyit ettir.
+
+**NAT ve güvenlik duvarı.** Uygulamanın kümesi ile uzak küme arasında şirketin NAT’ı ya da güvenlik duvarı (SNAT) varsa uzak router node’un ya da EgressIP’nin adresini değil **NAT adresini** görür; izin listesine yazılacak olan odur. Bu durumda **ağ ekibinin bildirdiği güvenlik duvarı kaynak adresi (NAT havuzu) esastır**; ölçüm yalnız teyit içindir. `6443` için zaten açılmış ya da açılacak kural aynı kaynak adresi kullanır: ağ ekibine “prod2’den prod’a `443` çıkışında kaynak adres hangisi” diye sorulur.
+
+Bulunan adresler forma yazılır ve kümenin dosyasına eklenir (boşlukla ayrılmış IP ya da CIDR; en dar aralık):
+
+```sh
+cat >> /tmp/ocm/prod.env <<'EOF'
+RELAY_ALLOW="10.20.30.0/27 10.20.31.5"
+EOF
+```
+
+Değer, kullanılmadan önce router’ın kurallarına göre denetlenir (geçersiz bir izin listesi Route’u herkese açar, yukarıda):
+
+```sh
+. /tmp/ocm/prod.env
+ip4='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}(/([89]|[12][0-9]|3[0-2]))?'
+ip6='(([0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}:){1,7}:|([0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|([0-9A-Fa-f]{1,4}:){1,5}(:[0-9A-Fa-f]{1,4}){1,2}|([0-9A-Fa-f]{1,4}:){1,4}(:[0-9A-Fa-f]{1,4}){1,3}|([0-9A-Fa-f]{1,4}:){1,3}(:[0-9A-Fa-f]{1,4}){1,4}|([0-9A-Fa-f]{1,4}:){1,2}(:[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(:[0-9A-Fa-f]{1,4}){1,6}|:((:[0-9A-Fa-f]{1,4}){1,7}|:))(/(3[2-9]|[4-9][0-9]|1[01][0-9]|12[0-8]))?'
+if [ "$(printf '%s' "$RELAY_ALLOW" | wc -l)" -eq 0 ] && printf '%s' "$RELAY_ALLOW" | grep -Eqx "($ip4|$ip6)( ($ip4|$ip6))*"; then echo "RELAY_ALLOW geçerli: $RELAY_ALLOW"; else echo "RELAY_ALLOW GEÇERSİZ: dur, oc apply yapma"; fi
+```
+
+Beklenen: `RELAY_ALLOW geçerli: 10.20.30.0/27 10.20.31.5`. `GEÇERSİZ` ise (virgül, çift boşluk, sekme, baştaki ya da sondaki boşluk, satır sonu, ad, `/33`, `300.1.1.1`, `1:2:3` ya da `1::2::3` gibi bozuk IPv6, IPv4’te `/8`’den, IPv6’da `/32`’den geniş bir aralık: o kadar geniş bir izin listesi hatadır, köprü de onunla açılmaz) `prod.env`’deki satır düzeltilir ve komut yeniden çalıştırılır; `geçerli` görülmeden b)’ye geçilmez. IPv6 adresleri yalnız onaltılık gruplarla yazılır; içinde IPv4 taşıyan biçim (`::ffff:10.20.31.5`) denetimde reddedilir, IPv4 adresi IPv4 olarak yazılır.
+
+**b) Köprüyü uzak kümede kurma.** İmaj Adım 2’deki gibi kurum içi registry’ye alınır (`skopeo copy --all docker://docker.io/mustafa12/monitor-relay:0.1.0 docker://registry.example.com/mlops/monitor-relay:0.1.0`; digest [Sürümler](#sürümler)’deki köprü tablosuyla karşılaştırılır). Dosyanın kümeye özel bir kopyası yapılır; yalnız izin listesi ve imaj satırı değişir:
+
+```sh
+. /tmp/ocm/prod.env
+oc whoami --show-server
+oc get configmap kube-root-ca.crt -n mlops-apps -o name
+sed -e "s|ip_whitelist: \"203.0.113.10 203.0.113.11\"|ip_whitelist: \"$RELAY_ALLOW\"|" \
+    -e "s|value: \"203.0.113.10 203.0.113.11\"|value: \"$RELAY_ALLOW\"|" \
+    -e "s|image: mustafa12/monitor-relay:0.1.0|image: registry.example.com/mlops/monitor-relay@sha256:<digest>|" \
+    deploy/relay.example.yaml > /tmp/ocm/$ID.relay.yaml
+grep -n -e ip_whitelist -e set-forwarded-headers -e 'value: "' -e 'image:' /tmp/ocm/$ID.relay.yaml
+oc apply --dry-run=server -f /tmp/ocm/$ID.relay.yaml && oc apply -f /tmp/ocm/$ID.relay.yaml
+oc rollout status deployment/mlops-dashboard-relay -n mlops-apps --timeout=3m
+oc get secret mlops-dashboard-relay-tls -n mlops-apps -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'
+oc logs deploy/mlops-dashboard-relay -n mlops-apps | head -8
+oc get route mlops-dashboard-relay -n mlops-apps -o jsonpath='https://{.spec.host}{"\n"}'
+```
+
+Beklenen: `configmap/kube-root-ca.crt`; `grep` satırlarında `ip_whitelist` ve `RELAY_ALLOWED_SOURCES`’un `value:` satırında formdaki aynı adresler, `set-forwarded-headers: replace` ve registry’deki imaj (`203.0.113.` ya da `<digest>` kalmamış olmalı); beş nesne için `created`: `serviceaccount/mlops-dashboard-relay`, `deployment.apps/…`, `service/…`, `route.route.openshift.io/…`, `networkpolicy.networking.k8s.io/…`; `successfully rolled out`; anahtar adları `tls.crt`, `tls.key`; log satırları `relay allows argoproj.io/v1alpha1/cronworkflows` …, `relay allows sources [10.20.30.0/27 10.20.31.5/32] (the router's X-Forwarded-For)` (formdaki adresler; köprü tek adresi `/32`, IPv6’da `/128` ekiyle, CIDR’ı ağ adresine indirilmiş yazar) ve `relay listening on :8443, forwarding to https://kubernetes.default.svc, at most 1024 requests (8 lists) at once`; log `RELAY_ALLOWED_SOURCES …` ile bitiyorsa (`is empty`, `is neither an IP nor a CIDR`, `is wider than /8` ya da `/32`, `IPv4-mapped prefix shorter than /96`) köprü açılmamıştır: değer a)’daki denetimle düzeltilir; son satır köprünün adresi, ör. `https://mlops-dashboard-relay-mlops-apps.apps.prod.sirket.example`. Bu adres kümenin dosyasına eklenir:
+
+```sh
+cat >> /tmp/ocm/prod.env <<'EOF'
+RELAY=https://mlops-dashboard-relay-mlops-apps.apps.prod.sirket.example
+EOF
+```
+
+**c) İzin listesini ve köprüyü doğrulama.** Önce izin listesi, token’sız: uygulamanın namespace’indeki `ocm-netcheck` pod’undan (uygulamayla aynı yoldan çıkar) ve kullanıcının makinesinden:
+
+```sh
+. /tmp/ocm/prod.env; . /tmp/ocm/yerel.env
+oc whoami --show-server
+oc exec ocm-netcheck -n mlops-apps -- curl -sS --connect-timeout 10 -o /dev/null -w "pod'dan /healthz %{http_code}\n" --cacert /tmp/$ID.trust.pem "$RELAY/healthz"
+curl -sS --connect-timeout 10 -o /dev/null -w "bu makineden /healthz %{http_code}\n" --cacert /tmp/ocm/$ID.trust.pem "$RELAY/healthz"
+```
+
+Beklenen: `pod'dan /healthz 200`. Bu makineden (izin listesinin dışındaysa) bağlantı kapanır: `curl: (52) Empty reply from server` ya da `(56)`/`(35)` ve `000`. **Bu dışarıdan deneme zorunludur**: geçersiz bir izin listesi router’da sessizce yok sayılır ve Route’u herkese açar; bunu yalnız listede olmayan bir adresten yapılan deneme gösterir. Bu makine de izin listesindeki NAT’ın arkasındaysa `200` görmek normaldir; o zaman deneme listede olmayan bir ağdan (ör. VPN’siz, telefonun hücresel bağlantısı) tekrarlanır ve **bağlantının kapandığı görülmeden d)’ye geçilmez**. Dışarıdan `200` geliyorsa izin listesi uygulanmamıştır: köprüyü hemen `oc scale deployment/mlops-dashboard-relay -n mlops-apps --replicas=0` ile durdur, `ip_whitelist` değerini a)’daki denetimle düzelt.
+
+Sonra köprünün Service’ine giden Route’lar (uzak kümede; **zorunlu**, yukarıda “Başka Route”):
+
+```sh
+. /tmp/ocm/prod.env
+oc whoami --show-server
+oc get route -n mlops-apps -o 'custom-columns=NAME:.metadata.name,SVC:.spec.to.name,ALT:.spec.alternateBackends[*].name'
+```
+
+Beklenen: `SVC` ya da `ALT` sütununda `mlops-dashboard-relay` geçen **tek** satır `mlops-dashboard-relay  mlops-dashboard-relay  <none>`’dır (başka Service’lere giden Route’lar ilgisizdir). Köprünün Service’ine giden ikinci bir Route varsa (`set-forwarded-headers: if-none` ya da `never` taşıyorsa köprünün kaynak denetimi onu kapatmaz): köprüyü `oc scale deployment/mlops-dashboard-relay -n mlops-apps --replicas=0` ile durdur, o Route’u değiştirme ya da silme, güvenlik yöneticisine ve küme yöneticisine bildir.
+
+Küme yöneticisi router’ın yapılandırmasına bakabiliyorsa izin listesinin gerçekten yazıldığı ayrıca görülür (uzak kümede; `openshift-ingress`’te `exec` yetkisi gerekir):
+
+```sh
+. /tmp/ocm/prod.env
+oc whoami --show-server
+ROUTER_POD=$(oc get pods -n openshift-ingress -l ingresscontroller.operator.openshift.io/deployment-ingresscontroller=default -o name | head -1)
+oc exec -n openshift-ingress "$ROUTER_POD" -c router -- sh -c "sed -n '/^backend be_secure:mlops-apps:mlops-dashboard-relay\$/,/^backend /p' /var/lib/haproxy/conf/haproxy.config" | grep -n -i -E 'acl (allow|white)list|reject if|forwarded'
+```
+
+Beklenen: `acl allowlist src 10.20.30.0/27 10.20.31.5` (eski sürümlerde `acl whitelist …`; uzun listelerde `src -f <dosya>`), `tcp-request content reject if !allowlist` ve bir ya da birkaç `X-Forwarded-For` satırı. `acl … list` satırı yoksa izin listesi uygulanmamıştır: yukarıdaki gibi durdur ve düzelt. Bu komut gerçek bir router’da denenmedi; satırların biçimi router sürümüne göre değişebilir, anlamı aynıdır. `--cacert` pod’da 8.7’deki `/tmp/$ID.trust.pem`’dir: köprünün sertifikası Route’un, yani ingress CA’sıyla imzalıdır, 8.5’teki demette vardır.
+
+Sonra okuyucu token’ıyla, token komut satırına düşmeden (başlık dosyası pod’a `oc exec -i` ile gider, iş bitince silinir):
+
+```sh
+. /tmp/ocm/prod.env; . /tmp/ocm/yerel.env
+oc whoami --show-server
+printf 'Authorization: Bearer %s\n' "$(cat /tmp/ocm/secret/$ID.token)" > /tmp/ocm/$ID.auth
+oc exec -i ocm-netcheck -n mlops-apps -- sh -c 'umask 077; cat > /tmp/relay.auth' < /tmp/ocm/$ID.auth
+rm -f /tmp/ocm/$ID.auth
+for p in '/version' '/api/v1/namespaces?limit=1' '/api/v1/namespaces/default/secrets' '/api/v1/namespaces/default/pods/x/log' '/api/v1/pods'; do
+  oc exec ocm-netcheck -n mlops-apps -- curl -sS --connect-timeout 10 -o /dev/null -w "GET $p %{http_code}\n" --cacert /tmp/$ID.trust.pem -H @/tmp/relay.auth "$RELAY$p"
+done
+oc exec ocm-netcheck -n mlops-apps -- curl -sS --connect-timeout 10 -o /dev/null -w "POST %{http_code}\n" -X POST --cacert /tmp/$ID.trust.pem -H @/tmp/relay.auth "$RELAY/api/v1/namespaces"
+oc exec ocm-netcheck -n mlops-apps -- curl -sS --connect-timeout 10 -o /dev/null -w "token'sız %{http_code}\n" --cacert /tmp/$ID.trust.pem "$RELAY/version"
+oc exec ocm-netcheck -n mlops-apps -- rm -f /tmp/relay.auth
+```
+
+Beklenen, sırayla:
+
+```text
+GET /version 200
+GET /api/v1/namespaces?limit=1 200
+GET /api/v1/namespaces/default/secrets 403
+GET /api/v1/namespaces/default/pods/x/log 403
+GET /api/v1/pods 403
+POST 405
+token'sız 401
+```
+
+`200`’ler köprünün token’ı API sunucusuna ilettiğini ve okuyucu rolün yettiğini; `403`’ler (Secret, alt kaynak, uygulamanın kullanmadığı küme geneli pod listesi), `405` (`POST`) ve `401` (token yok) köprünün bunları **API sunucusuna hiç göndermeden** reddettiğini gösterir. Uzak kümede `oc logs deploy/mlops-dashboard-relay -n mlops-apps --tail=10` her istek için yalnız yöntemi, yol kalıbını, durumu ve süreyi yazar (ör. `relay GET /version 200 12ms`, `relay GET - 403 0s`); token, namespace adı ve sorgu yazılmaz.
+
+| Sonuç | Anlamı | Yapılacak |
+|---|---|---|
+| Pod’dan da `(52)`/`(56)`/`000` | Uygulamanın çıkış adresi izin listesinde değil. | a)’ya dön; ağ ekibinden NAT/güvenlik duvarı kaynak adresini iste. Listeyi genişletmek için tahminle aralık yazma. Düzeltme: `oc annotate route mlops-dashboard-relay -n mlops-apps --overwrite haproxy.router.openshift.io/ip_whitelist="<adresler>"` (uzak kümede) ya da `/tmp/ocm/$ID.relay.yaml` düzeltilip yeniden `oc apply`. |
+| Pod’dan `(7)`/`(28)` | `443` çıkışı da kapalı. | Köprü işe yaramaz; ağ ekibi. 8.7’deki Thanos satırı geçmiş olmalıydı. |
+| `503` (`Application is not available`) | Router köprüye ulaşamıyor: pod hazır değil, NetworkPolicy router’ın namespace’ini seçmiyor ya da Service seçicisi tutmuyor. | `oc get pods,endpoints -n mlops-apps -l app.kubernetes.io/name=mlops-dashboard-relay`; `oc get namespace -l policy-group.network.openshift.io/ingress` router’ın namespace’ini listelemeli. Ingress controller `HostNetwork` ise (`oc get ingresscontroller default -n openshift-ingress-operator -o jsonpath='{.status.endpointPublishingStrategy.type}'`) router’ın trafiği node ağından gelir: kümeye özel kopyada NetworkPolicy’nin `namespaceSelector` etiketi `policy-group.network.openshift.io/host-network: ""` olur (yalnız bu etiket değişir, güvenlik yöneticisine bildirilir). NetworkPolicy’yi silme ya da genişletme; kullanıcıya bildir. |
+| `/healthz` dışında her istek `403`, log `relay GET - 403` | Köprü isteğin kaynağını `RELAY_ALLOWED_SOURCES`’ta bulamadı: değer `ip_whitelist`’ten farklı ya da Route’ta `set-forwarded-headers: replace` yok. | `oc get deploy,route mlops-dashboard-relay -n mlops-apps -o yaml \| grep -e RELAY_ALLOWED_SOURCES -A1 -e ip_whitelist -e set-forwarded`; iki değer aynı yazılır (a’daki denetimle). Listeyi genişletme. |
+| `curl: (60)` | Route’un sertifikası güvenilenlerde yok. | 8.5: `default-ingress-cert` demette olmalı; şirket CA’sıyla imzalı bir ingress sertifikası varsa o CA eklenir. |
+| `/version 401` (token’la) | Token geçersiz ya da silinmiş. | 8.4, 8.6. |
+| `/api/v1/namespaces?limit=1 403` ve gövdede `cannot list resource "namespaces"` | Okuyucu rol eksik (köprü değil, API sunucusu reddetti). | 8.4’teki `oc apply`, 8.6. |
+| `502` | Köprü API sunucusuna ulaşamadı ya da sertifikasını doğrulayamadı. | `oc logs deploy/mlops-dashboard-relay -n mlops-apps --tail=20`: `upstream unreachable (certificate not trusted)` ise `kube-root-ca.crt` iç API sertifikasını imzalayan CA’yı taşımıyor (beklenmez; kullanıcıya bildir), `connection error` ise kümenin kendi ağı. |
+| Pod `CrashLoopBackOff`, log `cluster CA: …` ya da `open /etc/relay/tls/tls.crt` | CA ConfigMap’i ya da serving sertifikası Secret’ı yok. | `oc get configmap kube-root-ca.crt -n mlops-apps`; `oc get secret mlops-dashboard-relay-tls -n mlops-apps` (service CA operatörü birkaç saniyede oluşturur; `oc rollout restart deployment/mlops-dashboard-relay -n mlops-apps`). |
+| Log `CRONWORKFLOW_RESOURCE must be argoproj.io/<version>/cronworkflows …` | Dosyadaki bir `*_RESOURCE` değeri grup ya da kaynak adı değiştirilmiş. | Uygulamanın ConfigMap’indeki değer yazılır; köprü yalnız sürümün değişmesine izin verir. |
+| Pod oluşmuyor, `unable to validate against any security context constraint` | Kümenin SCC ayarı `restricted-v2`’den farklı. | Kullanıcıya bildir; `securityContext` alanlarını gevşetme. |
+
+**d) Uygulamayı köprüye çevirme.** Uygulamanın kümesinde o ortamın girdisinde (8.9) yalnız `apiURL` köprünün adresi olur; port ve yol yazılmaz. `thanosURL` aynı kalır (aynı alan adında farklı host’lar, aynı ortam: host denetimi buna izin verir):
+
+```yaml
+  - id: prod
+    name: Prod
+    apiURL: https://mlops-dashboard-relay-mlops-apps.apps.prod.sirket.example   # GEÇİCİ: 6443 açılınca https://api.prod.sirket.example:6443
+    thanosURL: https://thanos-querier-openshift-monitoring.apps.prod.sirket.example
+```
+
+`<id>.ca.crt` köprünün sertifikasını doğrulayabilmelidir: 8.5’teki demet (API CA’ları + ingress CA’sı) ikisini de taşır; 8.5 “gerekmez” dediyse ve Route sertifikası genel bir CA’dan değilse demet 8.5’teki tablonun ikinci satırıyla eklenir (8.8). Sonra 8.9’daki `oc apply`, 8.10 ve 8.11. Açılış satırı köprüyü gösterir: `environment prod: kubernetes https://mlops-dashboard-relay-mlops-apps.apps.prod.sirket.example, thanos on, …`. 8.11’de `prod cluster informer synced` ve `prod pods informer synced` satırları görülür; uzak kümede `oc logs deploy/mlops-dashboard-relay -n mlops-apps --since=5m | grep -c ' 200 '` sıfırdan büyük, `grep -E ' (4|5)[0-9][0-9] '` boş olmalıdır. İlk eşitleme izlenen namespace sayısıyla uzar (client-go saniyede 5 list gönderir: 500 namespace’te yaklaşık 100 saniye); `prod pods informer synced` satırlarının gelmesi bu kadar sürebilir. Varsayılan sınırlar 500 namespace’e göre seçildi ([Geçici API Köprüsü, Yük](docs/relay.md#yük)). `watch` satırında `429` görülürse açık watch sayısı `RELAY_MAX_CONCURRENT`’ı (`1024`) aşmıştır (uygulama `7 +` izlenen namespace sayısı kadar watch açar): değer ve Route’taki `rate-limit-connections.concurrent-tcp` birlikte, router’ınki köprününkinin üstünde kalacak biçimde artırılır (`oc set env deployment/mlops-dashboard-relay -n mlops-apps RELAY_MAX_CONCURRENT=2048`, `oc annotate route mlops-dashboard-relay -n mlops-apps --overwrite haproxy.router.openshift.io/rate-limit-connections.concurrent-tcp=2200`) ve bellek sınırı (`256Mi`) yaklaşık 1000 watch başına 128 MiB eklenerek büyütülür. `list` satırında ara sıra `429` normaldir: aynı anda en çok `RELAY_MAX_LISTS` (`8`) list API sunucusuna gider, fazlası 30 saniye bekler, sonra `429` alır ve client-go kendisi yeniden dener; sürekliyse API sunucusu yavaştır, `RELAY_MAX_LISTS`’i küme yöneticisine sormadan artırma. Watch’lar tam 30 saniyede kopuyorsa Route’taki `haproxy.router.openshift.io/timeout: 11m` uygulanmamıştır.
+
+Forma yazılır: köprü var, Route adresi, izin listesindeki adresler ve kaynağı (EgressIP / node / NAT, ağ ekibi teyidi), onayı veren ve bitiş tarihi.
+
+**e) Köprüyü kaldırma (6443 açılınca).** Önce doğrudan erişim denenir (8.7’deki pod ve API satırı: `API 200`). Sonra uygulamanın kümesinde o ortamın `apiURL`’ü yeniden `oc whoami --show-server` çıktısı yapılır (8.9), `<id>.ca.crt` API CA’larını taşıdığı sürece değişmez; 8.10 ve 8.11 (`prod cluster informer synced`, açılış satırında `kubernetes https://api.prod.sirket.example:6443`). Ancak bundan sonra uzak kümede köprü kaldırılır:
+
+```sh
+. /tmp/ocm/prod.env
+oc whoami --show-server
+oc delete -f deploy/relay.example.yaml --ignore-not-found
+oc delete secret mlops-dashboard-relay-tls -n mlops-apps --ignore-not-found
+oc get all,route,networkpolicy,serviceaccount -n mlops-apps -l app.kubernetes.io/name=mlops-dashboard-relay
+```
+
+Beklenen: beş nesne için `deleted`, Secret için `deleted` ya da hiçbir şey (Service silinince service CA operatörü onu kendisi de silebilir); son komut `No resources found`. Okuyucu hesap (`remote-reader.example.yaml`) kalır: uygulama artık doğrudan onunla okur. Güvenlik yöneticisine köprünün kaldırıldığı bildirilir; forma tarih yazılır.
+
 **Son kontrol listesi** (her madde “evet” olmalı):
 
 - [ ] Her uzak küme için Ortam Bilgi Formu dolu; kimlikler ve adlar tekil, hiçbiri `ENVIRONMENT_ID` değil; en çok 8 ortam.
@@ -834,6 +1034,7 @@ Beklenen: her ortam için `<id> cluster informer synced: …` ve `<id> pods info
 - [ ] `ENVIRONMENT_ID`, `ENVIRONMENT_NAME` yazıldı; `MEMORY_LIMIT` ortam sayısına göre artırıldı.
 - [ ] Açılışta ortam başına bir `environment <id>: …` satırı var; 8.11’de hata satırı yok.
 - [ ] Arayüzde **Ortam** seçimi görünüyor; `editorsOnly` ortam yönetici ve izleyiciye görünmüyor.
+- [ ] Geçici API köprüsü (8.13) yalnız güvenlik onayıyla ve yalnız `6443`’e ulaşılamayan ortamlarda kuruldu; izin listesinde yalnız uygulamanın kümesinin çıkış (ya da NAT) adresleri var; 8.13 c)’deki yedi satır beklendiği gibi; köprünün Service’ine giden tek Route `mlops-dashboard-relay` (8.13 c); kaldırma tarihi formda.
 - [ ] `/tmp/ocm` silindi, uzak kümelerden çıkış yapıldı.
 
 ### Eski Sürümden (0.0.37) Geçiş
@@ -871,6 +1072,8 @@ Aşağıdakiler gerçek bir cluster’da denenmedi; ilk kurulumda sorun çıkars
 | Batch metrikleri (`mlops_batch_*`) ve profil başına GPU sorguları | Sahte bir Thanos ile test edildi. |
 | Nexus’un `HEAD` isteğini “Last downloaded” sayıp saymadığı | Nexus’a bağlıdır; [Nexus Image Kontrolü](#nexus-image-kontrolü)’ndeki adımlarla denenir. |
 | İmajın kurum içi tarayıcıdan (Trivy vb.) geçmesi | Burada imaj taraması yapılmadı. |
+| Geçici API köprüsü (8.13): router’ın `ip_whitelist`, `set-forwarded-headers: replace`, `rate-limit-connections` ve `timeout` notlarını bu sürümde uygulaması, router yapılandırmasındaki `acl allowlist` satırının biçimi, kubelet’in `/healthz` yoklamasının NetworkPolicy’ye takılmaması, service CA’nın `reencrypt` için kendiliğinden güvenilmesi | Köprü sahte bir API sunucusuyla ve uygulamanın kendi istemcisiyle test edildi; gerçek bir OpenShift router’ının arkasında denenmedi. |
+| Çıkış adresinin erişim logundan okunması (8.13 a) | IngressController’ın log biçimine ve erişim logunun açık olmasına bağlıdır. |
 
 ## OpenShift Kurulumu
 
@@ -942,6 +1145,12 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 | `0.0.40` | Bu Template ile çalışır (dönem raporunu göstermez, yeni anahtarları okumaz). Batch tabloları CronWorkflow spec’inden; ekip ve ortamlar `values.yaml` dallarından; batch metrikleri, GPU profilleri, gruplu ekranlar. Yeni anahtarlar (`AZURE_VALUES_OTHER_BRANCHES`, `GPU_FULL_NAME`, `GPU_SHOWN_PROFILES`) isteğe bağlıdır; zorunlu `REGISTRY_CHECK_METHOD` 0.0.39’dan beri vardır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:f4c948352e95f5dc2bb4d21c7cfec31d4e4cb1ee21a09b28e9b61b0ddf973caa` |
 | `0.0.39` | Bu Template ile çalışır (yeni anahtarları okumaz). Yetki, yetki dosyasındaki OpenShift gruplarıyla. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:dc7a85a5800ff525a604a2b7719af86ef371685afb96095cdce1d31522e2d816` |
 | `0.0.38` ve öncesi | Bu Template ile çalışmaz: pod hazır olmaz. Bu bilerek böyledir; eski imaj yetki dosyasını tanımaz ve herkese açık kalırdı. |
+
+**Geçici API köprüsü imajı.** Uygulamanın imajından **ayrı**, küçük bir imajdır (`mustafa12/monitor-relay`, [`Dockerfile.relay`](Dockerfile.relay)); uygulamanın kümesine değil, yalnız `6443`’ü henüz açılmamış uzak kümeye kurulur (Adım 8, 8.13; [Geçici API Köprüsü](docs/relay.md#geçici-api-köprüsü)). Uygulamanın sürümleriyle birlikte değişmez; uygulamanın hangi sürümüyle çalıştığı aşağıdadır.
+
+| Köprü imajı | Uygulama ile uyum |
+|---|---|
+| `mustafa12/monitor-relay:0.1.0` | Uygulamanın `0.0.53` ve sonraki sürümleri (ortamlar); uygulamada kod değişikliği gerekmez, yalnız `apiURL`. Geçicidir: `6443` açılınca kaldırılır. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_RELAY_010` |
 
 ### 1. Proje
 

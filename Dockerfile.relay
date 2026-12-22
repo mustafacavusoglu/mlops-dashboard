@@ -1,0 +1,26 @@
+# The temporary read-only API relay (cmd/relay, docs/relay.md): a separate,
+# small image, mustafa12/monitor-relay. The app's Dockerfile and image are
+# unchanged. Multi-arch, with the same buildx command as the app:
+#   docker buildx build --platform linux/amd64,linux/arm64 -f Dockerfile.relay -t mustafa12/monitor-relay:0.1.0 --push .
+# The build stage runs on the build host's own arch; Go cross-compiles.
+# Base images: the same digests as the app's Dockerfile (update them together).
+
+# golang:1.26.12-alpine: must not be older than the toolchain line in go.mod.
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS build
+ARG TARGETOS TARGETARCH
+ENV GOTOOLCHAIN=local
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+# only what the relay is built from: it imports internal/readonly and nothing else of the app
+COPY cmd/relay/ ./cmd/relay/
+COPY internal/readonly/ ./internal/readonly/
+COPY internal/relay/ ./internal/relay/
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/relay ./cmd/relay
+
+# gcr.io/distroless/static-debian12:nonroot (no shell, UID 65532)
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+COPY --from=build /out/relay /relay
+USER nonroot:nonroot
+EXPOSE 8443
+ENTRYPOINT ["/relay"]
