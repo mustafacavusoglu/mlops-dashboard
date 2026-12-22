@@ -1150,7 +1150,7 @@ Template ortam başına bir parametre dosyasıyla işlenir; adımlar aşağıdad
 
 | Köprü imajı | Uygulama ile uyum |
 |---|---|
-| `mustafa12/monitor-relay:0.1.0` | Uygulamanın `0.0.53` ve sonraki sürümleri (ortamlar); uygulamada kod değişikliği gerekmez, yalnız `apiURL`. Geçicidir: `6443` açılınca kaldırılır. Çok mimarili (amd64, arm64) imajın digest’i: `DIGEST_RELAY_010` |
+| `mustafa12/monitor-relay:0.1.0` | Uygulamanın `0.0.53` ve sonraki sürümleri (ortamlar); uygulamada kod değişikliği gerekmez, yalnız `apiURL`. Geçicidir: `6443` açılınca kaldırılır. Çok mimarili (amd64, arm64) imajın digest’i: `sha256:b4a46e2524d34cdfb5727eb2e187165423f6851b4bb6e65126c2ea53d27d4986` |
 
 ### 1. Proje
 
