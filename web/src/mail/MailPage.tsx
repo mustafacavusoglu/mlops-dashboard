@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { DataTable, type Column } from '../components/DataTable'
 import { Panel } from '../components/Panel'
+import type { ScreenData } from '../exec/ScreenPage'
 import { environmentName, showEnvironments } from '../lib/environments'
 import { formatDateTime } from '../lib/format'
 import { useEnvironment } from '../lib/useEnvironments'
@@ -12,8 +13,11 @@ import { mailApi, type Mail } from './useMail'
 /** A new template starts with the two sections every report has. */
 const BLANK: MailTemplate = { id: '', title: '', period: '7d', sections: [{ kind: 'summary' }, { kind: 'highlights' }] }
 
-/** Editor-only "E-posta raporları": the templates (built-in ones read-only) and the schedules that send them. */
-export function MailPage({ mail }: { mail: Mail }) {
+/**
+ * Editor-only "E-posta raporları": the templates (built-in ones read-only) and the schedules that send them.
+ * `data`: the snapshot and period report the template editor's "Bölüm ekle" previews sections with.
+ */
+export function MailPage({ mail, data }: { mail: Mail; data: ScreenData }) {
   const { settings, off, error, reload } = mail
   const { list: environments } = useEnvironment()
   const [template, setTemplate] = useState<MailTemplate>()
@@ -92,7 +96,7 @@ export function MailPage({ mail }: { mail: Mail }) {
       actions={<button type="button" className="button primary" onClick={() => setSchedule('new')} disabled={!templates.length}>Yeni gönderim</button>}>
       <DataTable rows={schedules} columns={scheduleColumns} rowKey={(s) => s.id} initialSort={{ key: 'when', direction: 1 }} empty="Henüz gönderim yok. Yeni gönderim ile bir şablonu düzenli gönderin." />
     </Panel>
-    {template ? <TemplateDialog key={template.id || 'new'} template={template} taken={templates.map((t) => t.id)} usedBy={users(template.id)} environments={settings.environments}
+    {template ? <TemplateDialog key={template.id || 'new'} template={template} taken={templates.map((t) => t.id)} usedBy={users(template.id)} environments={settings.environments} data={data}
       onCopy={() => copy(template)} onSaved={() => void reload()} onDeleted={(text) => done(text)} onClose={() => setTemplate(undefined)} /> : null}
     {schedule ? <ScheduleDialog schedule={schedule === 'new' ? undefined : schedule} settings={settings}
       onDone={(text) => { setSchedule(undefined); done(text) }} onClose={() => setSchedule(undefined)} /> : null}

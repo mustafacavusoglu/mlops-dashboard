@@ -514,6 +514,14 @@ Uygulamanın ağından bazı uzak kümelerin API portuna (`6443`) henüz çıkı
 | R14 | Düşük | SETUP 8.13 b)’de beklenen log satırı `[10.20.30.0/27 10.20.31.5]` idi; köprü önekleri yazar, tek adres `10.20.31.5/32` olur: satır yazıldığı gibi hiç görünmezdi. | Düzeltildi | Beklenen satır köprünün yazdığıyla aynı (`/32`, IPv6’da `/128`); test satırı `relay.ParseSources` ve `cmd/relay`’in biçimiyle üretir. | `TestSetupExpectedSourcesLogLineIsWhatTheRelayPrints` |
 | R15 | Düşük | `ParseSources` tek bir `::ffff:a.b.c.d` adresini IPv4’e çeviriyor ama `::ffff:a.b.c.d/N` önekini IPv6 bırakıyordu; denetim her adresi IPv4’e çevirdiği için bu giriş hiçbir şeyle eşleşmez, köprü açılır ve herkesi `403` ile reddederdi. Ayrıca `/1` gibi çok geniş aralıklar kabul ediliyordu. | Düzeltildi | Eşlenmiş önek IPv4’e indirilir (`/N` → `/(N-96)`, `/96`’dan kısa ise açılış hatası). IPv4’te `/8`’den, IPv6’da `/32`’den geniş bir giriş açılış hatasıdır (o kadar geniş bir izin listesi hatadır); SETUP 8.13 a)’daki denetim de aynı sınırları uygular. | `TestMappedIPv4PrefixEitherMatchesOrIsRefused`, `TestParseSources` |
 
+## 0.0.56 Turu
+
+Bu sürüm yalnız arayüzü değiştirir: ekran düzenleyicinin **Kart ekle** penceresi (arama, gruplar, canlı önizleme) ve e-posta şablonu penceresinin **Bölüm ekle** seçicisi ile daha geniş şablon penceresi ([docs/ekranlar.md](ekranlar.md), [E-Posta Raporları](eposta.md)). Sunucu, Template, API ve kaydedilen dosyalar 0.0.55 ile aynıdır. İki bağımsız denetimde engelleyen bulgu çıkmadı; doğrulananlar: iki pencere de yalnız editörün açabildiği yerdedir; önizleme `inert` bir çerçevede, editörün zaten aldığı verilerle çizilir (tıklanamaz, odaklanamaz, gezinme ya da yazma yapamaz); seçici sunucunun reddedeceği bir bölüm ekleyemez (genişlik, ortam, “bir tür bir ortamda bir kez” ve 20 bölüm kuralları `templatePayload` ve sunucuyla aynı); kart sınırı (40) her ekleme yolunda taslağı güncelleyen tek yerdeki korumayla tutulur (kayıtta sunucu da denetler); arama doğrusal, düzenli ifade yok; bütün metin React metni.
+
+| No | Önem | Bulgu | Durum | Neden / Düzeltme | Test |
+|---|---|---|---|---|---|
+| U1 | Düşük | Klavye kullanıcısı 40. kartı pencere açıkken ekleyince “+ Kart ekle” düğmesi devre dışı kalıyor, pencere kapanınca odak geri dönecek bir yer bulamayıp sayfanın başına düşüyordu (erişilebilirlik). | Düzeltildi | Düğme pencere açıkken devre dışı bırakılmaz; dolu ekran durumu pencerenin kendi “Ekran dolu” notuyla gösterilir. | DOM testi yok (elle denetlendi) |
+
 ## Bilerek Kabul Edilenler
 
 Bunlar bulgu olarak raporlandı ve değiştirilmedi. Kurumun güvenlik ekibi farklı karar verirse her biri için yapılacak iş belirtilmiştir.

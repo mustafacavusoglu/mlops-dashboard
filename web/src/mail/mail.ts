@@ -68,6 +68,12 @@ const has = (record: object, value: unknown): boolean => typeof value === 'strin
 export const isAverageMetric = (metric: unknown) => metric === 'gpuUtilization' || metric === 'gpuAllocation'
 export const isModelView = (view: unknown) => view === 'models' || view === 'models-table'
 
+/** A metric block as the server takes it: a GPU metric has no per-model view (daily instead); only the per-model views take a top N. */
+export function metricBlock(metric: MetricKey, view: MetricView, limit?: number): Section {
+  const shown = isAverageMetric(metric) && isModelView(view) ? 'daily' : view
+  return isModelView(shown) ? { kind: 'metric', metric, view: shown, limit: limit ?? DEFAULT_LIMIT } : { kind: 'metric', metric, view: shown }
+}
+
 /** "LLM isteği · Günlük sütun" for a metric block, the section's name otherwise. */
 export function sectionName(section: Section): string {
   if (section.kind !== 'metric') return SECTIONS[section.kind].name

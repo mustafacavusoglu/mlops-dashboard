@@ -6,7 +6,7 @@ import { periodView, readChoice, type ReportResponse } from './report'
 import { PeriodBlock, periodLabel } from './period'
 import { Download, NO_EXPORT } from './Download'
 import { ALL_NAMESPACES, NO_FILTER, type Navigate, type Route } from '../lib/useRoute'
-import { Catalog } from './Catalog'
+import { CatalogDialog } from './catalog/CatalogDialog'
 import { BUILTIN_SCREENS, KIND_LABEL, PERSONAL_PREFIX, type ScreenKind } from './screens'
 import { PAGE_ROLE_LABEL, PAGE_ROLES, pagePayload, publishPayload, rolesOf, type PageRole, type PublishedScreen } from './pageSettings'
 import { AUDIENCE_LABEL, ExportDialog, PublishDialog, ScreenForm, WhoCanSee, whoOf, type Who } from './ScreenForms'
@@ -190,7 +190,7 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
       </>}
       <span className="screen-actions">
         {editing ? <>
-          <button type="button" className="button" onClick={() => setDialog('catalog')} disabled={draft.widgets.length >= LIMITS.widgets}>+ Kart ekle</button>
+          <button type="button" className="button" onClick={() => setDialog('catalog')} disabled={draft.widgets.length >= LIMITS.widgets && dialog !== 'catalog'}>+ Kart ekle</button>
           <button type="button" className="button primary" onClick={save} disabled={busy}>Kaydet</button>
           <button type="button" className="text-button" onClick={() => (managerPage || published ? navigate({ filter: NO_FILTER }) : open(screen, false))}>Vazgeç</button>
           {managerPage && (setting?.widgets || rolesOf(setting).length !== PAGE_ROLES.length)
@@ -234,8 +234,9 @@ export function ScreenPage({ screen, kind, data, filter, screens, pages, navigat
     {/* an export shows the filters only when some are chosen: they say what the figures cover */}
     {bar.views.length ? <div {...(Object.values(bar.sel).some((v) => v.length) ? { 'data-export-head': '' } : { className: NO_EXPORT })}><MultiFilter views={bar.views} selection={bar.sel} onChange={(next) => navigate({ filter: encodeSelection(filter, PAGE_FILTERS, next) })} /></div> : null}
     <ScreenView widgets={shown.widgets} ctx={ctx} onChange={editing ? (widgets) => setDraft({ ...draft, widgets }) : undefined} />
-    {dialog === 'catalog' ? <Catalog ctx={ctx} onClose={() => setDialog(null)}
-      onAdd={(widget) => { setDraft({ ...draft, widgets: [...draft.widgets, { widget }] }); setDialog(null) }} /> : null}
+    {/* the catalog stays open: several cards can be added in a row */}
+    {dialog === 'catalog' ? <CatalogDialog ctx={ctx} widgets={draft.widgets} onClose={() => setDialog(null)}
+      onAdd={(widget) => setDraft((last) => (last.widgets.length < LIMITS.widgets ? { ...last, widgets: [...last.widgets, { widget }] } : last))} /> : null}
     {dialog === 'publish' ? <PublishDialog screen={screen} onPublish={publish} onClose={() => setDialog(null)} /> : null}
     {dialog === 'share' && shareTarget ? <ShareDialog target={shareTarget} title={screen.title} published={pages.settings?.screens ?? []} showable={pages.settings?.shareShowable} onClose={() => setDialog(null)} /> : null}
     {dialog === 'export' ? <ExportDialog screen={screen} sharedOn={screens.shared.enabled} onClose={() => setDialog(null)} /> : null}

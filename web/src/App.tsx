@@ -138,8 +138,8 @@ function Shell({ role, signin, environments }: { role: Role; signin: boolean; en
   // the manager screens and detail pages, the LLM page (engine figures) and the batch page (batch metrics) read Thanos
   const usesInsight = !!current || detail || page === 'llm' || page === 'ml' || page === 'custom' || page === 'batch'
   const insight = useInsight(usesInsight, urls.insight)
-  // the period report: on screens with a report card and on the MLOps overview
-  const report = useReport(page === 'overview' || (!!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'report'))), urls.report)
+  // the period report: on screens with a report card, on the MLOps overview and for the mail editor's section preview
+  const report = useReport(page === 'overview' || page === 'mail' || (!!current && (editing || current.screen.widgets.some((item) => findWidget(item.widget)?.source === 'report'))), urls.report)
   const fixedNamespaces = !!current?.screen.namespaces?.length
 
   useEffect(() => { if (editor) rememberMode(mode) }, [editor, mode])
@@ -243,7 +243,7 @@ function Shell({ role, signin, environments }: { role: Role; signin: boolean; en
           : page === 'screen' && !screensLoaded ? <div className="loading">Ekran yükleniyor…</div>
           : page === 'screen' ? <div className="notice notice-warning" role="status">Bu ekran bulunamadı: silinmiş, başka bir tarayıcıda oluşturulmuş ya da ortak ekranlardan kaldırılmış olabilir.</div>
           : page === 'shares' ? <Shares published={publishedScreens} navigate={navigate} environments={environments} />
-          : page === 'mail' ? <MailPage mail={mail} />
+          : page === 'mail' ? <MailPage mail={mail} data={{ dashboard: data, namespace: ALL_NAMESPACES, insight: insight.data, insightOff: !!insight.off, lite, liteOff: !editor || /ayarlı değil/.test(lite.error), liteDenied: !editor, report: report.data, reportOff: !!report.off }} />
           : page === 'overview' ? <Overview models={models} cronWorkflows={cronWorkflows} namespace={namespace} navigate={navigate} filter={filter} report={report} />
           : page === 'batch' ? <Batch cronWorkflows={cronWorkflows} now={Date.parse(data.generatedAt)} namespace={namespace} filter={filter} navigate={navigate} insight={insight.data} item={item} />
           : page === 'projects' ? <Projects projects={projects} models={models} cronWorkflows={cronWorkflows} namespace={namespace} filter={filter} navigate={navigate} item={item} />

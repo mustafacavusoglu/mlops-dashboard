@@ -1,16 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { manyEnvironments, useEnvironment } from '../lib/useEnvironments'
+import type { ScreenData } from '../exec/ScreenPage'
 import {
-  canBeHalf, DEFAULT_ENV, DEFAULT_LIMIT, isAverageMetric, isBuiltin, isModelView, LAYOUTS, LIMIT_MAX, METRIC_VIEWS, METRICS, newId, PERIODS, SECTION_KINDS, SECTION_VIEWS, sectionName,
+  canBeHalf, DEFAULT_ENV, DEFAULT_LIMIT, isAverageMetric, isBuiltin, isModelView, LAYOUTS, LIMIT_MAX, MAX_SECTIONS, METRIC_VIEWS, METRICS, metricBlock, newId, PERIODS, SECTION_VIEWS, sectionName,
   SECTIONS, templatePayload, TITLE_MAX, VIEWS, WIDTHS, widthsOf, type Layout, type MailEnvironment, type MailTemplate, type MetricKey, type MetricView, type Period, type Section,
 } from './mail'
+import { SectionPicker } from './SectionPicker'
 import { mailApi, previewUrl } from './useMail'
-
-/** A metric block as the server takes it: a GPU metric has no per-model view (daily instead); only the per-model views take a top N. */
-function metricBlock(metric: MetricKey, view: MetricView, limit?: number): Section {
-  const shown = isAverageMetric(metric) && isModelView(view) ? 'daily' : view
-  return isModelView(shown) ? { kind: 'metric', metric, view: shown, limit: limit ?? DEFAULT_LIMIT } : { kind: 'metric', metric, view: shown }
-}
 
 /** The "Metrik" and "Görünüm" selects of a metric block; the per-model views are off for the GPU metrics. */
 function MetricPicks({ metric, view, onChange }: { metric: MetricKey; view: MetricView; onChange: (metric: MetricKey, view: MetricView) => void }) {
@@ -69,8 +65,10 @@ function EnvironmentPick({ section, environments, onChange }: { section: Section
  * A template: a built-in one is shown read-only (with "Kopyala"); a custom or new one is edited.
  * The preview is the server's render of the SAVED template, in an iframe sandboxed with no rights.
  */
-export function TemplateDialog({ template, taken, usedBy, environments, onCopy, onSaved, onDeleted, onClose }: {
+export function TemplateDialog({ template, taken, usedBy, environments, data, onCopy, onSaved, onDeleted, onClose }: {
   template: MailTemplate; taken: string[]; usedBy: number; environments: MailEnvironment[]
+  /** What the page has for the "Bölüm ekle" preview. */
+  data: ScreenData
   onCopy: () => void; onSaved: () => void; onDeleted: (message: string) => void; onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -88,8 +86,7 @@ export function TemplateDialog({ template, taken, usedBy, environments, onCopy, 
   const [errors, setErrors] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [newMetric, setNewMetric] = useState<MetricKey>('requests')
-  const [newView, setNewView] = useState<MetricView>('total')
+  const [picking, setPicking] = useState(false)
 
   const wide = layout === 'wide'
   // a section naming the default environment is the schedule's (absent), as templatePayload and the server keep it
@@ -125,8 +122,6 @@ export function TemplateDialog({ template, taken, usedBy, environments, onCopy, 
     const { view: _old, ...rest } = sections[index]
     patch(index, view === SECTION_VIEWS[rest.kind]?.[0] ? rest : { ...rest, view })
   }
-  // a kind once per environment: offered again once the one added names another environment
-  const unused = SECTION_KINDS.filter((kind) => kind !== 'metric' && !sections.some((s) => s.kind === kind && (!s.environment || s.environment === defaultEnvironment)))
   // the select shows with several environments, or when a section names one (perhaps one no longer listed)
   const pickEnvironment = environments.length > 1 || sections.some((s) => s.environment)
   const envName = (id: string) => (id === DEFAULT_ENV ? defaultEnvName(environments) : environments.find((env) => env.id === id)?.name ?? id)
@@ -139,14 +134,16 @@ export function TemplateDialog({ template, taken, usedBy, environments, onCopy, 
   const keep = () => dirty && !window.confirm('Kaydedilmemiş değişiklikler kaybolacak. Kapatılsın mı?')
   const close = () => { if (!keep()) dialog.current?.close() }
 
-  return <dialog ref={dialog} className="dialog dialog-wide dialog-xl" aria-labelledby="mail-template-title" onClose={onClose} onCancel={(event) => { if (keep()) event.preventDefault() }}>
+  // the picker is a dialog inside this one: React passes its close and cancel up to these handlers
+  return <dialog ref={dialog} className="dialog dialog-wide mail-template" aria-labelledby="mail-template-title"
+    onClose={(event) => { if (event.target === event.currentTarget) onClose() }} onCancel={(event) => { if (event.target === event.currentTarget && keep()) event.preventDefault() }}>
     <header className="dialog-header">
       <div><h2 id="mail-template-title">{readOnly ? template.title : id ? 'Şablonu düzenle' : 'Yeni şablon'}</h2>
         <p className="muted">{readOnly ? 'Hazır şablon: değiştirilemez. Kopyalayıp kendi şablonunuzu kurabilirsiniz.' : 'E-posta yukarıdan aşağı bu bölümlerden oluşur; art arda aynı genişlikteki bölümler yan yana durur (iki “Yarım”, Geniş düzende üç “Üçte bir”). Önizleme kaydedilmiş hâli gösterir.'}</p></div>
       <button type="button" className="text-button" onClick={close}>Kapat</button>
     </header>
-    {/* wide: the preview below the sections, 960 px wide, scrolled inside when the dialog is narrower */}
-    <div className="dialog-body dialog-pad"><div className="mail-editor" style={wide ? { gridTemplateColumns: 'minmax(0, 1fr)' } : undefined}>
+    {/* the sections beside the preview, each scrolled on its own; a wide (960 px) mail is scrolled inside when the window is narrower */}
+    <div className="dialog-body dialog-pad"><div className={`mail-editor${wide ? ' wide' : ''}`}>
       <div>
         {readOnly ? <p className="mail-meta">Dönem: <strong>{PERIODS[template.period]}</strong> · Düzen: <strong>{LAYOUTS[template.layout ?? 'standard']}</strong></p> : <div className="screen-form plain">
           <label>Başlık
@@ -164,8 +161,11 @@ export function TemplateDialog({ template, taken, usedBy, environments, onCopy, 
             </select>
           </label>
         </div>}
-        <h3 className="mail-heading">Bölümler</h3>
-        {!sections.length ? <p className="muted">Henüz bölüm yok; aşağıdan ekleyin.</p> : <ol className="mail-list">
+        <div className="mail-sections-head">
+          <h3 className="mail-heading">Bölümler <span className="muted">{sections.length} / {MAX_SECTIONS}</span></h3>
+          {readOnly ? null : <button type="button" className="button" onClick={() => setPicking(true)}>Bölüm ekle</button>}
+        </div>
+        {!sections.length ? <p className="muted">Henüz bölüm yok; “Bölüm ekle” ile ekleyin.</p> : <ol className="mail-list">
           {sections.map((section, index) => {
             const block = section.kind === 'metric'
             const views = SECTION_VIEWS[section.kind]
@@ -194,26 +194,13 @@ export function TemplateDialog({ template, taken, usedBy, environments, onCopy, 
               </span>}
             </li> })}
         </ol>}
-        {readOnly ? null : <>
-          <h3 className="mail-heading">Eklenebilecek bölümler</h3>
-          <ul className="mail-list"><li>
-            <div className="mail-list-text"><strong>{SECTIONS.metric.name}</strong><small className="muted">{SECTIONS.metric.description}</small></div>
-            <span className="mail-list-actions">
-              <MetricPicks metric={newMetric} view={newView} onChange={(metric, view) => { const next = metricBlock(metric, view); setNewMetric(metric); setNewView(next.view as MetricView) }} />
-              <button type="button" className="text-button" onClick={() => change([...sections, metricBlock(newMetric, newView)])}>Ekle</button>
-            </span>
-          </li>{unused.map((kind) => <li key={kind}>
-            <div className="mail-list-text"><strong>{SECTIONS[kind].name}</strong><small className="muted">{SECTIONS[kind].description}</small></div>
-            <button type="button" className="text-button" onClick={() => change([...sections, SECTIONS[kind].limit ? { kind, limit: DEFAULT_LIMIT } : { kind }])}>Ekle</button>
-          </li>)}</ul>
-        </>}
       </div>
-      <div>
+      <div className="mail-preview-col">
         <h3 className="mail-heading">Önizleme</h3>
         {id ? <>
           {dirty ? <p className="muted mail-note">Kaydedilmemiş değişiklikler önizlemede yok; görmek için kaydedin.</p> : null}
           {manyEnvironments(environment) && environment.current ? <p className="muted mail-note">{environment.current.name} ortamının verisiyle.</p> : null}
-          <div style={wide ? { overflowX: 'auto' } : undefined}>
+          <div className="mail-preview-wrap">
             <iframe className="mail-preview" sandbox="" src={previewUrl(id, version, environment.id)} title="E-posta önizlemesi" style={wide ? { minWidth: 1000 } : undefined} />
           </div>
         </> : <div className="mail-preview mail-preview-empty">Önizleme için kaydedin</div>}
@@ -228,5 +215,7 @@ export function TemplateDialog({ template, taken, usedBy, environments, onCopy, 
       </>}
       <button type="button" className="text-button" onClick={close}>Kapat</button>
     </div>
+    {picking ? <SectionPicker layout={layout} period={period} sections={sections} defaultEnvironment={defaultEnvironment} data={data}
+      onAdd={(section) => { setSections((list) => [...list, section]); setDirty(true); setSaved(false) }} onClose={() => setPicking(false)} /> : null}
   </dialog>
 }

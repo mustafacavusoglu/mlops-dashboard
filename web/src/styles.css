@@ -525,10 +525,56 @@ td.empty { padding: 32px; text-align: center; color: var(--muted); }
 .dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .dialog-header h2 { font-size: 16px; }
 .dialog-header p { margin: 2px 0 0; font-size: 12.5px; }
-.catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
-.catalog-item { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); text-align: left; font-size: 12.5px; }
-.catalog-item:hover { border-color: var(--accent); background: var(--accent-soft); }
-.catalog-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+/* the card catalog: search and groups | matching cards | preview, plain dividers between */
+.dialog.catalog { width: min(1240px, calc(100vw - 32px)); height: min(760px, calc(100vh - 48px)); flex-direction: column; }
+.dialog.catalog[open] { display: flex; }
+.catalog-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr) minmax(300px, 420px); margin: 0 -20px; border-top: 1px solid var(--border); }
+.catalog-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 12px; overflow: auto; border-right: 1px solid var(--border); }
+.catalog-search { width: 100%; max-width: none; }
+.catalog-groups { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.catalog-groups .nav-item { padding: 6px 10px; font-size: 13px; }
+.catalog-groups .nav-item:disabled { background: none; color: var(--muted); opacity: .6; }
+.catalog-list { min-height: 0; overflow: auto; }
+.catalog-list [role="listbox"] { padding: 4px 0; }
+.catalog-list [role="listbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.catalog-group-title { padding: 12px 16px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.catalog-row { display: flex; align-items: center; gap: 12px; padding: 8px 16px; cursor: pointer; }
+.catalog-row:hover { background: var(--hover); }
+.catalog-row[aria-selected="true"] { background: var(--accent-soft); }
+.catalog-row-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; font-size: 12.5px; }
+.catalog-row-text strong { font-size: 13px; }
+.catalog-desc { display: -webkit-box; overflow: hidden; color: var(--text-2); -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.catalog-meta { color: var(--muted); font-size: 11.5px; }
+.catalog-row .button { height: 28px; padding: 0 12px; font-size: 12px; }
+.catalog-list .chart-empty { padding: 0 16px; }
+.catalog-preview { min-height: 0; padding: 12px 16px; overflow: auto; border-left: 1px solid var(--border); background: var(--surface-2); }
+.catalog-preview h3 { margin: 0 0 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.catalog-preview p { margin: 0; font-size: 12.5px; }
+.catalog-frame { overflow: hidden; }
+.catalog-frame-inner { transform-origin: top left; }
+.catalog-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 -20px; padding: 12px 20px 0; border-top: 1px solid var(--border); }
+.catalog-foot p { margin: 0; font-size: 12.5px; }
+.catalog-status { flex: 1; min-width: 160px; color: var(--text-2); }
+.catalog-added { animation: catalog-fade 3.5s forwards; }
+@keyframes catalog-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+/* a tablet: the preview goes under the list */
+@media (max-width: 960px) {
+  .catalog-body { grid-template-columns: 180px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .catalog-side { grid-row: 1 / -1; }
+  .catalog-preview { max-height: 240px; border-top: 1px solid var(--border); border-left: 0; }
+}
+/* a phone: the whole screen, groups in one scrolling line, no preview */
+@media (max-width: 600px) {
+  .dialog.catalog { width: calc(100vw - 16px); max-width: none; height: calc(100dvh - 16px); max-height: none; padding: 14px; }
+  .catalog-body, .catalog-foot { margin: 0 -14px; }
+  .catalog-foot { padding: 10px 14px 0; }
+  .catalog-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .catalog-side { grid-row: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  .catalog-groups { flex-direction: row; overflow-x: auto; }
+  .catalog-groups .nav-item { width: auto; white-space: nowrap; }
+  .catalog-preview { display: none; }
+  .catalog-row { padding: 8px 14px; }
+}
 .code-area { display: block; width: 100%; margin-bottom: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; resize: vertical; }
 .notice ul { margin: 4px 0 0; padding-left: 18px; }
@@ -856,7 +902,24 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .share-pages legend { padding: 0; margin-bottom: 4px; color: var(--text-2); font-size: 12px; font-weight: 500; }
 /* E-posta raporları (0.0.52): plain lists, the preview in a sandboxed iframe */
 .notice-ok { background: var(--surface-2); color: var(--text); }
-.mail-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 680px); gap: 20px; }
+.mail-editor { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(0, 680px); gap: 20px; }
+/* the template editor (0.0.56): most of the window, the sections beside the preview, each scrolled on its own;
+   a wide mail (960 px) fits whole from a 1440 px window, below that it is scrolled inside */
+.dialog.mail-template { width: min(1440px, calc(100vw - 24px)); height: 92vh; max-height: 92vh; }
+.mail-template .dialog-pad { height: 100%; }
+.mail-template .mail-editor { height: 100%; }
+.mail-template .mail-editor > div { min-height: 0; overflow: auto; }
+.mail-editor.wide { grid-template-columns: minmax(340px, 1fr) minmax(0, 1002px); }
+.mail-preview-col { display: flex; flex-direction: column; }
+.mail-preview-wrap { flex: 1; min-height: 0; overflow-x: auto; overflow-y: hidden; }
+.mail-template .mail-preview { height: 100%; min-height: 360px; }
+.mail-template .mail-preview-empty { flex: 1; height: auto; }
+.mail-sections-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 6px; }
+.mail-sections-head .mail-heading { margin: 0; }
+.mail-sections-head .mail-heading .muted { font-weight: 400; font-size: 12px; }
+.mail-sections-head .button { height: 30px; padding: 0 12px; font-size: 12.5px; }
+.section-preview-note { margin: 0 0 10px; }
+.catalog-preview .catalog-frame + .catalog-frame { margin-top: 10px; }
 .mail-heading { margin: 14px 0 6px; font-size: 13.5px; }
 .mail-editor > div > .mail-heading:first-child { margin-top: 0; }
 .mail-meta { margin: 0 0 4px; font-size: 13px; }
@@ -877,6 +940,18 @@ th.col-highlight, td.col-highlight { background: var(--accent-soft); }
 .mail-add { display: flex; gap: 8px; margin-bottom: 8px; }
 .mail-add .select { flex: 1; max-width: none; }
 .screen-form label.mail-check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 13px; }
-@media (max-width: 1100px) { .mail-editor { grid-template-columns: 1fr; } }
+/* a tablet or a phone: the preview under the sections, the dialog scrolled as one */
+@media (max-width: 960px) {
+  .mail-editor, .mail-editor.wide { grid-template-columns: minmax(0, 1fr); }
+  .mail-template .dialog-pad, .mail-template .mail-editor { height: auto; }
+  .mail-template .mail-editor > div { overflow: visible; }
+  .mail-template .mail-preview { height: 70vh; }
+  .mail-template .mail-preview-empty { flex: none; height: 200px; min-height: 0; }
+}
+@media (max-width: 600px) {
+  .dialog.mail-template { width: calc(100vw - 16px); height: calc(100dvh - 16px); max-height: none; padding: 14px; }
+  .mail-template .dialog-body { margin: 0 -14px -14px; }
+  .mail-template .dialog-pad { padding: 0 14px 14px; }
+}
 .mail-list li > span.muted { flex-shrink: 0; white-space: nowrap; }
 .mail-nowrap { white-space: nowrap; }
