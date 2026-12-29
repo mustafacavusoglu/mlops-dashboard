@@ -125,6 +125,20 @@ export const knownMetrics = (report: ReportResponse): Metric[] => METRICS.filter
 /** A month's weight for an average: the days its mean covers (its days with data when the server does not say). */
 const monthWeight = (months: Month[]) => (i: number, metric: Metric) => months[i].averageDays?.[metric] ?? months[i].days
 
+/**
+ * The months a year view spans, always from January: to December for a past
+ * year, to the latest month for the current one. A month the report has no
+ * data of (LiteLLM's daily table may start mid-year) is still listed, so the
+ * year reads from 1 January instead of from the first month with data.
+ */
+export function yearMonths(view: PeriodView, now = new Date()): string[] {
+  const year = view.choice
+  const current = String(now.getFullYear()) === year
+  const lastStored = view.months.at(-1)?.month
+  const lastMonth = current ? Math.max(now.getMonth() + 1, lastStored ? Number(lastStored.slice(5, 7)) : 1) : 12
+  return Array.from({ length: lastMonth }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
+}
+
 /** A year: the sum of its months. Compared with the year before only when both years are whole and every month has the metric. */
 export function yearView(report: ReportResponse, year: string): PeriodView {
   const of = (y: string) => report.months.filter((m) => m.month.startsWith(`${y}-`))

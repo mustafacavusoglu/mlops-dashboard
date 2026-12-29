@@ -144,3 +144,13 @@ const partial = periodView({ ...base, periods: [{ ...base.periods[0], days: 3.5,
 assert.equal(partial.previous.requests, 50)
 assert.equal(partial.previous.gpuUtilization, 30)
 assert.equal(change(partial.current.requests, partial.previous.requests), 0)
+
+// a year view starts in January even when data starts later (LiteLLM's daily table may begin mid-year)
+{
+  const { yearMonths } = await import('../src/exec/report.ts')
+  const view = { choice: '2026', year: true, months: [{ month: '2026-05' }, { month: '2026-11' }] } as never
+  assert.deepEqual(yearMonths(view, new Date(2026, 11, 29)), ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'], 'the current year runs from January to this month')
+  assert.equal(yearMonths(view, new Date(2026, 6, 10)).length, 11, 'never shorter than the last stored month')
+  assert.equal(yearMonths({ choice: '2025', year: true, months: [{ month: '2025-08' }] } as never, new Date(2026, 11, 29)).length, 12, 'a past year is all twelve months')
+  console.log('report year months ok')
+}

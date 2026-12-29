@@ -2,7 +2,7 @@ import type { Navigate } from '../lib/useRoute'
 import { money } from './highlights'
 import { KindTag, METRIC_KIND } from './KindTag'
 import { compact, DASH, KpiTile, pct } from './parts'
-import { change, CHOICE_LABEL, isAverage, localDay, periodView, pointChange, readChoice, ROLLING, writeChoice, yearsOf, type Metric, type PeriodView, type ReportResponse } from './report'
+import { change, CHOICE_LABEL, isAverage, localDay, periodView, pointChange, readChoice, ROLLING, writeChoice, yearMonths, yearsOf, type Metric, type PeriodView, type ReportResponse } from './report'
 
 /** How each metric is named and written on screen. */
 export const METRIC_TEXT: Record<Metric, { label: string; short: string; format: (v: number) => string; usage: boolean }> = {
@@ -84,8 +84,9 @@ function span(from: string, to: string) {
 /** The period and its dates in one line, for a downloaded page's header: "Son 7 gün · 5 – 11 Aralık 2026". */
 export function periodLabel(view: PeriodView): string {
   if (view.range) return `${view.title} · ${span(view.range.from, view.range.to)}`
-  if (!view.months.length) return view.title
-  const first = monthName.format(localDay(`${view.months[0].month}-01`)), last = monthName.format(localDay(`${view.months.at(-1)!.month}-01`))
+  if (!view.year) return view.title
+  const months = yearMonths(view)
+  const first = monthName.format(localDay(`${months[0]}-01`)), last = monthName.format(localDay(`${months.at(-1)!}-01`))
   return `${view.title} · ${first === last ? first : `${first} – ${last}`}`
 }
 
@@ -99,10 +100,14 @@ export function PeriodBlock({ report, filter, navigate, switchClass }: { report?
   if (view?.range) {
     main = `${span(view.range.from, view.range.to)} · bugün dahil, şu ana kadar`
     compare = `Karşılaştırma: ${span(view.range.previousFrom, view.range.previousTo)} (aynı süreye ölçeklenir)`
-  } else if (view?.year && view.months.length) {
-    const first = view.months[0], last = view.months.at(-1)!
-    main = `${monthName.format(localDay(`${first.month}-01`))} – ${monthName.format(localDay(`${last.month}-01`))} ${view.choice} · ${view.months.length} ay${last.complete ? '' : `, ${monthName.format(localDay(`${last.month}-01`))} sürüyor`}`
-    compare = 'Ayların toplamı; ortalamalar gün sayısına göre ağırlıklı'
+  } else if (view?.year) {
+    // the year always starts in January; months before the first data are named
+    const months = yearMonths(view), last = view.months.at(-1), firstData = view.months[0]
+    const name = (month: string) => monthName.format(localDay(`${month}-01`))
+    main = `${name(months[0])} – ${name(months.at(-1)!)} ${view.choice} · ${months.length} ay${last && !last.complete && last.month === months.at(-1) ? `, ${name(last.month)} sürüyor` : ''}`
+    compare = firstData && firstData.month !== months[0]
+      ? `Veri ${name(firstData.month)} ayından beri var; önceki aylar boş görünür. Ayların toplamı; ortalamalar gün sayısına göre ağırlıklı`
+      : 'Ayların toplamı; ortalamalar gün sayısına göre ağırlıklı'
   }
   return <div className="period-block">
     <div className="period-block-head"><span className="period-block-label">Dönem</span><span className={switchClass}><PeriodSwitch report={report} filter={filter} navigate={navigate} /></span></div>

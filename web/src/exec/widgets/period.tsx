@@ -9,7 +9,7 @@ import { KindTag, METRIC_KIND, type Kind } from '../KindTag'
 import { compact, DASH, KpiTile, pct } from '../parts'
 import { METRIC_TEXT, MetricTile, PeriodBlock, PeriodTiles } from '../period'
 import { NO_EXPORT } from '../Download'
-import { daysWith, isAverage, localDay, METRICS, modelName, periodView, readChoice, type Metric, type Named, type PeriodView } from '../report'
+import { daysWith, isAverage, localDay, METRICS, modelName, periodView, readChoice, yearMonths, type Metric, type Named, type PeriodView } from '../report'
 import { TrendChart } from '../TrendChart'
 import { ColumnChart } from '../ColumnChart'
 import type { TrendPoint } from '../types'
@@ -79,8 +79,9 @@ function PeriodTrend({ ctx, kind, chart }: { ctx: WidgetContext; kind: PeriodKin
       : view.current[metric] === undefined ? <p className="chart-empty">{metric === 'rows' ? 'Bu dönemde tahmin yok.' : 'Bu dönemde veri yok.'}</p>
       : view.year
         ? <ColumnChart bucket="month" label={text.label} format={text.format} color={kind.color} max={average ? 100 : undefined}
-            points={view.months.filter((m) => m.totals[metric] !== undefined).map((m): TrendPoint => [localDay(`${m.month}-01`).getTime() / 1000, m.totals[metric]!])}
-            note={(i) => (view.months.filter((m) => m.totals[metric] !== undefined)[i]?.complete ? undefined : 'ay sürüyor')} />
+            // every month from January: one without data is an empty column that says so
+            points={yearMonths(view).map((month): TrendPoint => [localDay(`${month}-01`).getTime() / 1000, view.months.find((m) => m.month === month)?.totals[metric] ?? 0])}
+            note={(i) => { const m = view.months.find((x) => x.month === yearMonths(view)[i]); return m?.totals[metric] === undefined ? 'Bu ay için veri yok' : m.complete ? undefined : 'ay sürüyor' }} />
         // one day (a report kept since yesterday) is no line: it draws as its one column, not as "no data"
         : chart === 'line' && daysWith(view, metric) > 1
           // a level over time (the GPU cards' default): a line, a percentage on a 0-100 axis
