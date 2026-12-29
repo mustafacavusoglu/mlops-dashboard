@@ -94,11 +94,7 @@ func (s *state) rollUp(keepFrom, firstMonth string) {
 		if record.Values == nil {
 			record.Values = Values{}
 		}
-		for metric, keys := range clean(values.finish()) {
-			// a month keeps its maxMonthKeys largest; the rest is dropped (a month shows maxNamed)
-			for _, n := range top(keys, len(keys))[min(len(keys), maxMonthKeys):] {
-				delete(keys, n.Name)
-			}
+		for metric, keys := range monthValues(values) {
 			record.Values[metric] = keys
 		}
 		record.Days = max(record.Days, counts[month])
@@ -109,6 +105,19 @@ func (s *state) rollUp(keepFrom, firstMonth string) {
 			delete(s.Months, month)
 		}
 	}
+}
+
+// monthValues is what a month keeps of the sum of its days: what clean keeps,
+// the averages as means, and per metric the maxMonthKeys largest keys (a
+// month shows maxNamed).
+func monthValues(sum Values) Values {
+	out := clean(sum.finish())
+	for _, keys := range out {
+		for _, n := range top(keys, len(keys))[min(len(keys), maxMonthKeys):] {
+			delete(keys, n.Name)
+		}
+	}
+	return out
 }
 
 // windows gives, for a local date, the first day whose figures are kept as

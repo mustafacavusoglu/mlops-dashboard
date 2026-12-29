@@ -20,8 +20,6 @@ import (
 const (
 	// Interval is how often the sources are read. Fixed: the figures are daily.
 	Interval = 15 * time.Minute
-	// backfillMonths: on start, complete months LiteLLM is asked for when the store has nothing of them.
-	backfillMonths = 12
 )
 
 // The error texts the browser sees: fixed, without upstream text or paths.
@@ -48,7 +46,9 @@ type Source struct {
 	loadError     string
 	writeError    string
 	writable      bool
-	written       []byte // the file's content as last written
+	written       []byte    // the file's content as last written
+	resyncedAt    time.Time // the last resync that read a month; only Run's goroutine uses it
+	resyncTriedAt time.Time // the last resync tried; only Run's goroutine uses it
 
 	cacheMu sync.Mutex
 	cache   *Response
@@ -63,8 +63,8 @@ func NewSource(thanosClient *thanos.Client, litellmClient *litellm.Client, rules
 		state: newState(), thanosHealth: syncing, litellmHealth: syncing}
 }
 
-// Run loads the stored file, fills complete months from LiteLLM once, then
-// reads the sources every Interval.
+// Run loads the stored file, then reads the sources every Interval and the
+// complete months from LiteLLM on start and every resyncInterval (see tick).
 func (s *Source) Run(ctx context.Context) {
 	if s.dir != "" {
 		st, writable, err := load(s.dir, time.Now())
@@ -79,11 +79,10 @@ func (s *Source) Run(ctx context.Context) {
 		}
 		s.mu.Unlock()
 	}
-	s.backfill(ctx, time.Now().In(s.location))
 	ticker := time.NewTicker(Interval)
 	defer ticker.Stop()
 	for {
-		s.refresh(ctx, time.Now().In(s.location))
+		s.tick(ctx, time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -92,55 +91,7 @@ func (s *Source) Run(ctx context.Context) {
 	}
 }
 
-// backfill asks LiteLLM, one month at a time, for each of the last
-// backfillMonths complete months the store has neither days nor a sum of.
-// LiteLLM keeps its daily spend table long-term, so a new install reports
-// spend for the past year at once.
-func (s *Source) backfill(ctx context.Context, now time.Time) {
-	if s.litellm == nil {
-		return
-	}
-	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	for back := backfillMonths; back >= 1; back-- {
-		start := first.AddDate(0, -back, 0)
-		month := start.Format(monthLayout)
-		if s.holds(month) {
-			continue
-		}
-		days, err := readLiteLLM(ctx, s.litellm, start.Format(dateLayout), start.AddDate(0, 1, -1).Format(dateLayout))
-		if err != nil {
-			log.Printf("report: LiteLLM backfill %s: %v", month, err)
-			if errors.Is(err, errNoDailyAPI) || ctx.Err() != nil {
-				return
-			}
-			continue
-		}
-		s.mu.Lock()
-		for day, values := range days {
-			if day[:7] == month {
-				s.state.merge(day, values, true)
-			}
-		}
-		s.mu.Unlock()
-	}
-}
-
-// holds reports whether the store has anything of month.
-func (s *Source) holds(month string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if _, ok := s.state.Months[month]; ok {
-		return true
-	}
-	for day := range s.state.Days {
-		if day[:7] == month {
-			return true
-		}
-	}
-	return false
-}
-
-// refresh reads the last readDays days from every source, merges them, rolls
+// refresh reads the last readDays days from Thanos and litellmRefreshDays from LiteLLM, merges them, rolls
 // old days into months and writes the file when it changed.
 func (s *Source) refresh(ctx context.Context, now time.Time) {
 	fetched := map[string]Values{}
@@ -168,7 +119,8 @@ func (s *Source) refresh(ctx context.Context, now time.Time) {
 	}
 	if s.litellm != nil {
 		today := now.UTC()
-		days, err := readLiteLLM(ctx, s.litellm, today.AddDate(0, 0, -(readDays-1)).Format(dateLayout), today.Format(dateLayout))
+		// on an error (a chunk failed or was cut) days is nil: the stored days stay
+		days, err := readLiteLLMChunks(ctx, s.litellm, today.AddDate(0, 0, -(litellmRefreshDays-1)), today)
 		collect(days)
 		message := errLiteLLM
 		if errors.Is(err, errNoDailyAPI) {
@@ -199,8 +151,8 @@ func (s *Source) refresh(ctx context.Context, now time.Time) {
 }
 
 // write saves data when it differs from what the file holds; at most once per
-// refresh. The lock is not held while the file is written and synced: only
-// refresh (one goroutine) writes, so nothing changes written in between.
+// refresh or resync. The lock is not held while the file is written and
+// synced: only Run's goroutine writes, so nothing changes written in between.
 func (s *Source) write(data []byte) {
 	s.mu.RLock()
 	skip := !s.writable || bytes.Equal(data, s.written)

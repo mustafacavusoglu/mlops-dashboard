@@ -203,7 +203,7 @@ Günlük harcama `GET /user/daily/activity?start_date&end_date&page&page_size=10
 
 - `results[].date` (`YYYY-MM-DD` değilse gün atılır),
 - `results[].breakdown.model_groups[<grup>].metrics.spend`, `.api_requests`, `.total_tokens` (yoksa `.prompt_tokens + .completion_tokens`),
-- `metadata.total_pages`, `metadata.has_more` (en çok 20 sayfa).
+- `metadata.total_pages`, `metadata.has_more` (istek başına en çok 20 sayfa; 0.0.58’den beri 20 sayfada bitmeyen yanıt hatadır, bkz. B-1).
 
 `api_key_breakdown`, `api_keys`, `teams`, `entities` ve diğer alanlar (anahtar hash’leri, anahtar adları, kullanıcı kimlikleri) hiç çözülmez, saklanmaz, iletilmez. Grup adı `display.Showable`’dan geçmezse atılır. 404, “bu LiteLLM sürümünde uç yok” olarak sabit bir mesajla bildirilir. Testler: `TestLiteLLMDailyActivityReadsOnlyModelGroupFigures` (yanıttaki anahtar hash’i, anahtar adı, kullanıcı ve takım çıktıda yok), `TestLiteLLMWithoutTheDailyAPI`, `TestLiteLLMErrorsDoNotQuoteTheAnswer`.
 
@@ -521,6 +521,17 @@ Bu sürüm yalnız arayüzü değiştirir: ekran düzenleyicinin **Kart ekle** p
 | No | Önem | Bulgu | Durum | Neden / Düzeltme | Test |
 |---|---|---|---|---|---|
 | U1 | Düşük | Klavye kullanıcısı 40. kartı pencere açıkken ekleyince “+ Kart ekle” düğmesi devre dışı kalıyor, pencere kapanınca odak geri dönecek bir yer bulamayıp sayfanın başına düşüyordu (erişilebilirlik). | Düzeltildi | Düğme pencere açıkken devre dışı bırakılmaz; dolu ekran durumu pencerenin kendi “Ekran dolu” notuyla gösterilir. | DOM testi yok (elle denetlendi) |
+
+## 0.0.58 Turu
+
+Bu sürüm son 12 tamamlanmış ayın ve içinde bulunulan ayın LiteLLM rakamlarını (`spend`, `gatewayRequests`, `gatewayTokens`) açılışta ve 24 saatte bir LiteLLM’den yeniden okur; 15 dakikalık okuma LiteLLM’den yalnız son 14 günü ister (Thanos 62 gün okumaya devam eder) ([Dönem Raporu](donem-raporu.md)): bu aylar için kaynak LiteLLM’dir, ayın yalnız LiteLLM rakamları ve model listeleri yanıtla değiştirilir. Thanos rakamları (satır, istek, token, GPU) ve 12 aydan eski aylar değişmez. Yeni bir veri yolu, yetki ya da dış bağlantı yoktur: aynı `/user/daily/activity` ucu, aynı alan izin listesi ve aynı istemci. `report.json`’un biçimi değişmedi (`version` 1), 0.0.57’ye dönüş güvenlidir.
+
+### Denetim Bulguları (0.0.58)
+
+| No | Önem | Bulgu | Durum | Neden / Düzeltme | Test |
+|---|---|---|---|---|---|
+| B-1 | Engelleyici | LiteLLM `/user/daily/activity`’yi günlere göre değil `LiteLLM_DailyUserSpend` satırlarına göre (en yeni gün önce) sayfalar. `readLiteLLM` 20 sayfada (20 000 satır) `has_more` hâlâ doğruyken durup okuduğunu hatasız döndürüyordu: büyük bir kurulumda ay yanıtı ilk günlerini kaybeder, sınırdaki gün yarım kalır. Yeniden okuma bunu ayın tamamı sayıp tutulan günleri siler ya da toplama dönmüş ayı küçültürdü (veri kaybı). | Düzeltildi | 20 sayfada bitmeyen yanıt hatadır (`errIncomplete`, sabit metin, yanıttan alıntı yok); eksik veri başarı olarak dönmez. Büyük kurulumlar için 15 dakikalık okumanın 14 günü ve her ay 7 günlük parçalarla sırayla okunur (sınır 7 günde 20 000 satır, yanıt boyutu yine sınırlı); bir parça hata verir ya da eksik kalırsa okumanın tamamı hatadır: 15 dakikalık okumada dosyadaki günler kalır ve LiteLLM durumu bozulur, yeniden okumada o ay atlanır. İstek sayısı (yük düşük kalsın diye): 15 dakikalık okuma 2 (günde 192), yeniden okuma 59 + içinde bulunulan ay için en çok 5 (günde ≤ 64); testler sayar. İçinde bulunulan ayın yeniden okuması yanıtta olmayan bugünü (UTC) silmez. | `TestAttackReadLiteLLMCutAtMaxPagesIsNotASuccess`, `TestAttackResyncOnCutAnswerDeletesStoredDays`, `TestAttackResyncOnCutAnswerShrinksRolledMonth`, `TestRefreshOnCutChunkKeepsStoredDays`, `TestResyncRefreshAndWrite`, `TestResyncRunsOnStartThenDaily`, `TestResyncCorrectsTheCurrentMonth` |
+| L-1 | Düşük | Son yeniden okuma zamanı okumadan önce yazılıyordu: tamamen başarısız bir yeniden okuma (pod açılırken LiteLLM henüz hazır değil, kümedeki olağan sıra) 24 saat denenmezdi; yeni kurulum bir gün geçmiş yılı göstermez, fiyat düzeltmesi belgelenenden bir gün geç gelirdi. | Düzeltildi | Zaman yalnız en az bir ay okunduysa yazılır; hiçbir ay okunamadıysa bir sonraki 15 dakikalık okumada yeniden denenir. Deneme fırtınası olmaz: denemeler arasında en az yarım `Interval` (7,5 dakika) bulunur, yavaş bir okumanın hemen ardından gelen okuma yeniden denemez; LiteLLM kapalıyken deneme ay başına ilk parçada durur (13 istek). Yalnız tamamlanmış ayların okunması sayılır. | `TestAttackFailedFirstResyncIsNotRetriedBeforeADay`, `TestFailedResyncIsRetriedOncePerTick` |
 
 ## Bilerek Kabul Edilenler
 

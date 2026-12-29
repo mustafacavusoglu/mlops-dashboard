@@ -12,7 +12,7 @@ import (
 	"monitor/internal/thanos"
 )
 
-// readDays is how many days the sources are asked for on every refresh, today included.
+// readDays is how many days Thanos is asked for on every refresh, today included (LiteLLM: litellmRefreshDays).
 const readDays = 62
 
 // rangeDays is how many daily points one range query asks for.
